@@ -5,17 +5,31 @@ use crate::violation::Violation;
 
 pub const RULE: &str = "exception-outside-its-crate";
 
-/// Each guarded lint, and the folder names of the crates allowed to silence it: the telemetry
-/// crate filters what traces carry, egress and the named adapters open connections, and the
-/// command lines print to their user.
-const GUARDED: [(&str, &[&str]); 4] = [
-    ("clippy::disallowed_macros", &["telemetry"]),
+/// Each guarded lint, the names that silence it (the lint and the Clippy groups it belongs to),
+/// and the folder names of the crates allowed to silence it: the telemetry crate filters what
+/// traces carry, egress and the named adapters open connections, and the command lines print to
+/// their user. The printing lints' group, `clippy::restriction`, cannot be silenced at all.
+const GUARDED: [(&str, &[&str], &[&str]); 4] = [
+    (
+        "clippy::disallowed_macros",
+        &["clippy::disallowed_macros", "clippy::style", "clippy::all"],
+        &["telemetry"],
+    ),
     (
         "clippy::disallowed_methods",
+        &["clippy::disallowed_methods", "clippy::style", "clippy::all"],
         &["egress", "internal-client", "vault-key-provider"],
     ),
-    ("clippy::print_stdout", &["cli", "checks"]),
-    ("clippy::print_stderr", &["cli", "checks"]),
+    (
+        "clippy::print_stdout",
+        &["clippy::print_stdout"],
+        &["cli", "checks"],
+    ),
+    (
+        "clippy::print_stderr",
+        &["clippy::print_stderr"],
+        &["cli", "checks"],
+    ),
 ];
 
 /// The guarded lints a lint attribute at `line` of `path`, in the crate at `crate_folder`,
@@ -28,12 +42,14 @@ pub fn judge(
     attribute: &str,
 ) -> Vec<Violation> {
     let crate_name = crate_folder.map(|folder| folder.rsplit('/').next().unwrap_or(folder));
+    let names = lint_names(attribute);
     GUARDED
         .iter()
-        .filter(|(lint, crates)| {
-            attribute.contains(lint) && !crate_name.is_some_and(|name| crates.contains(&name))
+        .filter(|(_, silencers, crates)| {
+            names.iter().any(|name| silencers.contains(name))
+                && !crate_name.is_some_and(|name| crates.contains(&name))
         })
-        .map(|(lint, crates)| {
+        .map(|(lint, _, crates)| {
             Violation::new(
                 path,
                 line,
@@ -41,6 +57,17 @@ pub fn judge(
                 format!("`{lint}` may be silenced only in {}", crates.join(", ")),
             )
         })
+        .collect()
+}
+
+/// The lint and group names an attribute mentions, whole, so `clippy::all` is not found inside
+/// `clippy::allow_attributes`.
+fn lint_names(attribute: &str) -> Vec<&str> {
+    attribute
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric() || character == '_' || character == ':')
+        })
+        .filter(|name| !name.is_empty())
         .collect()
 }
 
@@ -105,6 +132,36 @@ mod tests {
     fn a_module_named_like_an_allowed_crate_is_not_that_crate() {
         let path = "services/conductor/src/telemetry/mod.rs";
         assert_eq!(judge(path, Some("services/conductor"), 1, TRACING).len(), 1);
+    }
+
+    #[test]
+    fn a_group_that_holds_a_guarded_lint_silences_it_too() {
+        let group = concat!("#[", "expect(clippy::style, reason = \"r\")]");
+        assert_eq!(
+            judge(
+                "services/conductor/src/lib.rs",
+                Some("services/conductor"),
+                1,
+                group
+            )
+            .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_lint_whose_name_starts_like_a_group_is_not_that_group() {
+        let lint = concat!("#[", "expect(clippy::allow_attributes, reason = \"r\")]");
+        assert_eq!(
+            judge(
+                "services/conductor/src/lib.rs",
+                Some("services/conductor"),
+                1,
+                lint
+            )
+            .len(),
+            0
+        );
     }
 
     #[test]

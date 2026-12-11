@@ -88,6 +88,15 @@ fn fails_when_a_second_permissive_policy_opens_the_table() -> Result<()> {
 }
 
 #[test]
+fn fails_when_a_policy_opens_the_table_through_a_group_role() -> Result<()> {
+    fails_with(
+        "fail-policy-through-a-group-role",
+        "project-id-not-in-policy",
+        "project_note",
+    )
+}
+
+#[test]
 fn fails_when_the_application_role_can_act_as_the_owner() -> Result<()> {
     fails_with(
         "fail-application-role-membership",

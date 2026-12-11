@@ -27,14 +27,16 @@ const RECORD_FORBIDDEN: [&str; 6] = [
 
 /// Policies combine with OR when permissive and with AND when restrictive, so a column isolates
 /// the rows the application role sees only when a restrictive policy uses it, or when every
-/// permissive policy that applies to the role does: one permissive policy without it opens the
-/// table. Policies for other roles, such as the retention job's, do not count. `$1` is the
-/// application role.
+/// permissive policy that applies to the role, directly, through PUBLIC or through a role it is
+/// a member of, does: one permissive policy without it opens the table. Policies for other roles,
+/// such as the retention job's, do not count. `$1` is the application role.
 const TABLES: &str = "
     WITH applying AS (
         SELECT p.schemaname, p.tablename, p.permissive,
                coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '') AS expression
-        FROM pg_policies p WHERE p.roles && ARRAY[$1::name, 'public'::name]
+        FROM pg_policies p
+        WHERE EXISTS (SELECT 1 FROM unnest(p.roles) AS granted
+                      WHERE CASE WHEN granted = 'public' THEN true ELSE pg_has_role($1, granted, 'MEMBER') END)
     )
     SELECT c.relname::text AS name, c.relrowsecurity AS enabled, c.relrowsecurity AND c.relforcerowsecurity AS forced,
            pg_get_userbyid(c.relowner)::text AS owner,
