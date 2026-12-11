@@ -1,0 +1,23 @@
+# Text files use LF in the repo and on checkout, on every operating system.
+* text=auto eol=lf
+
+# Windows batch files only run with CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files are never normalized or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.avif binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.gz binary
+*.tar binary
