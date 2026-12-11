@@ -1,0 +1,3 @@
+# Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
+allowBuilds:
+  puppeteer: true

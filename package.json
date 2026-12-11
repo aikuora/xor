@@ -1,0 +1,9 @@
+{
+  "name": "xor-devtools",
+  "private": true,
+  "description": "The devtools of the repository that run on Node.",
+  "packageManager": "pnpm@12.29.0",
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "12.2.0"
+  }
+}

@@ -30,9 +30,9 @@ taskOptions:
 tasks:
   # Installs what a first `proto install` cannot. proto ignores the plugins of a folder it does
   # not trust, so a clean clone gets only proto's built-in tools until the repository is trusted;
-  # running setup is the decision to trust it. Then the git hooks.
+  # running setup is the decision to trust it. Then the Node devtools and the git hooks.
   setup:
-    script: 'proto trust . && proto install && lefthook install'
+    script: 'proto trust . && proto install && pnpm install --frozen-lockfile && lefthook install'
     options:
       cache: false
       runInCI: false
@@ -96,6 +96,46 @@ tasks:
     command: "sh tools/cargo.sh nextest run --workspace --exclude acceptance --locked --no-tests=pass -E 'not binary(catalog)'"
     inputs: ['@group(rust)', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
 
+  # Vulnerabilities in every lockfile. The license list binds what ships, which cargo-deny judges;
+  # the only other lockfile holds devtools, which the list does not bind.
+  osv:
+    command: 'osv-scanner scan source --recursive .'
+    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'osv-scanner.toml']
+
+  # The whole history, with any secret redacted from the output.
+  secrets:
+    command: 'betterleaks git --redact --no-banner .'
+    inputs: ['**/*']
+
+  # Links between the repository's own files; `links-external` adds every web address, nightly.
+  links:
+    command: 'lychee --offline --no-progress --include-fragments --exclude-path node_modules --exclude-path target .'
+    inputs: ['**/*.md']
+
+  links-external:
+    command: 'lychee --no-progress --include-fragments --exclude-path node_modules --exclude-path target .'
+    inputs: ['**/*.md']
+    options:
+      runInCI: false
+
+  # The Mermaid diagrams of the Markdown files a change touches.
+  diagrams:
+    command: 'sh tools/diagrams.sh'
+    inputs: ['**/*.md', 'tools/diagrams.sh', 'pnpm-lock.yaml']
+    options:
+      affectedFiles: 'args'
+
+  workflows:
+    command: 'actionlint'
+    inputs: ['.github/workflows/**/*']
+
+  # Line coverage of every test, measured nightly.
+  coverage:
+    command: 'sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass'
+    inputs: ['@group(rust)', 'tools/checks/tests/**/*']
+    options:
+      runInCI: false
+
   # The architecture checks of every unit's migrations, and the catalog check's own fixture tests,
   # in PostgreSQL containers.
   catalog:
@@ -127,6 +167,11 @@ tasks:
       - '~:lint-config'
       - '~:complexity'
       - '~:duplication'
+      - '~:osv'
+      - '~:secrets'
+      - '~:links'
+      - '~:diagrams'
+      - '~:workflows'
       - '~:test'
       - '~:catalog'
     options:

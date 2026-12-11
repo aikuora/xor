@@ -1,0 +1,97 @@
+# Every pull request runs the checks a change affects, with the same moon tasks a developer runs.
+# Jobs only set up the machine and call moon. Caches are restored here and saved only from main.
+name: pull request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to the pull request cancels the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXTEST_PROFILE: ci
+
+jobs:
+  checks:
+    name: checks of what changed
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+          cache-base: main
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: >-
+          moon ci repo:format-check repo:clippy repo:deny repo:filesize repo:reasons
+          repo:lint-config repo:complexity repo:duplication repo:osv repo:secrets repo:test
+
+  # Containers cost the most, so the job asks moon first whether the change affects the
+  # migrations' catalog, and sets up Rust and runs it only when it does.
+  catalog:
+    name: migrations' catalog
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache-base: main
+      - id: affected
+        run: |
+          affected=$(moon query affected < /dev/null)
+          catalog=$(jq -n --argjson affected "$affected" '($affected.tasks // {}) | has("repo:catalog")')
+          echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
+      - if: steps.affected.outputs.catalog == 'true'
+        run: proto install
+      - if: steps.affected.outputs.catalog == 'true'
+        uses: ./.github/actions/rust
+      - if: steps.affected.outputs.catalog == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - if: steps.affected.outputs.catalog == 'true'
+        run: moon ci repo:catalog
+
+  documents:
+    name: links and diagrams
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache: false
+      - run: proto install lychee && proto install node && proto install pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: moon ci repo:links repo:diagrams
+
+  workflows:
+    name: workflow files
+    runs-on: ubuntu-slim
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache: false
+      - run: proto install actionlint
+      - run: moon ci repo:workflows

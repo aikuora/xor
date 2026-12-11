@@ -1,0 +1,9 @@
+# Advisories accepted for now, each with why. Both are unmaintained notices, not vulnerabilities,
+# for crates testcontainers pulls into the repository's own checks, which never ship.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0440"
+reason = "astral-tokio-tar is unmaintained; testcontainers 0.28.0, pinned by the standards, uses it only in the checks tool"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained; it is in the lockfile only through the Docker client of testcontainers 0.28.0, pinned by the standards, and is not compiled"
