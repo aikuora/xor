@@ -1,7 +1,5 @@
 # Xor
 
-## What it is
-
 The open core of Xor, under the [Apache-2.0 license](LICENSE), for the people and agents who build
 it. It holds no unit yet: only the devtools, checks, git hooks and workflows that judge every
 change.
