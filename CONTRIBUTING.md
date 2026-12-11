@@ -6,12 +6,13 @@ collaborators, through GitHub's interaction limits, renewed every 6 months.
 
 ## How a change is proposed
 
-1. Branch from an updated `main`. `main` is protected: a change enters only through a pull request
-   whose CI passed and that is up to date with `main`, and it is merged by rebase.
+1. Branch from an updated `main`. A change enters `main` only through a pull request whose CI
+   passed and that is up to date with `main`, and it is merged by rebase.
 2. Install the tools and the git hooks with the setup command of [README.md](README.md), and keep
    every check passing: `moon run repo:check`.
-3. Write each commit as a Conventional Commit with no scope and no line over 72 characters, whose
-   body explains why the change exists; the commit-msg hook checks it with `committed`. A commit
+3. Write each commit as a Conventional Commit of type build, chore, ci, docs, feat, fix, perf,
+   refactor, revert or test, with no scope and no line over 72 characters, whose body explains why
+   the change exists; the commit-msg hook checks it with `committed`. A commit
    names no ticket and no author, since the repository is public.
 4. Sign off every commit of an outside contribution with the Developer Certificate of Origin
    (<https://developercertificate.org>): `git commit -s`. The sign-off line is the one place where a

@@ -1,14 +1,16 @@
 # Xor
 
-The open core of Aikuora Xor, open source under the [Apache-2.0 license](LICENSE). Today the
-repository holds no unit yet: only the devtools, checks, git hooks and workflows that every unit's
-code will have to pass.
+## What it is
+
+The open core of Xor, under the [Apache-2.0 license](LICENSE), for the people and agents who build
+it. It holds no unit yet: only the devtools, checks, git hooks and workflows that judge every
+change.
 
 ## How to run it
 
-Install once per Mac, with Homebrew (`brew install`): proto, rustup, at least Colima 0.10.3 (on
-Lima 2.3.1) and the docker CLI 29.10. Start Colima with `colima start --vm-type vz --disk 40`.
-Every command runs from the repository's root and works as written in a clean clone.
+Install once per Mac, with Homebrew (`brew install`): proto, rustup, at least Colima 0.10.3 (on Lima
+2.3.1) and the docker CLI 29.10. Start Colima with `colima start --vm-type vz --disk 40`. Every
+command runs from the repository's root and works as written in a clean clone.
 
 Install every pinned tool, the Node devtools and the git hooks:
 
@@ -34,7 +36,7 @@ moon run repo:format
 | Run the unit tests and the checks' fixture tests | `moon run repo:test` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the acceptance tests of the repository, on the Mac | `moon run repo:acceptance` |
-| Run the pull-request workflow in containers | `act pull_request` |
+| Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto
 install` installs only proto's built-in tools; `moon run repo:setup` trusts the repository with
@@ -58,12 +60,13 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
 | `workflows` | a workflow file actionlint rejects |
 
-`checks <check> <root>`, the binary of `tools/checks`, runs the checks of the repository's own code
-on any repository root: it prints one `path:line: rule: message` line per violation and exits 0
-when there is none, 1 when there are violations and 2 when the check cannot run.
+`target/tools/bin/checks <check> <root>`, the binary of `tools/checks` that the tasks build, runs
+the checks of the repository's own code on any repository root: it prints one `path:line: rule:
+message` line per violation and exits 0 when there is none, 1 when there are violations and 2 when
+the check cannot run.
 
-The pre-commit hook formats the staged Rust files, runs the checks the staged files affect and
-scans them for secrets; the commit-msg hook validates the message with `committed.toml`.
+The pre-commit hook formats the staged Rust files, runs the checks the staged files affect and scans
+them for secrets; the commit-msg hook validates the message with `committed.toml`.
 
 ## Units
 
