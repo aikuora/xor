@@ -1,0 +1,12 @@
+# The commit-msg hook's rules: Conventional Commits without a scope and no line over 72 columns.
+# committed's subject_length counts only up to a title's last space, so hard_line_length, which
+# takes its limit from line_length and covers every line, enforces the 72. An empty scope is the
+# only one allowed, since an empty list would allow every scope.
+style = "conventional"
+allowed_types = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "test"]
+allowed_scopes = [""]
+line_length = 72
+hard_line_length = 72
+subject_length = 72
+subject_capitalized = false
+imperative_subject = false

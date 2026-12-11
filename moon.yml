@@ -4,3 +4,11 @@ layer: 'tool'
 project:
   title: 'repo'
   description: 'The checks, tests and setup of the whole repository.'
+
+tasks:
+  # Installs what `proto install` cannot: the git hooks.
+  setup:
+    command: 'lefthook install'
+    options:
+      cache: false
+      runInCI: false
