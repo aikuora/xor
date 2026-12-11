@@ -1,0 +1,28 @@
+# Prebuilt osv-scanner binaries from its GitHub releases, published as bare executables.
+name = "osv-scanner"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "osv-scanner_linux_{arch}"
+checksum-file = "osv-scanner_SHA256SUMS"
+
+[platform.macos]
+archs = ["aarch64"]
+download-file = "osv-scanner_darwin_{arch}"
+checksum-file = "osv-scanner_SHA256SUMS"
+
+[install]
+download-url = "https://github.com/google/osv-scanner/releases/download/v{version}/{download_file}"
+checksum-url = "https://github.com/google/osv-scanner/releases/download/v{version}/{checksum_file}"
+
+[install.arch]
+x86_64 = "amd64"
+aarch64 = "arm64"
+
+[install.exes.osv-scanner]
+exe-path = "osv-scanner"
+primary = true
+
+[resolve]
+git-url = "https://github.com/google/osv-scanner"

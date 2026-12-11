@@ -1,0 +1,28 @@
+# Prebuilt betterleaks binaries from its GitHub releases.
+name = "betterleaks"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "betterleaks_{version}_linux_{arch}.tar.gz"
+checksum-file = "checksums.txt"
+
+[platform.macos]
+archs = ["aarch64"]
+download-file = "betterleaks_{version}_darwin_{arch}.tar.gz"
+checksum-file = "checksums.txt"
+
+[install]
+download-url = "https://github.com/betterleaks/betterleaks/releases/download/v{version}/{download_file}"
+checksum-url = "https://github.com/betterleaks/betterleaks/releases/download/v{version}/{checksum_file}"
+
+[install.arch]
+x86_64 = "x64"
+aarch64 = "arm64"
+
+[install.exes.betterleaks]
+exe-path = "betterleaks"
+primary = true
+
+[resolve]
+git-url = "https://github.com/betterleaks/betterleaks"

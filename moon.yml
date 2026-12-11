@@ -1,0 +1,6 @@
+# The repository's tasks. Each lists its exact inputs, so `moon ci` runs only what a change affects.
+layer: 'tool'
+
+project:
+  title: 'repo'
+  description: 'The checks, tests and setup of the whole repository.'

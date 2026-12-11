@@ -1,0 +1,21 @@
+# Prebuilt cargo-llvm-cov binaries from its GitHub releases, which publish no checksums.
+name = "cargo-llvm-cov"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "cargo-llvm-cov-{arch}-unknown-linux-gnu.tar.gz"
+
+[platform.macos]
+archs = ["aarch64"]
+download-file = "cargo-llvm-cov-universal-apple-darwin.tar.gz"
+
+[install]
+download-url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v{version}/{download_file}"
+
+[install.exes.cargo-llvm-cov]
+exe-path = "cargo-llvm-cov"
+primary = true
+
+[resolve]
+git-url = "https://github.com/taiki-e/cargo-llvm-cov"

@@ -1,0 +1,29 @@
+# Prebuilt cargo-nextest binaries from its GitHub releases.
+name = "cargo-nextest"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "cargo-nextest-{version}-{arch}-unknown-linux-gnu.tar.gz"
+checksum-file = "cargo-nextest-{version}-{arch}-unknown-linux-gnu.sha256"
+
+[platform.macos]
+download-file = "cargo-nextest-{version}-universal-apple-darwin.tar.gz"
+checksum-file = "cargo-nextest-{version}-universal-apple-darwin.sha256"
+
+[platform.windows]
+archs = ["x86_64"]
+download-file = "cargo-nextest-{version}-{arch}-pc-windows-msvc.tar.gz"
+checksum-file = "cargo-nextest-{version}-{arch}-pc-windows-msvc.sha256"
+
+[install]
+download-url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{version}/{download_file}"
+checksum-url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-{version}/{checksum_file}"
+
+[install.exes.cargo-nextest]
+exe-path = "cargo-nextest"
+primary = true
+
+[resolve]
+git-url = "https://github.com/nextest-rs/nextest"
+version-pattern = "^cargo-nextest-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"

@@ -1,0 +1,27 @@
+# Prebuilt lefthook binaries from its GitHub releases, published as bare executables.
+name = "lefthook"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "lefthook_{version}_Linux_{arch}"
+checksum-file = "lefthook_checksums.txt"
+
+[platform.macos]
+archs = ["aarch64"]
+download-file = "lefthook_{version}_MacOS_{arch}"
+checksum-file = "lefthook_checksums.txt"
+
+[install]
+download-url = "https://github.com/evilmartians/lefthook/releases/download/v{version}/{download_file}"
+checksum-url = "https://github.com/evilmartians/lefthook/releases/download/v{version}/{checksum_file}"
+
+[install.arch]
+aarch64 = "arm64"
+
+[install.exes.lefthook]
+exe-path = "lefthook"
+primary = true
+
+[resolve]
+git-url = "https://github.com/evilmartians/lefthook"

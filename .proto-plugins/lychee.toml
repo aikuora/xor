@@ -1,0 +1,27 @@
+# Prebuilt lychee binaries from its GitHub releases, whose tags carry a `lychee-` prefix.
+name = "lychee"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+archive-prefix = "lychee-{arch}-unknown-linux-gnu"
+download-file = "lychee-{arch}-unknown-linux-gnu.tar.gz"
+checksum-file = "lychee-{arch}-unknown-linux-gnu.tar.gz.sha256"
+
+[platform.macos]
+archs = ["aarch64"]
+archive-prefix = "lychee-{arch}-apple-darwin"
+download-file = "lychee-{arch}-apple-darwin.tar.gz"
+checksum-file = "lychee-{arch}-apple-darwin.tar.gz.sha256"
+
+[install]
+download-url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v{version}/{download_file}"
+checksum-url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v{version}/{checksum_file}"
+
+[install.exes.lychee]
+exe-path = "lychee"
+primary = true
+
+[resolve]
+git-url = "https://github.com/lycheeverse/lychee"
+version-pattern = "^lychee-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"

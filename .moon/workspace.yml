@@ -1,0 +1,9 @@
+# One project, `repo`, at the root: the repository has one Rust workspace and no unit yet. Each unit
+# becomes a project of its own when it is created.
+projects:
+  repo: '.'
+
+vcs:
+  client: 'git'
+  defaultBranch: 'main'
+  provider: 'github'

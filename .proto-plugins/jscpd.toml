@@ -1,0 +1,30 @@
+# Prebuilt jscpd binaries from its GitHub releases.
+name = "jscpd"
+type = "cli"
+
+[platform.linux]
+archs = ["x86_64", "aarch64"]
+download-file = "jscpd-linux-{arch}-gnu.tar.gz"
+
+[platform.macos]
+archs = ["aarch64"]
+download-file = "jscpd-darwin-{arch}.tar.gz"
+
+[platform.windows]
+archs = ["x86_64"]
+download-file = "jscpd-windows-{arch}-msvc.tar.gz"
+
+[install]
+download-url = "https://github.com/kucherenko/jscpd/releases/download/v{version}/{download_file}"
+checksum-url = "https://github.com/kucherenko/jscpd/releases/download/v{version}/checksums.txt"
+
+[install.arch]
+x86_64 = "x64"
+aarch64 = "arm64"
+
+[install.exes.jscpd]
+exe-path = "jscpd"
+primary = true
+
+[resolve]
+git-url = "https://github.com/kucherenko/jscpd"
