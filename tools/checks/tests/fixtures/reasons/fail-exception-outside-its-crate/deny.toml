@@ -1,0 +1,15 @@
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "only a development tool uses the unmaintained crate" },
+]
+
+[bans]
+skip = [
+    { crate = "windows-sys@0.52.0", reason = "two platform crates still pin the older release" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0"]
+exceptions = [
+    { allow = ["OpenSSL"], crate = "ring", reason = "ring keeps OpenSSL's license for its assembly" },
+]

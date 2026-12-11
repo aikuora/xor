@@ -1,0 +1,5 @@
+[package]
+name = "allowed-licenses"
+version = "0.1.0"
+edition = "2024"
+license = "MIT AND MIT-0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND ISC AND 0BSD AND Zlib AND Unicode-3.0 AND CC0-1.0 AND BSL-1.0 AND Unlicense AND MPL-2.0"

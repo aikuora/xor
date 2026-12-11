@@ -4,18 +4,26 @@ use sqlx::Row;
 
 use crate::error::CheckError;
 
-use super::database::{Database, unavailable};
+use super::database::{Database, database_failed};
 use super::params::Params;
-use super::{Finding, finding};
+use super::{Finding, finding, roles};
 
 /// sqlx's own bookkeeping, outside row-level security.
 pub const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 /// The action record: entries are only appended to, and their content only erased.
 pub const RECORD_TABLES: [&str; 2] = ["record_entry", "record_content"];
-/// Every table privilege PostgreSQL has.
-const ALL_PRIVILEGES: &str = "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER";
-/// What the application role may not do to the record.
-const RECORD_FORBIDDEN: [&str; 5] = ["UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+/// Every table privilege PostgreSQL 18 has.
+const ALL_PRIVILEGES: &str =
+    "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN";
+/// What the application role may not do to the record. MAINTAIN would let it lock the record.
+const RECORD_FORBIDDEN: [&str; 6] = [
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+    "MAINTAIN",
+];
 
 const TABLES: &str = "
     SELECT c.relname::text AS name, c.relrowsecurity AS enabled, c.relrowsecurity AND c.relforcerowsecurity AS forced,
@@ -23,19 +31,21 @@ const TABLES: &str = "
            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped) AS has_project,
            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'org_id' AND NOT a.attisdropped) AS has_org,
            EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = n.nspname AND p.tablename = c.relname
+                   AND (coalesce(p.qual, '') LIKE '%project_id%' OR coalesce(p.with_check, '') LIKE '%project_id%')) AS project_policy,
+           EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = n.nspname AND p.tablename = c.relname
                    AND (coalesce(p.qual, '') LIKE '%org_id%' OR coalesce(p.with_check, '') LIKE '%org_id%')) AS org_policy
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
     ORDER BY c.relname";
 
-/// How a table isolates customer organizations.
+/// How a table isolates projects, or customer organizations, by its `project_id` or `org_id`.
 #[derive(PartialEq, Eq)]
-enum OrgIsolation {
-    /// It holds no organization's rows.
+enum Isolation {
+    /// It has no such column.
     NoColumn,
-    /// It has `org_id`, and a policy uses it.
+    /// It has the column, and a policy uses it.
     Policy,
-    /// It has `org_id`, and no policy uses it.
+    /// It has the column, and no policy uses it.
     Unenforced,
 }
 
@@ -47,37 +57,40 @@ pub struct Table {
     enabled: bool,
     /// Row-level security is enabled and forced, even on the table's owner.
     forced: bool,
-    has_project: bool,
-    org: OrgIsolation,
+    project: Isolation,
+    org: Isolation,
 }
 
 pub async fn tables(database: &Database) -> Result<Vec<Table>, CheckError> {
     let rows = sqlx::query(TABLES)
         .fetch_all(&database.admin)
         .await
-        .map_err(unavailable)?;
+        .map_err(database_failed)?;
     rows.iter()
         .map(|row| {
             Ok(Table {
-                name: row.try_get("name").map_err(unavailable)?,
-                enabled: row.try_get("enabled").map_err(unavailable)?,
-                forced: row.try_get("forced").map_err(unavailable)?,
-                owner: row.try_get("owner").map_err(unavailable)?,
-                has_project: row.try_get("has_project").map_err(unavailable)?,
-                org: org_isolation(
-                    row.try_get("has_org").map_err(unavailable)?,
-                    row.try_get("org_policy").map_err(unavailable)?,
+                name: row.try_get("name").map_err(database_failed)?,
+                enabled: row.try_get("enabled").map_err(database_failed)?,
+                forced: row.try_get("forced").map_err(database_failed)?,
+                owner: row.try_get("owner").map_err(database_failed)?,
+                project: isolation(
+                    row.try_get("has_project").map_err(database_failed)?,
+                    row.try_get("project_policy").map_err(database_failed)?,
+                ),
+                org: isolation(
+                    row.try_get("has_org").map_err(database_failed)?,
+                    row.try_get("org_policy").map_err(database_failed)?,
                 ),
             })
         })
         .collect()
 }
 
-fn org_isolation(has_org: bool, org_policy: bool) -> OrgIsolation {
-    match (has_org, org_policy) {
-        (false, _) => OrgIsolation::NoColumn,
-        (true, true) => OrgIsolation::Policy,
-        (true, false) => OrgIsolation::Unenforced,
+fn isolation(has_column: bool, policy_uses_it: bool) -> Isolation {
+    match (has_column, policy_uses_it) {
+        (false, _) => Isolation::NoColumn,
+        (true, true) => Isolation::Policy,
+        (true, false) => Isolation::Unenforced,
     }
 }
 
@@ -100,21 +113,32 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
             .await?,
         );
     }
-    found.extend(application_role(database, params).await?);
-    if tables.iter().any(|table| table.name == MIGRATIONS_TABLE) {
-        let app = &params.application_role;
-        if has_privilege(database, app, MIGRATIONS_TABLE, ALL_PRIVILEGES).await? {
-            found.push(finding(
-                "migrations-table-privilege",
-                format!("{app} has a privilege on {MIGRATIONS_TABLE}"),
-            ));
-        }
+    found.extend(roles::run(database, params).await?);
+    found.extend(views(database).await?);
+    found.extend(privileges(database, &params.application_role, &tables).await?);
+    Ok(found)
+}
+
+/// What the application role holds on sqlx's table and on the record.
+async fn privileges(
+    database: &Database,
+    app: &str,
+    tables: &[Table],
+) -> Result<Vec<Finding>, CheckError> {
+    let mut found = Vec::new();
+    if tables.iter().any(|table| table.name == MIGRATIONS_TABLE)
+        && has_privilege(database, app, MIGRATIONS_TABLE, ALL_PRIVILEGES).await?
+    {
+        found.push(finding(
+            "migrations-table-privilege",
+            format!("{app} has a privilege on {MIGRATIONS_TABLE}"),
+        ));
     }
     for table in tables
         .iter()
         .filter(|table| RECORD_TABLES.contains(&table.name.as_str()))
     {
-        found.extend(record_privileges(database, &params.application_role, &table.name).await?);
+        found.extend(record_privileges(database, app, &table.name).await?);
     }
     Ok(found)
 }
@@ -132,7 +156,7 @@ fn judge_table(table: &Table, params: &Params) -> Vec<Finding> {
         };
     }
     let mut found = Vec::new();
-    if !params.restricted_tables.contains_key(name) && !table.has_project {
+    if !params.restricted_tables.contains_key(name) && table.project == Isolation::NoColumn {
         found.push(finding(
             "missing-project-id",
             format!("{name} has no project_id"),
@@ -144,7 +168,13 @@ fn judge_table(table: &Table, params: &Params) -> Vec<Finding> {
             format!("{name} does not enable and force row-level security"),
         ));
     }
-    if table.org == OrgIsolation::Unenforced {
+    if table.project == Isolation::Unenforced {
+        found.push(finding(
+            "project-id-not-in-policy",
+            format!("{name} has project_id but no policy uses it"),
+        ));
+    }
+    if table.org == Isolation::Unenforced {
         found.push(finding(
             "org-id-not-in-policy",
             format!("{name} has org_id but no policy uses it"),
@@ -170,7 +200,7 @@ async fn restricted_policies(
             .bind(table)
             .fetch_all(&database.admin)
             .await
-            .map_err(unavailable)?;
+            .map_err(database_failed)?;
     let mut found = Vec::new();
     if rows.is_empty() {
         found.push(finding(
@@ -180,8 +210,8 @@ async fn restricted_policies(
     }
     for row in &rows {
         let (policy, roles): (String, Vec<String>) = (
-            row.try_get(0).map_err(unavailable)?,
-            row.try_get(1).map_err(unavailable)?,
+            row.try_get(0).map_err(database_failed)?,
+            row.try_get(1).map_err(database_failed)?,
         );
         if roles.iter().any(|granted| granted != role) {
             found.push(finding(
@@ -196,34 +226,29 @@ async fn restricted_policies(
     Ok(found)
 }
 
-async fn application_role(
-    database: &Database,
-    params: &Params,
-) -> Result<Vec<Finding>, CheckError> {
-    let app = &params.application_role;
-    let row = sqlx::query("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1")
-        .bind(app)
-        .fetch_one(&database.admin)
+/// A view runs with its owner's rights unless it is a security invoker, and a materialized view
+/// keeps a copy of rows outside any policy, so either would show rows row-level security hides.
+const BYPASSING_VIEWS: &str = "
+    SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND (c.relkind = 'm' OR (c.relkind = 'v' AND NOT coalesce(c.reloptions::text[]
+           && ARRAY['security_invoker=true', 'security_invoker=on', 'security_invoker=1'], false)))
+    ORDER BY 1";
+
+async fn views(database: &Database) -> Result<Vec<Finding>, CheckError> {
+    let names: Vec<String> = sqlx::query_scalar(BYPASSING_VIEWS)
+        .fetch_all(&database.admin)
         .await
-        .map_err(unavailable)?;
-    let (superuser, bypass): (bool, bool) = (
-        row.try_get(0).map_err(unavailable)?,
-        row.try_get(1).map_err(unavailable)?,
-    );
-    let mut found = Vec::new();
-    if superuser {
-        found.push(finding(
-            "application-role-superuser",
-            format!("{app} is a superuser"),
-        ));
-    }
-    if bypass {
-        found.push(finding(
-            "application-role-bypassrls",
-            format!("{app} can bypass row-level security"),
-        ));
-    }
-    Ok(found)
+        .map_err(database_failed)?;
+    Ok(names
+        .into_iter()
+        .map(|name| {
+            finding(
+                "view-bypasses-rls",
+                format!("{name} shows rows without the policies of the tables it reads"),
+            )
+        })
+        .collect())
 }
 
 async fn record_privileges(
@@ -260,7 +285,7 @@ async fn has_privilege(
         .bind(privileges)
         .fetch_one(&database.admin)
         .await
-        .map_err(unavailable)
+        .map_err(database_failed)
 }
 
 /// UPDATE can also be granted per column, which `has_table_privilege` does not see.
@@ -274,5 +299,5 @@ async fn has_any_column_update(
         .bind(table)
         .fetch_one(&database.admin)
         .await
-        .map_err(unavailable)
+        .map_err(database_failed)
 }

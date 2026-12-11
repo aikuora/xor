@@ -3,10 +3,12 @@
 use std::path::Path;
 
 use crate::error::CheckError;
-use crate::sources;
+use crate::sources::{self, RepoFile};
 use crate::violation::Violation;
 
 mod deny_entries;
+mod exceptions;
+mod osv_ignores;
 #[cfg(test)]
 mod tests;
 
@@ -30,25 +32,47 @@ const COMMENT_MARKERS: [&str; 4] = [
 ];
 
 /// Where the fixtures of the checks' own tests plant suppressions without reasons on purpose.
-const FIXTURES: &str = "tests/fixtures/";
+const FIXTURES: &str = "tools/checks/tests/fixtures/";
+/// Configuration files, where a devtool's suppression comment can live as well as in code.
+const CONFIGURATION: [&str; 5] = ["yml", "yaml", "toml", "json", "example"];
 
 pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
     let mut violations = Vec::new();
     for file in sources::files(root)? {
-        if file.relative.contains(FIXTURES) {
-            continue;
-        }
-        if file.file_name() == "deny.toml" {
-            violations.extend(deny_entries::judge(&file.relative, &file.read()?));
-        } else if file.is_code() {
-            violations.extend(judge(&file.relative, &file.read()?));
+        if !file.relative.starts_with(FIXTURES) {
+            violations.extend(judge_file(&file)?);
         }
     }
     Ok(violations)
 }
 
+/// Each kind of file has its own suppressions: cargo-deny's and osv-scanner's entries, lint
+/// attributes and comments in code, and comments in configuration.
+fn judge_file(file: &RepoFile) -> Result<Vec<Violation>, CheckError> {
+    let judge_text: fn(&str, &str) -> Vec<Violation> = match file.file_name() {
+        "deny.toml" => deny_entries::judge,
+        "osv-scanner.toml" => osv_ignores::judge,
+        _ if file.is_code() => judge,
+        _ if is_configuration(&file.relative) => judge_markers,
+        _ => return Ok(Vec::new()),
+    };
+    Ok(judge_text(&file.relative, &file.read()?))
+}
+
 pub fn judge(path: &str, text: &str) -> Vec<Violation> {
     let mut violations = judge_attributes(path, text);
+    violations.extend(judge_markers(path, text));
+    violations
+}
+
+fn is_configuration(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| CONFIGURATION.contains(&extension))
+}
+
+/// The devtools' suppression comments of any file.
+fn judge_markers(path: &str, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
     for (index, line) in text.lines().enumerate() {
         for marker in COMMENT_MARKERS {
             if line
@@ -72,8 +96,9 @@ fn judge_attributes(path: &str, text: &str) -> Vec<Violation> {
     for attribute in LINT_ATTRIBUTES {
         for (at, _) in text.match_indices(attribute) {
             let body = attribute_body(&text[at..]);
+            let line = text[..at].matches('\n').count() + 1;
+            violations.extend(exceptions::judge(path, line, body));
             if !has_attribute_reason(body) {
-                let line = text[..at].matches('\n').count() + 1;
                 violations.push(Violation::new(
                     path,
                     line,

@@ -14,7 +14,7 @@ pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
     // jscpd runs in the copy, so its configuration is named by an absolute path.
     let configuration = root
         .canonicalize()
-        .map_err(|error| CheckError::read(root, error))?
+        .map_err(|error| CheckError::file(root, error))?
         .join(".jscpd.json");
     sources::with_code_without_tests(
         root,

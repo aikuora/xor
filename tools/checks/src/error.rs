@@ -9,17 +9,17 @@ pub enum CheckError {
     MissingTool { tool: String },
     #[error("{tool} could not run: {detail}")]
     Tool { tool: String, detail: String },
-    #[error("cannot read {path}: {source}")]
-    Read { path: String, source: io::Error },
+    #[error("cannot use the file {path}: {source}")]
+    File { path: String, source: io::Error },
     #[error("invalid {path}: {detail}")]
     InvalidConfig { path: String, detail: String },
-    #[error("the database of the catalog check is unavailable: {0}")]
+    #[error("the catalog check's database failed: {0}")]
     Database(String),
 }
 
 impl CheckError {
-    pub fn read(path: &std::path::Path, source: io::Error) -> Self {
-        Self::Read {
+    pub fn file(path: &std::path::Path, source: io::Error) -> Self {
+        Self::File {
             path: path.display().to_string(),
             source,
         }

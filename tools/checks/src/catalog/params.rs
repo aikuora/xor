@@ -5,6 +5,9 @@ use serde::Deserialize;
 
 use crate::error::CheckError;
 
+/// The tables the standards let go without `project_id`, readable by one role only.
+const RESTRICTABLE: [&str; 2] = ["operator_credential", "seal"];
+
 /// What the check needs to know about a unit's database that its migrations do not say.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +33,7 @@ pub struct Params {
 
 impl Params {
     pub fn read(path: &Path) -> Result<Self, CheckError> {
-        let text = std::fs::read_to_string(path).map_err(|error| CheckError::read(path, error))?;
+        let text = std::fs::read_to_string(path).map_err(|error| CheckError::file(path, error))?;
         let params: Self =
             serde_json::from_str(&text).map_err(|error| invalid(path, &error.to_string()))?;
         params.validate().map_err(|detail| invalid(path, &detail))?;
@@ -56,6 +59,15 @@ impl Params {
             .find(|name| !is_identifier(name))
         {
             return Err(format!("`{name}` is not a plain identifier"));
+        }
+        // Only these tables may go without `project_id`; any other would weaken the isolation
+        // between projects.
+        if let Some(table) = self
+            .restricted_tables
+            .keys()
+            .find(|table| !RESTRICTABLE.contains(&table.as_str()))
+        {
+            return Err(format!("`{table}` cannot be a restricted table"));
         }
         let settings = [&self.project_setting, &self.org_setting];
         if let Some(name) = settings

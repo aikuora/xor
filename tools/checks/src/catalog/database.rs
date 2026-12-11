@@ -47,12 +47,16 @@ impl Database {
             .with_env_var("POSTGRES_PASSWORD", THROWAWAY_PASSWORD)
             .start()
             .await
-            .map_err(unavailable)?;
-        let host = container.get_host().await.map_err(unavailable)?.to_string();
+            .map_err(database_failed)?;
+        let host = container
+            .get_host()
+            .await
+            .map_err(database_failed)?
+            .to_string();
         let port = container
             .get_host_port_ipv4(POSTGRES_PORT)
             .await
-            .map_err(unavailable)?;
+            .map_err(database_failed)?;
         let admin = connect(&host, port, SUPERUSER, "postgres").await?;
         let database = Self {
             _container: container,
@@ -90,18 +94,18 @@ impl Database {
         settings: &[(&str, &str)],
         statement: &str,
     ) -> Result<Outcome, CheckError> {
-        let mut transaction = self.admin.begin().await.map_err(unavailable)?;
+        let mut transaction = self.admin.begin().await.map_err(database_failed)?;
         sqlx::query(AssertSqlSafe(format!("SET LOCAL ROLE {role}")))
             .execute(&mut *transaction)
             .await
-            .map_err(unavailable)?;
+            .map_err(database_failed)?;
         for (name, value) in settings {
             sqlx::query("SELECT set_config($1, $2, true)")
                 .bind(*name)
                 .bind(*value)
                 .execute(&mut *transaction)
                 .await
-                .map_err(unavailable)?;
+                .map_err(database_failed)?;
         }
         let outcome = match sqlx::query(AssertSqlSafe(statement.to_owned()))
             .execute(&mut *transaction)
@@ -110,7 +114,7 @@ impl Database {
             Ok(result) => Outcome::Affected(result.rows_affected()),
             Err(error) => Outcome::Refused(error.to_string()),
         };
-        transaction.rollback().await.map_err(unavailable)?;
+        transaction.rollback().await.map_err(database_failed)?;
         Ok(outcome)
     }
 
@@ -120,7 +124,7 @@ impl Database {
             .execute(&self.admin)
             .await
             .map(drop)
-            .map_err(unavailable)
+            .map_err(database_failed)
     }
 
     /// The migration role is a superuser here, so the check judges whatever the migrations do,
@@ -152,9 +156,9 @@ async fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Pg
         .max_connections(2)
         .connect_with(options)
         .await
-        .map_err(unavailable)
+        .map_err(database_failed)
 }
 
-pub fn unavailable(error: impl std::fmt::Display) -> CheckError {
+pub fn database_failed(error: impl std::fmt::Display) -> CheckError {
     CheckError::Database(error.to_string())
 }

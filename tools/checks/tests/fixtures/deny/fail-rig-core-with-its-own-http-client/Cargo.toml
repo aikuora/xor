@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/app", "crates/egress", "crates/internal-client", "crates/telemetry", "crates/vault-key-provider"]
+resolver = "3"

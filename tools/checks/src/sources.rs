@@ -13,7 +13,8 @@ mod tests;
 /// Extensions of the code the limits apply to.
 const CODE_EXTENSIONS: [&str; 9] = ["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sql"];
 
-/// Folders no check reads: build outputs, dependencies and git's own data.
+/// Folders the walk of a folder that is not a repository skips: build outputs, dependencies and
+/// git's own data. In a repository, git's ignore rules decide.
 const SKIPPED_FOLDERS: [&str; 4] = [".git", "target", "node_modules", ".moon"];
 
 /// A file of the judged repository, by its path relative to the root.
@@ -24,7 +25,7 @@ pub struct RepoFile {
 
 impl RepoFile {
     pub fn read(&self) -> Result<String, CheckError> {
-        fs::read_to_string(&self.absolute).map_err(|error| CheckError::read(&self.absolute, error))
+        fs::read_to_string(&self.absolute).map_err(|error| CheckError::file(&self.absolute, error))
     }
 
     pub fn is_code(&self) -> bool {
@@ -60,11 +61,6 @@ pub fn files(root: &Path) -> Result<Vec<RepoFile>, CheckError> {
     };
     let mut files: Vec<RepoFile> = relatives
         .into_iter()
-        .filter(|relative| {
-            !relative
-                .split('/')
-                .any(|part| SKIPPED_FOLDERS.contains(&part))
-        })
         .map(|relative| RepoFile {
             absolute: root.join(&relative),
             relative,
@@ -139,14 +135,14 @@ pub fn with_code_without_tests<T>(
     {
         let target = copy.join(&file.relative);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| CheckError::read(parent, error))?;
+            fs::create_dir_all(parent).map_err(|error| CheckError::file(parent, error))?;
         }
         fs::write(&target, blank_tests(&file.read()?))
-            .map_err(|error| CheckError::read(&target, error))?;
+            .map_err(|error| CheckError::file(&target, error))?;
         relatives.push(file.relative);
     }
     let judged = judge(&copy, &relatives);
-    let removed = fs::remove_dir_all(&copy).map_err(|error| CheckError::read(&copy, error));
+    let removed = fs::remove_dir_all(&copy).map_err(|error| CheckError::file(&copy, error));
     let result = judged?;
     removed.map(|()| result)
 }
@@ -156,7 +152,7 @@ fn temporary_folder() -> Result<PathBuf, CheckError> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let folder = std::env::temp_dir().join(format!("xor-checks-{}-{unique}", std::process::id()));
-    fs::create_dir_all(&folder).map_err(|error| CheckError::read(&folder, error))?;
+    fs::create_dir_all(&folder).map_err(|error| CheckError::file(&folder, error))?;
     Ok(folder)
 }
 
@@ -189,10 +185,10 @@ fn git_files(root: &Path) -> Result<Vec<String>, CheckError> {
 }
 
 fn walk(root: &Path, folder: &Path, found: &mut Vec<String>) -> Result<(), CheckError> {
-    let entries = fs::read_dir(folder).map_err(|error| CheckError::read(folder, error))?;
+    let entries = fs::read_dir(folder).map_err(|error| CheckError::file(folder, error))?;
     for entry in entries {
         let path = entry
-            .map_err(|error| CheckError::read(folder, error))?
+            .map_err(|error| CheckError::file(folder, error))?
             .path();
         let name = path
             .file_name()

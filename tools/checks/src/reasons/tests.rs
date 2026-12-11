@@ -37,7 +37,7 @@ fn an_empty_reason_fails() {
 fn a_reason_rustfmt_moved_to_another_line_passes() {
     let text = concat!(
         "#[",
-        "expect(\n    clippy::print_stdout,\n    reason = \"the report is the output\"\n)]\n"
+        "expect(\n    clippy::dead_code,\n    reason = \"kept for the next release\"\n)]\n"
     );
     assert_eq!(judge("a.rs", text), [] as [crate::violation::Violation; 0]);
 }

@@ -7,6 +7,7 @@ mod database;
 mod inspect;
 mod params;
 mod probes;
+mod roles;
 mod values;
 
 use std::path::{Path, PathBuf};
@@ -75,11 +76,11 @@ fn discover(root: &Path) -> Result<Vec<Unit>, CheckError> {
         return Ok(Vec::new());
     }
     let entries =
-        std::fs::read_dir(&services).map_err(|error| CheckError::read(&services, error))?;
+        std::fs::read_dir(&services).map_err(|error| CheckError::file(&services, error))?;
     let mut units = Vec::new();
     for entry in entries {
         let folder = entry
-            .map_err(|error| CheckError::read(&services, error))?
+            .map_err(|error| CheckError::file(&services, error))?
             .path();
         let migrations = folder.join("migrations");
         if migrations.is_dir() {

@@ -4,7 +4,7 @@ use sqlx::Row;
 
 use crate::error::CheckError;
 
-use super::database::{Database, Outcome, SUPERUSER, unavailable};
+use super::database::{Database, Outcome, SUPERUSER, database_failed};
 use super::inspect::{self, RECORD_TABLES};
 use super::params::Params;
 use super::values::{PROBE_ID, literal, quoted};
@@ -138,17 +138,19 @@ fn entry_probes(params: &Params) -> Vec<Probe> {
 
 async fn content_probes(database: &Database, params: &Params) -> Result<Vec<Probe>, CheckError> {
     let column: String = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute WHERE attrelid = 'record_content'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum LIMIT 1",
+        "SELECT attname::text FROM pg_attribute WHERE attrelid = 'record_content'::regclass AND attnum > 0 AND NOT attisdropped AND attidentity = '' AND attgenerated = '' ORDER BY attnum LIMIT 1",
     )
     .fetch_one(&database.admin)
     .await
-    .map_err(unavailable)?;
+    .map_err(database_failed)?;
+    // The name comes from the catalog, so it is quoted as an identifier.
+    let quoted = format!("\"{}\"", column.replace('"', "\"\""));
     let app = &params.application_role;
     Ok(vec![
         probe(
             "content-update-by-application",
             app,
-            &format!("UPDATE record_content SET {column} = {column}"),
+            &format!("UPDATE record_content SET {quoted} = {quoted}"),
             Expected::Refusal,
         ),
         probe(
@@ -176,13 +178,13 @@ async fn seed_entries(database: &Database, params: &Params) -> Result<(), CheckE
     )
     .fetch_all(&database.admin)
     .await
-    .map_err(unavailable)?;
+    .map_err(database_failed)?;
     let mut columns = Vec::new();
     let mut values = Vec::new();
     for row in &required {
         let (name, type_name): (String, String) = (
-            row.try_get(0).map_err(unavailable)?,
-            row.try_get(1).map_err(unavailable)?,
+            row.try_get(0).map_err(database_failed)?,
+            row.try_get(1).map_err(database_failed)?,
         );
         if name != params.entry_time_column {
             values.push(
@@ -216,7 +218,7 @@ async fn erasure_call(database: &Database, params: &Params) -> Result<Option<Pro
     .bind(function)
     .fetch_optional(&database.admin)
     .await
-    .map_err(unavailable)?;
+    .map_err(database_failed)?;
     let Some(arguments) = arguments else {
         return Ok(None);
     };
