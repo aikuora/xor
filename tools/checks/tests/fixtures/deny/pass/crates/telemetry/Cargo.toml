@@ -1,0 +1,15 @@
+[package]
+name = "telemetry"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+opentelemetry = { path = "../../stubs/opentelemetry", version = "0.1.0" }
+opentelemetry_sdk = { path = "../../stubs/opentelemetry_sdk", version = "0.1.0" }
+opentelemetry-otlp = { path = "../../stubs/opentelemetry-otlp", version = "0.1.0" }
+tracing-opentelemetry = { path = "../../stubs/tracing-opentelemetry", version = "0.1.0" }
+
+[lints]
+workspace = true

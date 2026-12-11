@@ -9,6 +9,12 @@ pre-commit:
       run: rustfmt --edition 2024 {staged_files}
       stage_fixed: true
 
+    # The checks the staged files affect; unchanged checks are skipped or replayed from moon's cache.
+    - name: checks
+      run: >-
+        moon run repo:clippy repo:deny repo:filesize repo:reasons repo:lint-config
+        repo:complexity repo:duplication --affected --status staged
+
     # Only the staged changes, with the secret redacted from the output.
     - name: secrets
       run: betterleaks git --pre-commit --staged --redact --no-banner

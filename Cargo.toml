@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["tools/*"]
+# The fixtures are minimal repositories the checks' tests copy and judge, not members.
+exclude = ["tools/checks/tests/fixtures"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1.0.105"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate"] }
+testcontainers = "0.28.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
+
+# Every member inherits these with `[lints] workspace = true`; none may loosen them.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+too_many_lines = "deny"
+excessive_nesting = "deny"
+too_many_arguments = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+# Debug info takes most of `target/` on the Mac; line tables still give backtraces their file and
+# line. sccache never caches a crate built incrementally, so incremental builds are off.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+# Dependencies build with no debug info at all: their frames in a backtrace lose file and line.
+[profile.dev.package."*"]
+debug = false

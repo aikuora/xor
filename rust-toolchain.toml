@@ -1,0 +1,5 @@
+# The Rust of the system's standards. llvm-tools feeds the nightly coverage run.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+profile = "minimal"

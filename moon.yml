@@ -1,14 +1,134 @@
-# The repository's tasks. Each lists its exact inputs, so `moon ci` runs only what a change affects.
+# The repository's tasks. Each lists its exact inputs, so `moon ci` runs only what a change affects,
+# and `check` runs every check whatever changed. Compiling tasks go through `tools/cargo.sh`.
 layer: 'tool'
 
 project:
   title: 'repo'
   description: 'The checks, tests and setup of the whole repository.'
 
+fileGroups:
+  rust:
+    - '**/*.rs'
+    - '**/Cargo.toml'
+    - 'Cargo.lock'
+    - 'rust-toolchain.toml'
+    - 'clippy.toml'
+    - '.config/nextest.toml'
+    - 'tools/cargo.sh'
+  code:
+    - '**/*.{rs,ts,tsx,js,jsx,mjs,cjs,py,sql}'
+  # The checks' own code: a change to it reruns every check it implements.
+  checks:
+    - 'tools/checks/src/**/*'
+    - 'tools/checks/Cargo.toml'
+    - 'Cargo.lock'
+    - 'rust-toolchain.toml'
+
+taskOptions:
+  shell: false
+
 tasks:
-  # Installs what `proto install` cannot: the git hooks.
+  # Installs what a first `proto install` cannot. proto ignores the plugins of a folder it does
+  # not trust, so a clean clone gets only proto's built-in tools until the repository is trusted;
+  # running setup is the decision to trust it. Then the git hooks.
   setup:
-    command: 'lefthook install'
+    script: 'proto trust . && proto install && lefthook install'
+    options:
+      cache: false
+      runInCI: false
+
+  # Puts the `checks` binary in target/tools/bin, the copy the checks run, so a test or a build
+  # that replaces target/debug/checks never touches a check that is running it.
+  build-checks:
+    command: 'sh tools/cargo.sh install --quiet --locked --debug --force --path tools/checks --root target/tools --target-dir target'
+    inputs: ['@group(checks)']
+    options:
+      cache: false
+
+  format:
+    command: 'cargo fmt --all'
+    inputs: ['**/*.rs']
+    options:
+      cache: false
+      runInCI: false
+
+  format-check:
+    command: 'cargo fmt --all --check'
+    inputs: ['**/*.rs', 'rust-toolchain.toml']
+
+  clippy:
+    command: 'sh tools/cargo.sh clippy --workspace --all-targets --locked -- -D warnings'
+    inputs: ['@group(rust)']
+
+  # Bans, licenses, sources and advisories; advisories need the network.
+  deny:
+    command: 'cargo deny --locked check'
+    inputs: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml']
+
+  filesize:
+    command: 'target/tools/bin/checks filesize .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '@group(checks)']
+
+  reasons:
+    command: 'target/tools/bin/checks reasons .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '**/deny.toml', '@group(checks)']
+
+  lint-config:
+    command: 'target/tools/bin/checks lint-config .'
+    deps: ['~:build-checks']
+    inputs: ['**/Cargo.toml', '**/clippy.toml', '**/.clippy.toml', '**/rustfmt.toml', '**/.rustfmt.toml', '**/.cargo/**/*', '@group(checks)']
+
+  complexity:
+    command: 'target/tools/bin/checks complexity .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '@group(checks)']
+
+  duplication:
+    command: 'target/tools/bin/checks duplication .'
+    deps: ['~:build-checks']
+    inputs: ['@group(code)', '.jscpd.json', '@group(checks)']
+
+  # Unit tests and the checks' fixture tests; the catalog's tests need containers and the
+  # acceptance tests a whole clone, so both run apart.
+  test:
+    command: "sh tools/cargo.sh nextest run --workspace --exclude acceptance --locked --no-tests=pass -E 'not binary(catalog)'"
+    inputs: ['@group(rust)', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+
+  # The architecture checks of every unit's migrations, and the catalog check's own fixture tests,
+  # in PostgreSQL containers.
+  catalog:
+    script: "target/tools/bin/checks catalog . && sh tools/cargo.sh nextest run -p checks --locked -E 'binary(catalog)'"
+    deps: ['~:build-checks']
+    inputs: ['services/*/migrations/**/*', 'services/*/catalog.json', 'tools/checks/**/*', '@group(checks)']
+
+  # The repository's acceptance tests: setup, hooks, workflows and documents, from fresh clones.
+  # They need Colima and the network, so they run on the Mac only.
+  acceptance:
+    command: 'sh tools/cargo.sh nextest run -p acceptance --locked'
+    # The tests clone the repository into the temporary folder, where proto must load the clones'
+    # plugins as it does in a clone whose setup trusted it.
+    env:
+      PROTO_TRUSTED_PATHS: '${TMPDIR}'
+    options:
+      cache: false
+      runInCI: false
+
+  # Every check, changed or not.
+  check:
+    command: 'echo every check passed'
+    deps:
+      - '~:format-check'
+      - '~:clippy'
+      - '~:deny'
+      - '~:filesize'
+      - '~:reasons'
+      - '~:lint-config'
+      - '~:complexity'
+      - '~:duplication'
+      - '~:test'
+      - '~:catalog'
     options:
       cache: false
       runInCI: false

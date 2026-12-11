@@ -1,0 +1,7 @@
+{
+  "minTokens": 50,
+  "threshold": 0,
+  "exitCode": 1,
+  "absolute": true,
+  "gitignore": true
+}

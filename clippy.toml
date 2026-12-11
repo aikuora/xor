@@ -1,0 +1,32 @@
+too-many-lines-threshold = 60
+excessive-nesting-threshold = 4
+too-many-arguments-threshold = 5
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# Telemetry never carries content, credentials, a provider subject or an email, so every tracing
+# macro is allowed only inside the `telemetry` crate, which filters the fields, through
+# `#[expect(clippy::disallowed_macros, reason = "...")]`. `allow-invalid` keeps the list valid in
+# crates that do not depend on tracing.
+disallowed-macros = [
+  { path = "tracing::trace", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::debug", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::info", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::warn", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::error", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::event", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::trace_span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::debug_span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::info_span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::warn_span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::error_span", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+  { path = "tracing::instrument", reason = "telemetry goes through the telemetry crate", allow-invalid = true },
+]
+
+# Only egress reaches external systems; every other connection goes through a named adapter to an
+# endpoint the operator configures. A crate allowed to connect says why with `#[expect(...)]`.
+disallowed-methods = [
+  { path = "std::net::TcpStream::connect", reason = "connections go through egress or a named adapter", allow-invalid = true },
+  { path = "tokio::net::TcpStream::connect", reason = "connections go through egress or a named adapter", allow-invalid = true },
+]

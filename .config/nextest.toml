@@ -1,0 +1,7 @@
+# The CI never retries a test: a flaky test is a bug to fix, not to hide.
+[profile.default]
+retries = 0
+
+[profile.ci]
+retries = 0
+fail-fast = false

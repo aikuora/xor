@@ -1,0 +1,64 @@
+[graph]
+all-features = true
+# Only the platforms the code is built for are judged.
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# Only what ships is judged: dev- and build-dependencies are never linked into it.
+include-dev = false
+include-build = false
+private = { ignore = true }
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+# The system's list of allowed licenses, as the standards give it.
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "Zlib",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "BSL-1.0",
+  "Unlicense",
+  "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+# Each banned crate may be used only by its wrappers, the crates that hold that permission: egress
+# reaches external systems and model providers, the internal client reaches the endpoints the
+# operator configures, vault's key provider reaches the key service, and telemetry exports traces.
+# The exporter's own parents are confirmed with `cargo deny check bans` when its features are set.
+deny = [
+  { crate = "rig-core", wrappers = ["egress"], reason = "model calls leave only through egress" },
+  { crate = "reqwest", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "ureq", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "isahc", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "surf", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "attohttpc", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "opentelemetry", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry_sdk", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
+  { crate = "opentelemetry_sdk", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
+  { crate = "opentelemetry-otlp", wrappers = ["telemetry"], reason = "telemetry goes through the telemetry crate" },
+  { crate = "tracing-opentelemetry", wrappers = ["telemetry"], reason = "telemetry goes through the telemetry crate" },
+]
+
+# rig sends through egress's own transport, never through an HTTP client of its own.
+[[bans.features]]
+crate = "rig-core"
+deny = ["reqwest"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
