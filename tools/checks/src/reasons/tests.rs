@@ -1,4 +1,10 @@
-use super::{deny_entries, judge};
+use super::{deny_entries, judge_in_crate};
+use crate::violation::Violation;
+
+/// The suppressions of a code file that belongs to no crate.
+fn judge(path: &str, text: &str) -> Vec<Violation> {
+    judge_in_crate(path, None, text)
+}
 
 const ALLOW: &str = concat!("#[", "allow(dead_code)]");
 const EXPECT_WITH_REASON: &str = concat!(
@@ -83,4 +89,16 @@ fn a_one_line_array_is_judged_too() {
         deny_entries::judge("deny.toml", "[advisories]\nignore = []\n"),
         [] as [crate::violation::Violation; 0]
     );
+}
+
+#[test]
+fn a_lint_attribute_under_a_condition_is_judged_too() {
+    let text = concat!("#[", "cfg_attr(test, ", "expect(dead_code))]\n");
+    assert_eq!(judge("a.rs", text).len(), 1);
+}
+
+#[test]
+fn a_condition_without_a_lint_attribute_is_not_a_suppression() {
+    let text = concat!("#[", "cfg_attr(test, derive(Debug))]\n");
+    assert_eq!(judge("a.rs", text).len(), 0);
 }

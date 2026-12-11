@@ -55,7 +55,7 @@ async fn plan(
     database: &Database,
     params: &Params,
 ) -> Result<(Vec<Probe>, Vec<Finding>), CheckError> {
-    let names: Vec<String> = inspect::tables(database)
+    let names: Vec<String> = inspect::tables(database, &params.application_role)
         .await?
         .into_iter()
         .map(|table| table.name)

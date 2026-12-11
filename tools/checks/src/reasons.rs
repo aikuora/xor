@@ -23,6 +23,9 @@ const LINT_ATTRIBUTES: [&str; 4] = [
     concat!("#![", "expect("),
 ];
 
+/// Attributes that can carry a lint attribute under a condition, as `cfg_attr(..., expect(...))`.
+const CONDITIONAL_ATTRIBUTES: [&str; 2] = [concat!("#[", "cfg_attr("), concat!("#![", "cfg_attr(")];
+
 /// Comments that silence a devtool; each needs ` -- <reason>` after it.
 const COMMENT_MARKERS: [&str; 4] = [
     concat!("jscpd", ":ignore-start"),
@@ -37,30 +40,56 @@ const FIXTURES: &str = "tools/checks/tests/fixtures/";
 const CONFIGURATION: [&str; 5] = ["yml", "yaml", "toml", "json", "example"];
 
 pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
+    let files = sources::files(root)?;
+    let crates = crate_folders(&files);
     let mut violations = Vec::new();
-    for file in sources::files(root)? {
-        if !file.relative.starts_with(FIXTURES) {
-            violations.extend(judge_file(&file)?);
-        }
+    for file in files
+        .iter()
+        .filter(|file| !file.relative.starts_with(FIXTURES))
+    {
+        violations.extend(judge_file(file, crate_of(&crates, &file.relative))?);
     }
     Ok(violations)
 }
 
+/// The folder of every crate below the root: where a `Cargo.toml` is.
+fn crate_folders(files: &[RepoFile]) -> Vec<&str> {
+    files
+        .iter()
+        .filter_map(|file| file.relative.strip_suffix("/Cargo.toml"))
+        .collect()
+}
+
+/// The innermost crate folder that holds `path`.
+fn crate_of<'a>(crates: &[&'a str], path: &str) -> Option<&'a str> {
+    crates
+        .iter()
+        .filter(|folder| {
+            path.strip_prefix(**folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|folder| folder.len())
+        .copied()
+}
+
 /// Each kind of file has its own suppressions: cargo-deny's and osv-scanner's entries, lint
 /// attributes and comments in code, and comments in configuration.
-fn judge_file(file: &RepoFile) -> Result<Vec<Violation>, CheckError> {
+fn judge_file(file: &RepoFile, crate_folder: Option<&str>) -> Result<Vec<Violation>, CheckError> {
+    let path = file.relative.as_str();
+    if file.is_code() {
+        return Ok(judge_in_crate(path, crate_folder, &file.read()?));
+    }
     let judge_text: fn(&str, &str) -> Vec<Violation> = match file.file_name() {
         "deny.toml" => deny_entries::judge,
         "osv-scanner.toml" => osv_ignores::judge,
-        _ if file.is_code() => judge,
-        _ if is_configuration(&file.relative) => judge_markers,
+        _ if is_configuration(path) => judge_markers,
         _ => return Ok(Vec::new()),
     };
-    Ok(judge_text(&file.relative, &file.read()?))
+    Ok(judge_text(path, &file.read()?))
 }
 
-pub fn judge(path: &str, text: &str) -> Vec<Violation> {
-    let mut violations = judge_attributes(path, text);
+fn judge_in_crate(path: &str, crate_folder: Option<&str>, text: &str) -> Vec<Violation> {
+    let mut violations = judge_attributes(path, crate_folder, text);
     violations.extend(judge_markers(path, text));
     violations
 }
@@ -91,24 +120,40 @@ fn judge_markers(path: &str, text: &str) -> Vec<Violation> {
     violations
 }
 
-fn judge_attributes(path: &str, text: &str) -> Vec<Violation> {
+fn judge_attributes(path: &str, crate_folder: Option<&str>, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
-    for attribute in LINT_ATTRIBUTES {
+    for attribute in LINT_ATTRIBUTES.iter().chain(&CONDITIONAL_ATTRIBUTES) {
         for (at, _) in text.match_indices(attribute) {
             let body = attribute_body(&text[at..]);
             let line = text[..at].matches('\n').count() + 1;
-            violations.extend(exceptions::judge(path, line, body));
-            if !has_attribute_reason(body) {
-                violations.push(Violation::new(
-                    path,
-                    line,
-                    RULE,
-                    "a lint attribute without `reason = \"...\"`",
-                ));
-            }
+            violations.extend(judge_attribute(path, crate_folder, line, body));
         }
     }
     violations.sort_by_key(|violation| violation.line);
+    violations
+}
+
+/// A lint attribute needs a reason, and a guarded lint its crate. A conditional attribute is
+/// judged only when it carries a lint attribute.
+fn judge_attribute(
+    path: &str,
+    crate_folder: Option<&str>,
+    line: usize,
+    body: &str,
+) -> Vec<Violation> {
+    let silences = body.contains("allow(") || body.contains("expect(");
+    if !silences {
+        return Vec::new();
+    }
+    let mut violations = exceptions::judge(path, crate_folder, line, body);
+    if !has_attribute_reason(body) {
+        violations.push(Violation::new(
+            path,
+            line,
+            RULE,
+            "a lint attribute without `reason = \"...\"`",
+        ));
+    }
     violations
 }
 

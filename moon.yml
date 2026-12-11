@@ -149,7 +149,9 @@ tasks:
     inputs:
       - 'services/*/migrations/**/*'
       - 'services/*/catalog.json'
-      - 'tools/checks/src/catalog.rs'
+      - 'tools/checks/src/*.rs'
+      - 'tools/checks/Cargo.toml'
+      - 'Cargo.toml'
       - 'tools/checks/src/catalog/**/*'
       - 'tools/checks/tests/catalog*.rs'
       - 'tools/checks/tests/common/**/*'

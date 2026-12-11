@@ -79,6 +79,15 @@ fn fails_on_a_table_with_project_id_whose_policy_ignores_it() -> Result<()> {
 }
 
 #[test]
+fn fails_when_a_second_permissive_policy_opens_the_table() -> Result<()> {
+    fails_with(
+        "fail-permissive-policy-opens-table",
+        "project-id-not-in-policy",
+        "project_note",
+    )
+}
+
+#[test]
 fn fails_when_the_application_role_can_act_as_the_owner() -> Result<()> {
     fails_with(
         "fail-application-role-membership",

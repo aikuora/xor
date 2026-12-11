@@ -25,15 +25,33 @@ const RECORD_FORBIDDEN: [&str; 6] = [
     "MAINTAIN",
 ];
 
+/// Policies combine with OR when permissive and with AND when restrictive, so a column isolates
+/// the rows the application role sees only when a restrictive policy uses it, or when every
+/// permissive policy that applies to the role does: one permissive policy without it opens the
+/// table. Policies for other roles, such as the retention job's, do not count. `$1` is the
+/// application role.
 const TABLES: &str = "
+    WITH applying AS (
+        SELECT p.schemaname, p.tablename, p.permissive,
+               coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '') AS expression
+        FROM pg_policies p WHERE p.roles && ARRAY[$1::name, 'public'::name]
+    )
     SELECT c.relname::text AS name, c.relrowsecurity AS enabled, c.relrowsecurity AND c.relforcerowsecurity AS forced,
            pg_get_userbyid(c.relowner)::text AS owner,
            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped) AS has_project,
            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'org_id' AND NOT a.attisdropped) AS has_org,
-           EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = n.nspname AND p.tablename = c.relname
-                   AND (coalesce(p.qual, '') LIKE '%project_id%' OR coalesce(p.with_check, '') LIKE '%project_id%')) AS project_policy,
-           EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = n.nspname AND p.tablename = c.relname
-                   AND (coalesce(p.qual, '') LIKE '%org_id%' OR coalesce(p.with_check, '') LIKE '%org_id%')) AS org_policy
+           (EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                    AND a.permissive = 'RESTRICTIVE' AND a.expression LIKE '%project_id%')
+            OR (EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                        AND a.permissive = 'PERMISSIVE')
+                AND NOT EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                                AND a.permissive = 'PERMISSIVE' AND a.expression NOT LIKE '%project_id%'))) AS project_policy,
+           (EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                    AND a.permissive = 'RESTRICTIVE' AND a.expression LIKE '%org_id%')
+            OR (EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                        AND a.permissive = 'PERMISSIVE')
+                AND NOT EXISTS (SELECT 1 FROM applying a WHERE a.schemaname = n.nspname AND a.tablename = c.relname
+                                AND a.permissive = 'PERMISSIVE' AND a.expression NOT LIKE '%org_id%'))) AS org_policy
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
     ORDER BY c.relname";
@@ -61,8 +79,9 @@ pub struct Table {
     org: Isolation,
 }
 
-pub async fn tables(database: &Database) -> Result<Vec<Table>, CheckError> {
+pub async fn tables(database: &Database, app: &str) -> Result<Vec<Table>, CheckError> {
     let rows = sqlx::query(TABLES)
+        .bind(app)
         .fetch_all(&database.admin)
         .await
         .map_err(database_failed)?;
@@ -95,7 +114,7 @@ fn isolation(has_column: bool, policy_uses_it: bool) -> Isolation {
 }
 
 pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, CheckError> {
-    let tables = tables(database).await?;
+    let tables = tables(database, &params.application_role).await?;
     let mut found: Vec<Finding> = tables
         .iter()
         .flat_map(|table| judge_table(table, params))
