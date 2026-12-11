@@ -1,0 +1,3 @@
+# moon runs its tasks with the proto that .prototools pins, which can trust a folder.
+proto:
+  version: '0.64.2'
