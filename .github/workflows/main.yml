@@ -29,6 +29,9 @@ jobs:
           cache-base: main
       - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # One key for every job, so pull requests and nightly reuse what main saves.
+          shared-key: rust
       # Compiles what the pull requests' checks and tests compile, so the cache holds it.
       - run: sh tools/cargo.sh clippy --workspace --all-targets --locked
       - run: sh tools/cargo.sh nextest run --workspace --locked --no-run

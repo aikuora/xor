@@ -33,6 +33,8 @@ jobs:
       - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One key for every job, so pull requests and nightly reuse what main saves.
+          shared-key: rust
           save-if: false
       - run: >-
           moon ci repo:format-check repo:clippy repo:deny repo:filesize repo:reasons
@@ -63,6 +65,8 @@ jobs:
       - if: steps.affected.outputs.catalog == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # One key for every job, so pull requests and nightly reuse what main saves.
+          shared-key: rust
           save-if: false
       - if: steps.affected.outputs.catalog == 'true'
         run: moon ci repo:catalog

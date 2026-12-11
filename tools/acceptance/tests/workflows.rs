@@ -41,7 +41,9 @@ const FIXTURE_MIGRATION: &str =
     "tools/checks/tests/fixtures/catalog/pass/services/conductor/migrations/0003_action_record.sql";
 const RUST_CHANGE: &str = "\n// Changed so the Rust jobs have work.\n";
 const MIGRATION_CHANGE: &str = "\n-- Changed so the catalog job has work.\n";
-const JOB_SUCCEEDED: &str = "success";
+const SUCCEEDED: &str = "success";
+const CATALOG_JOB: &str = "catalog";
+const CATALOG_STEP: &str = "moon ci repo:catalog";
 
 #[test]
 fn actionlint_accepts_every_workflow() -> Result<()> {
@@ -218,19 +220,23 @@ fn act_runs_every_pull_request_job_on_a_rust_and_migration_change() -> Result<()
             .args(["--platform", &format!("{SLIM_RUNNER}={ACT_IMAGE}")])
             .args(["--container-architecture", ACT_ARCHITECTURE]),
     )?;
-    let (results, messages) = act_job_results(&outcome.stdout);
+    let results = act_results(&outcome.stdout);
     for (job, _) in PULL_REQUEST_JOBS {
+        let found = results.jobs.get(job);
         ensure!(
-            results.get(job).map(String::as_str) == Some(JOB_SUCCEEDED),
-            "act must run `{job}` to success, found {:?}",
-            results.get(job)
+            found.map(String::as_str) == Some(SUCCEEDED),
+            "act must run `{job}` to success, found {found:?}"
         );
     }
+    // A step without a name is named by its script, so this is the catalog step itself and not the
+    // step that only asks moon whether the catalog is affected; a skipped step reports `skipped`.
+    let catalog_step = results
+        .steps
+        .get(&(CATALOG_JOB.to_owned(), CATALOG_STEP.to_owned()));
     ensure!(
-        messages
-            .get("catalog")
-            .is_some_and(|text| text.contains("repo:catalog")),
-        "the `catalog` job must run the catalog task, which the migration change affects"
+        catalog_step.map(String::as_str) == Some(SUCCEEDED),
+        "the `{CATALOG_JOB}` job must run `{CATALOG_STEP}` to success, since the migration change \
+         affects it; found {catalog_step:?}"
     );
     Ok(())
 }
@@ -348,32 +354,35 @@ fn commit_rust_and_migration_change(clone: &RepositoryClone) -> Result<Value> {
     }))
 }
 
-// act's JSON log has one object per line; a job's last line carries its `jobResult`.
-fn act_job_results(log: &str) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let mut results = BTreeMap::new();
-    let mut messages: BTreeMap<String, String> = BTreeMap::new();
+// act's JSON log has one object per line; a step's last line carries its `stepResult` and a job's
+// last line its `jobResult`.
+struct ActResults {
+    jobs: BTreeMap<String, String>,
+    steps: BTreeMap<(String, String), String>,
+}
+
+fn act_results(log: &str) -> ActResults {
+    let mut results = ActResults {
+        jobs: BTreeMap::new(),
+        steps: BTreeMap::new(),
+    };
     for entry in log
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
     {
-        let Some(job) = entry
-            .get("jobID")
-            .or_else(|| entry.get("job"))
-            .and_then(Value::as_str)
-        else {
+        let text = |field: &str| entry.get(field).and_then(Value::as_str);
+        let Some(job) = text("jobID").or_else(|| text("job")) else {
             continue;
         };
-        if let Some(message) = entry.get("msg").and_then(Value::as_str) {
-            messages
-                .entry(job.to_owned())
-                .or_default()
-                .push_str(message);
+        if let Some(result) = text("jobResult") {
+            results.jobs.insert(job.to_owned(), result.to_owned());
         }
-        if let Some(result) = entry.get("jobResult").and_then(Value::as_str) {
-            results.insert(job.to_owned(), result.to_owned());
+        if let (Some(step), Some(result)) = (text("step"), text("stepResult")) {
+            let key = (job.to_owned(), step.trim().to_owned());
+            results.steps.insert(key, result.to_owned());
         }
     }
-    (results, messages)
+    results
 }
 
 // The workflow files are read as indented text: a mapping's keys sit at its smallest indentation,

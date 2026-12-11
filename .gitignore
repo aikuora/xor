@@ -30,6 +30,6 @@ $RECYCLE.BIN/
 .claude/settings.local.json
 
 # Rust, moon and Node build outputs and caches
-target/
+/target/
 .moon/cache/
 node_modules/
