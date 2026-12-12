@@ -5,6 +5,8 @@ mod adapters;
 mod application;
 mod domain;
 mod ports;
+#[cfg(test)]
+mod tests;
 
 pub use adapters::http::{internal_router, platform_router};
 pub use adapters::postgres::PgRuns;

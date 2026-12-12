@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const WAIT: Duration = Duration::from_secs(120);
-const WAITING_WINDOW: Duration = Duration::from_secs(3);
 
 /// The repository's root.
 fn root() -> PathBuf {
@@ -191,10 +190,10 @@ async fn apis(stack: &Stack) -> Result<Apis> {
 }
 
 /// Criteria 2, 3 and 4: a write waits for approval, is recorded before it leaves, and its key
-/// never comes back.
+/// never comes back. That a waiting run is never handed out is `runs`' test in PostgreSQL; here the
+/// call is still waiting, with no note, when it is approved.
 async fn approved_write(stack: &Stack, apis: &Apis) -> Result<()> {
     let (id, approval) = apis.request("hello").await?;
-    tokio::time::sleep(WAITING_WINDOW).await;
     ensure!(
         apis.tool_call(&id).await?["state"] == "waiting",
         "the write left waiting"
