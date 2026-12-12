@@ -16,8 +16,10 @@ flowchart LR
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
-`Link::url` refuses any path that leads outside the base: another host or scheme, `//`, `..` in
-any spelling, or a path outside the base's own. A client follows no redirect, uses no proxy, gives
+`Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
+in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
+path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit
+the paths a caller sends. A client follows no redirect, uses no proxy, gives
 up after 30 seconds and refuses any answer over its limit (1 MiB unless `with_answer_limit` says
 otherwise). Interface: `Link`, `Outgoing`, `Answer`, `ClientError`. `deny.toml` names the few crates
 that may wrap an HTTP client, `link` among them.

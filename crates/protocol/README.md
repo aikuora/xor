@@ -16,8 +16,8 @@ flowchart LR
 ```
 
 **protocol** owns nothing. Each type reads only its schema's fields and refuses any other;
-checking what the values mean is the receiving unit's job. `is_uuid` tells whether a text is a
-UUID, as every id in the internal contracts is. Interface: `Request`, `Call`, `Answer`, `Error`,
+checking what the values mean is the receiving unit's job. The one check it shares is `is_uuid`,
+since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
 `Recorded`, `CredentialRequest`, `Credential`, `Work`, `RunResult`, `is_uuid`.
 
 ## Contracts

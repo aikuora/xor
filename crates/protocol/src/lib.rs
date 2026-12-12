@@ -1,7 +1,7 @@
 //! The wire types of the internal contracts in `contracts/internal/`, one per schema, shared by
 //! every unit that provides or consumes it so the two sides cannot drift apart. Each reads only
 //! its schema's fields and reads and writes every example of it unchanged; checking what the
-//! values mean is the receiving unit's job.
+//! values mean is the receiving unit's job, helped by `is_uuid` for the format every id shares.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
