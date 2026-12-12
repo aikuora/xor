@@ -55,8 +55,10 @@ Provides the [platform API](../../contracts/external/platform.openapi.json) (too
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
 signed yet. The module `api` builds the first three documents from the routes' own declarations
-(utoipa and utoipa-axum): each handler declares its path, parameters, body and every status it
-answers, so the served routes and the documents cannot differ. `api`'s tests fail when a document
+(utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
+answers, so a route and its document cannot differ. Two kinds of answer are not declared yet: a
+store failure answers `500`, and axum itself answers a malformed, oversized or non-JSON body with
+`400`, `413`, `415` or `422`. `api`'s tests fail when a document
 differs byte for byte from its committed file, and call every operation through the served routes,
 at least once per declared status, failing on an answer the document does not declare; those that
 need the store end in `_in_postgres`. The platform API's wire types are its own, and its response
