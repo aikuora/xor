@@ -1,12 +1,7 @@
 //! `record_call` against conductor's own migrations in PostgreSQL 18, as the application role.
 //! Each test's name ends in `in_postgres`, so `moon run repo:integration` runs them apart.
 
-use sqlx::PgPool;
-use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, GenericImage, ImageExt};
-
-use crate::database::connect;
+use crate::database::testing::{Database, PROJECT, database, run};
 use crate::governance::{Endpoint, Method};
 use crate::ids::{ProjectId, RunId};
 use crate::runs::PgRuns;
@@ -14,55 +9,7 @@ use crate::runs::PgRuns;
 use super::adapters::postgres::PgRecord;
 use super::application::{RecordError, record_call};
 
-const READY: &str = "database system is ready to accept connections";
-const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";
-
-struct Database {
-    _container: ContainerAsync<GenericImage>,
-    admin: PgPool,
-    app: PgPool,
-}
-
-async fn database() -> Database {
-    let container = GenericImage::new("postgres", "18-alpine")
-        .with_exposed_port(5432.tcp())
-        .with_wait_for(WaitFor::message_on_stdout(READY))
-        .with_wait_for(WaitFor::message_on_stderr(READY))
-        .with_env_var("POSTGRES_PASSWORD", "postgres")
-        .start()
-        .await
-        .unwrap();
-    let host = container.get_host().await.unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
-    let url = |role: &str| format!("postgres://{role}:{role}@{host}:{port}/postgres");
-    let admin = connect(&url("postgres")).await.unwrap();
-    sqlx::raw_sql(include_str!("../../database/roles.sql"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    crate::migrate(&url("xor_migrator")).await.unwrap();
-    let app = connect(&url("xor_conductor")).await.unwrap();
-    Database {
-        _container: container,
-        admin,
-        app,
-    }
-}
-
-/// A run of `project` in `state`, calling `POST /notes` on `notes`, inserted as the superuser.
-async fn run(database: &Database, project: &str, state: &str) -> RunId {
-    let id: String = sqlx::query_scalar(
-        "INSERT INTO run (project_id, tool, input, connector, method, path, state)
-         VALUES ($1::uuid, 'add_note', '{}', 'notes', 'POST', '/notes', $2) RETURNING id::text",
-    )
-    .bind(project)
-    .bind(state)
-    .fetch_one(&database.admin)
-    .await
-    .unwrap();
-    RunId::parse(&id).unwrap()
-}
 
 fn notes(path: &str) -> Endpoint {
     Endpoint {
