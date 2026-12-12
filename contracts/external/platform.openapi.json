@@ -25,7 +25,7 @@
             }
           },
           "400": {
-            "description": "The input is not a JSON object.",
+            "description": "The input is not a JSON object, or holds a NUL character.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
           "404": {

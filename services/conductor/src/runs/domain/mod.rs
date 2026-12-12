@@ -1,6 +1,8 @@
 //! The rules of a run, without I/O: its states, the effect an approval covers, and the one exact
 //! call a running run may make.
 
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
 use crate::governance::{Endpoint, ToolName};
@@ -78,6 +80,28 @@ pub fn effect(tool: &ToolName, input: &Value) -> Value {
     json!({ "tool": tool.as_str(), "input": input })
 }
 
+/// Whether a value holds a NUL character, in a text or a key: PostgreSQL keeps none in text or
+/// JSON, so such an input is refused before it is stored.
+pub fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| key.contains('\0') || holds_nul(item)),
+        _ => false,
+    }
+}
+
+/// An output as it is stored: each NUL character, which PostgreSQL cannot keep, becomes U+FFFD.
+pub fn storable(output: &str) -> Cow<'_, str> {
+    if output.contains('\0') {
+        Cow::Owned(output.replace('\0', "\u{FFFD}"))
+    } else {
+        Cow::Borrowed(output)
+    }
+}
+
 /// A run handed out to `sandbox`, with the one exact call it may make.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Work {
@@ -98,6 +122,20 @@ pub struct ToolCallView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nul_anywhere_in_an_input_is_found() {
+        assert!(!holds_nul(&json!({"text": "hello", "list": [1, "two"]})));
+        assert!(holds_nul(&json!({"text": "a\0b"})));
+        assert!(holds_nul(&json!({"list": [{"deep": "\0"}]})));
+        assert!(holds_nul(&json!({"a\0": 1})));
+    }
+
+    #[test]
+    fn an_output_is_stored_without_nul() {
+        assert_eq!(storable("a\0b"), "a\u{FFFD}b");
+        assert!(matches!(storable("plain"), Cow::Borrowed("plain")));
+    }
 
     #[test]
     fn only_a_call_that_needs_approval_waits() {

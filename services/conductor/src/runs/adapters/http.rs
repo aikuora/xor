@@ -17,7 +17,7 @@ use crate::platform::Platform;
 use super::super::application::{
     FinishError, finish_run, hand_out_work, read_tool_call, request_tool_call,
 };
-use super::super::domain::{Outcome, ToolCallView, Work};
+use super::super::domain::{Outcome, ToolCallView, Work, holds_nul, storable};
 use super::super::ports::Finish;
 
 /// The longest output a run may report, as `contracts/internal/work.openapi.json` limits it.
@@ -90,8 +90,11 @@ async fn request_handler(
     let Some(tool) = ToolName::parse(&body.tool) else {
         return no_grant();
     };
-    if !body.input.is_object() {
-        return error(StatusCode::BAD_REQUEST, "the input must be an object");
+    if !body.input.is_object() || holds_nul(&body.input) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the input must be an object without NUL characters",
+        );
     }
     let accepted = request_tool_call(
         &platform.runs,
@@ -172,9 +175,10 @@ async fn result_handler(
     let (Some(outcome), true) = (Outcome::parse(&body.outcome), within) else {
         return error(StatusCode::BAD_REQUEST, "invalid result");
     };
+    let output = storable(&body.output);
     let finish = Finish {
         outcome,
-        output: &body.output,
+        output: &output,
         startup_micros: body.startup_micros,
     };
     match finish_run(&platform.runs, &platform.record, &project, &run, finish).await {
