@@ -30,7 +30,7 @@ export function run(input: string): string {
     answer = call("POST", "/notes", body);
   } catch (error) {
     const payload: unknown =
-      error instanceof Error && "payload" in error ? error.payload : undefined;
+      typeof error === "object" && error !== null && "payload" in error ? error.payload : undefined;
     throw typeof payload === "string" ? payload : "the call failed";
   }
   if (answer.status !== CREATED) {
