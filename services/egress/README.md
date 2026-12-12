@@ -2,7 +2,9 @@
 
 The only way out of the platform: it sends a run's call to its external system with the
 connector's credential, only after `conductor` recorded the call, and strikes the credential from
-what it answers. It serves flow 1, the governed write.
+what it answers, in every form an external system may echo it: raw, base64 (also inside a Basic
+pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
+write.
 
 ## How it works
 

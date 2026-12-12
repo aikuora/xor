@@ -1,5 +1,7 @@
 //! A call, its answer, the credential that opens it, and striking that credential.
 
+mod forms;
+
 use std::fmt;
 
 /// The request for one exact call, as `conductor` issued it with the run's work; it travels
@@ -38,9 +40,12 @@ impl Secret {
         &self.0
     }
 
-    /// The answer with every occurrence of the secret replaced.
+    /// The answer with every occurrence of the secret replaced, in each form an external system
+    /// may echo it: raw, base64, percent-encoded, form-encoded, inside a Basic pair or an address.
     pub fn strike(&self, mut answer: Answer) -> Answer {
-        answer.body = answer.body.replace(&self.0, STRUCK);
+        for form in forms::forms(&self.0) {
+            answer.body = answer.body.replace(&form, STRUCK);
+        }
         answer
     }
 }
@@ -70,6 +75,95 @@ mod tests {
         assert_eq!(
             struck.body,
             r#"{"seen":"Bearer [credential]","again":"[credential][credential]"}"#
+        );
+    }
+
+    /// A key with characters that every encoding writes differently.
+    fn odd() -> Secret {
+        Secret::new("s3cr3t/key+with space&more=".to_owned()).unwrap()
+    }
+
+    fn struck(body: &str) -> String {
+        let answer = Answer {
+            status: 400,
+            body: body.to_owned(),
+        };
+        odd().strike(answer).body
+    }
+
+    #[test]
+    fn strikes_the_base64_form_at_every_alignment() {
+        for (echo, key) in [
+            (
+                "czNjcjN0L2tleSt3aXRoIHNwYWNlJm1vcmU9",
+                "czNjcjN0L2tleSt3aXRoIHNwYWNlJm1vcmU9",
+            ),
+            (
+                "QmVhcmVyIHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ==",
+                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl",
+            ),
+            (
+                "eHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ",
+                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl",
+            ),
+        ] {
+            let body = struck(&format!(r#"{{"echo":"{echo}"}}"#));
+            assert!(!body.contains(key) && body.contains(STRUCK), "{body}");
+        }
+    }
+
+    #[test]
+    fn strikes_the_url_safe_base64_form() {
+        let body = struck(
+            "eHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ"
+                .replace('/', "_")
+                .as_str(),
+        );
+        assert!(
+            !body.contains(
+                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl"
+                    .replace('/', "_")
+                    .as_str()
+            )
+        );
+        assert!(body.contains(STRUCK), "{body}");
+    }
+
+    #[test]
+    fn strikes_a_basic_pair() {
+        let body = struck("Authorization: Basic dXNlcjpzM2NyM3Qva2V5K3dpdGggc3BhY2UmbW9yZT0=");
+        assert_eq!(body, "Authorization: Basic dXNlcjpz[credential]ZT0=");
+    }
+
+    #[test]
+    fn strikes_the_percent_encoded_form_in_either_case() {
+        for echo in [
+            "s3cr3t%2Fkey%2Bwith%20space%26more%3D",
+            "s3cr3t%2fkey%2bwith%20space%26more%3d",
+        ] {
+            assert_eq!(struck(echo), STRUCK);
+        }
+    }
+
+    #[test]
+    fn strikes_the_form_encoded_form() {
+        assert_eq!(
+            struck("token=s3cr3t%2Fkey%2Bwith+space%26more%3D&next=1"),
+            "token=[credential]&next=1"
+        );
+    }
+
+    #[test]
+    fn strikes_it_inside_an_error_address() {
+        assert_eq!(
+            struck(
+                r#"{"error":"no access at https://notes.test/v1?key=s3cr3t%2Fkey%2Bwith%20space%26more%3D#top"}"# // betterleaks:allow -- this test's made-up key
+            ),
+            r#"{"error":"no access at https://notes.test/v1?key=[credential]#top"}"#
+        );
+        assert_eq!(
+            struck("see http://notes.test/s3cr3t/key+with space&more="),
+            "see http://notes.test/[credential]"
         );
     }
 
