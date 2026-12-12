@@ -1,5 +1,6 @@
 # Every tool the repository uses, at the versions of the system's standards. `proto install`
-# installs them all; Renovate's proto manager proposes updates.
+# installs them all. Renovate's proto manager updates proto's own tools; the ones that come through
+# a plugin file carry a `# renovate:` comment naming the GitHub releases they come from.
 proto = "0.64.2"
 moon = "2.6.9"
 # The same Rust as rust-toolchain.toml: proto installs rustup and the toolchain with it.
@@ -7,17 +8,29 @@ rust = "1.100.1"
 node = "26.15.0"
 pnpm = "12.29.0"
 uv = "0.13.14"
+# renovate: datasource=github-releases depName=nextest-rs/nextest extractVersion=^cargo-nextest-(?<version>.+)$
 cargo-nextest = "0.9.152"
+# renovate: datasource=github-releases depName=EmbarkStudios/cargo-deny
 cargo-deny = "0.22.3"
+# renovate: datasource=github-releases depName=taiki-e/cargo-llvm-cov
 cargo-llvm-cov = "0.9.4"
+# renovate: datasource=github-releases depName=mozilla/sccache
 sccache = "0.21.0"
+# renovate: datasource=github-releases depName=kucherenko/jscpd
 jscpd = "5.4.3"
+# renovate: datasource=github-releases depName=evilmartians/lefthook
 lefthook = "2.3.2"
+# renovate: datasource=github-releases depName=crate-ci/committed
 committed = "1.1.12"
+# renovate: datasource=github-releases depName=betterleaks/betterleaks
 betterleaks = "1.10.1"
+# renovate: datasource=github-releases depName=google/osv-scanner
 osv-scanner = "2.7.1"
+# renovate: datasource=github-releases depName=lycheeverse/lychee extractVersion=^lychee-v(?<version>.+)$
 lychee = "0.24.2"
+# renovate: datasource=github-releases depName=rhysd/actionlint
 actionlint = "1.7.12"
+# renovate: datasource=github-releases depName=nektos/act
 act = "0.2.99"
 
 [plugins.tools]

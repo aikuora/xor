@@ -9,6 +9,7 @@ use crate::{report, sources, tools};
 pub const RULE: &str = "complexity";
 
 /// lizard comes through uv at this version, the one the standards pin.
+// renovate: datasource=pypi depName=lizard
 const LIZARD: &str = "lizard==1.26.1";
 const MAX_COMPLEXITY: &str = "10";
 /// The languages lizard measures among the repository's code.
