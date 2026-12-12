@@ -194,6 +194,23 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn a_malformed_project_is_not_found() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+            .unwrap();
+        let app = internal_router().with_state(Platform::new(&pool));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let client = link::Link::new(&base).unwrap();
+        let answer = client
+            .post_json("/internal/v1/projects/not-a-uuid/work", &())
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 404);
+    }
+
     #[test]
     fn the_tool_calls_match_the_platform_contract() {
         round_trips::<ToolCallRequestBody>("external/platform.openapi.json", "ToolCallRequest");
