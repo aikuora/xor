@@ -3366,8 +3366,12 @@ dependencies = [
  "axum",
  "config",
  "protocol",
+ "schema",
  "serde",
+ "serde_json",
  "tokio",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]
