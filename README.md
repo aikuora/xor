@@ -40,7 +40,8 @@ moon run repo:format
 | Other task | Command |
 |---|---|
 | Run the checks a change affects, as the CI does | `moon ci` |
-| Run the unit tests and the checks' fixture tests | `moon run repo:test` |
+| Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
+| Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
 | Run the end-to-end test of the governed write, in Docker | `moon run repo:e2e` |
@@ -63,8 +64,8 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
 
-`tools/checks` holds the repository's own checks, and `tools/schema` validates JSON against the
-contracts' schemas in tests.
+`tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
+shared checks, with jsonschema.
 
 ## Documentation
 

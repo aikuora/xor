@@ -10,12 +10,24 @@ Two flat folders hold every schema: `external/`, what each release publishes, an
 what passes only between Xor's units and is never published. Each file is `<contract>.<format>`:
 `.openapi.json` for an HTTP API (OpenAPI 3.1 in JSON), `.asyncapi.json` for events,
 `.schema.json` for JSON Schema and `.wit` for a WebAssembly interface; `tools/schema`'s test fails
-on any other layout. Every schema in `components.schemas` carries
-`examples`. `tools/schema` validates JSON against the subset of JSON Schema these files use, and
-its test `tools/schema/tests/contracts.rs` proves every `$ref` resolves and every example conforms.
-The internal contracts' wire types live in `crates/protocol`, shared by every provider and consumer,
-and its test reads and writes every example with them; `conductor`'s tests do the same for the
-platform API's types. Internal contracts sit under `internal/` and are never published.
+on any other layout. Internal contracts are never published.
+
+Every `.openapi.json` file is generated from the code of the unit that provides it, never edited by
+hand: its module `api` builds the document with utoipa and utoipa-axum from the routes' own
+declarations and the wire types' schemas, its version included, and writes it with
+`moon run repo:contracts`. Each document holds every schema it uses, each with `examples`, and
+points into no other file. `tool.wit` is written by hand: it is the tool interface's own source, and
+both sides' bindings are generated from it.
+
+| Test | What fails it |
+|---|---|
+| each provider's `its_documents_are_committed` | a document that differs byte for byte from what the code generates; `moon ci` reruns it when a contract or the code changes |
+| each provider's `api` response tests | an answer of a served route whose status the document does not list, or whose body breaks that status's schema |
+| `tools/schema/tests/contracts.rs` | another layout, a `$ref` that does not resolve inside its document, an example that breaks its schema, a published answer that refuses unknown fields, or an internal schema that accepts them |
+| `crates/protocol`'s test | an internal wire type that does not read and write its examples unchanged |
+
+`tools/schema` validates JSON with jsonschema, as JSON Schema Draft 2020-12, the dialect of
+OpenAPI 3.1, formats included.
 
 ## Contracts
 
@@ -24,6 +36,6 @@ platform API's types. Internal contracts sit under `internal/` and are never pub
 | Tool interface | [external/tool.wit](external/tool.wit) | `sandbox` | tools |
 | Platform API: tool calls and approvals | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
 | Work | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
-| Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` (the request), `egress` (the endpoint) | `sandbox`, `egress`, `vault` |
+| Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |
 | Record before sending | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
 | Credential | [internal/credential.openapi.json](internal/credential.openapi.json) | `vault` | `egress` |

@@ -53,27 +53,30 @@ fn a_conforming_value_has_no_violation() {
 #[test]
 fn each_broken_rule_is_reported() {
     let cases = [
-        (json!({"text": "hi"}), "`id` is required"),
+        (json!({"text": "hi"}), "\"id\" is a required property"),
         (
             json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": 3}),
-            "expected string",
+            "is not of type \"string\"",
         ),
-        (json!({"id": "not-a-uuid", "text": "hi"}), "is not a UUID"),
+        (
+            json!({"id": "not-a-uuid", "text": "hi"}),
+            "is not a \"uuid\"",
+        ),
         (
             json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": "too long"}),
-            "out of bounds",
+            "longer than 5 characters",
         ),
         (
             json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": "hi", "kind": "long"}),
-            "allowed values",
+            "is not one of",
         ),
         (
             json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": "hi", "size": 0}),
-            "out of bounds",
+            "less than the minimum",
         ),
         (
             json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": "hi", "extra": 1}),
-            "`extra` is not allowed",
+            "'extra' was unexpected",
         ),
     ];
     for (value, expected) in cases {
@@ -86,39 +89,66 @@ fn each_broken_rule_is_reported() {
 }
 
 #[test]
-fn a_reference_to_another_file_is_followed() {
-    let pointer = json!({"components": {"schemas": {"Wrapper": {
-        "type": "object",
-        "properties": {"note": {"$ref": "../b/a.json#/components/schemas/Note"}}
-    }}}});
-    let folder = folder(&[("b/a.json", note()), ("c/w.json", pointer)]);
-    let found = Schemas::default()
-        .validate(
-            &folder.join("c/w.json"),
-            "#/components/schemas/Wrapper",
-            &json!({"note": {"text": "hi"}}),
-        )
-        .unwrap();
-    assert_eq!(found, vec!["$.note: `id` is required".to_owned()]);
+fn a_violation_names_where_it_is() {
+    let found = violations(&json!({"id": "nope", "text": "hi"}));
+    assert_eq!(found, vec!["$/id: \"nope\" is not a \"uuid\"".to_owned()]);
 }
 
 #[test]
-fn an_unsupported_keyword_or_format_is_reported() {
-    let document = json!({"s": {"type": "string", "pattern": "a", "format": "email"}});
+fn keywords_and_formats_beyond_the_contracts_own_are_checked() {
+    let document = json!({"s": {
+        "type": "array",
+        "prefixItems": [{"type": "string", "pattern": "^a", "format": "email"}]
+    }});
     let folder = folder(&[("a.json", document)]);
-    let found = Schemas::default()
-        .validate(&folder.join("a.json"), "#/s", &json!("x"))
-        .unwrap();
-    assert!(
-        found
-            .iter()
-            .any(|violation| violation.contains("unsupported keyword `pattern`"))
+    let mut schemas = Schemas::default();
+    let file = folder.join("a.json");
+    let valid = schemas.validate(&file, "#/s", &json!(["a@example.com"]));
+    assert_eq!(valid.unwrap(), Vec::<String>::new());
+    for broken in [
+        json!(["b@example.com"]),
+        json!(["a-not-an-email"]),
+        json!([3]),
+    ] {
+        assert!(
+            !schemas.validate(&file, "#/s", &broken).unwrap().is_empty(),
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn a_pointer_through_a_path_with_parameters_resolves() {
+    let document = json!({"paths": {"/v1/{id}": {"get": {"responses": {"200": {
+        "content": {"application/json": {"schema": {"type": "integer"}}}
+    }}}}}});
+    let folder = folder(&[("a.json", document)]);
+    let pointer = "#/paths/~1v1~1{id}/get/responses/200/content/application~1json/schema";
+    let mut schemas = Schemas::default();
+    let file = folder.join("a.json");
+    assert_eq!(
+        schemas.validate(&file, pointer, &json!(1)).unwrap(),
+        Vec::<String>::new()
     );
-    assert!(
-        found
-            .iter()
-            .any(|violation| violation.contains("unsupported format `email`"))
+    assert_eq!(
+        schemas.validate(&file, pointer, &json!("1")).unwrap().len(),
+        1
     );
+}
+
+#[test]
+fn a_reference_to_another_file_does_not_resolve() {
+    let wrapper = json!({"components": {"schemas": {"Wrapper": {
+        "type": "object",
+        "properties": {"note": {"$ref": "../b/a.json#/components/schemas/Note"}}
+    }}}});
+    let folder = folder(&[("b/a.json", note()), ("c/w.json", wrapper)]);
+    let result = Schemas::default().validate(
+        &folder.join("c/w.json"),
+        "#/components/schemas/Wrapper",
+        &json!({"note": {"text": "hi"}}),
+    );
+    assert!(result.is_err());
 }
 
 #[test]

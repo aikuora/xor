@@ -1,6 +1,6 @@
 //! Every contract under `contracts/` is consistent: the folder keeps its layout, each `$ref`
-//! resolves, and each example of a schema conforms to it, so the examples the units' contract tests
-//! read are valid instances.
+//! resolves inside its own document, each example of a schema conforms to it, and what is
+//! published accepts fields added later while what is internal refuses any it does not know.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,16 +87,23 @@ fn contracts_are_two_flat_folders_of_named_files() {
 }
 
 #[test]
-fn every_reference_resolves() {
-    let mut schemas = Schemas::default();
+fn every_reference_resolves_inside_its_document() {
     for document in documents().unwrap() {
+        let value = read(&document).unwrap();
         let mut found = Vec::new();
-        references(&read(&document).unwrap(), &mut found);
+        references(&value, &mut found);
         for reference in found {
-            let (target, pointer) = Schemas::target(&document, &reference);
-            schemas
-                .resolve(&target, &pointer)
-                .unwrap_or_else(|error| panic!("{}: {error}", document.display()));
+            let pointer = reference.strip_prefix('#').unwrap_or_else(|| {
+                panic!(
+                    "{}: {reference} points into another file",
+                    document.display()
+                )
+            });
+            assert!(
+                value.pointer(pointer).is_some(),
+                "{}: {reference} does not resolve",
+                document.display()
+            );
         }
     }
 }
@@ -125,6 +132,89 @@ fn every_example_conforms_to_its_schema() {
                 assert!(
                     violations.is_empty(),
                     "{}: {name}: {violations:?}",
+                    document.display()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+}
+
+fn objects(value: &Value) -> impl Iterator<Item = &Value> {
+    value
+        .as_object()
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+}
+
+/// Every schema reached from `schema`, through `$ref` inside `document`, `properties` and `items`.
+fn reached(document: &Value, schema: &Value, found: &mut Vec<Value>) {
+    if found.contains(schema) {
+        return;
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        // A reference that does not resolve fails `every_reference_resolves_inside_its_document`.
+        let target = document
+            .pointer(reference.trim_start_matches('#'))
+            .unwrap_or(&Value::Null);
+        return reached(document, target, found);
+    }
+    found.push(schema.clone());
+    for property in objects(&schema["properties"]) {
+        reached(document, property, found);
+    }
+    if let Some(items) = schema.get("items") {
+        reached(document, items, found);
+    }
+}
+
+/// Every schema the document's answers reach.
+fn answers(document: &Value) -> Vec<Value> {
+    let mut found = Vec::new();
+    for operation in objects(&document["paths"]).flat_map(objects) {
+        for content in
+            objects(&operation["responses"]).flat_map(|response| objects(&response["content"]))
+        {
+            reached(document, &content["schema"], &mut found);
+        }
+    }
+    found
+}
+
+fn closed(schema: &Value) -> bool {
+    schema.get("additionalProperties") == Some(&Value::Bool(false))
+}
+
+#[test]
+fn published_answers_accept_unknown_fields() {
+    let mut checked = 0;
+    for document in documents().unwrap() {
+        let value = read(&document).unwrap();
+        let published = document
+            .parent()
+            .is_some_and(|folder| folder.ends_with("external"));
+        if published {
+            for schema in answers(&value) {
+                assert!(
+                    !closed(&schema),
+                    "{}: an answer refuses unknown fields: {schema}",
+                    document.display()
+                );
+                checked += 1;
+            }
+        } else {
+            let mut found = Vec::new();
+            for schema in objects(&value["components"]["schemas"]) {
+                reached(&value, schema, &mut found);
+            }
+            for schema in found
+                .iter()
+                .filter(|schema| schema.get("properties").is_some())
+            {
+                assert!(
+                    closed(schema),
+                    "{}: accepts unknown fields: {schema}",
                     document.display()
                 );
                 checked += 1;

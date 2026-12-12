@@ -113,11 +113,22 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', '@group(checks)']
 
-  # Unit tests and the checks' fixture tests; the catalog's tests and the units' tests in
-  # PostgreSQL, named `..._in_postgres`, need containers and run apart.
+  # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
+  # units' tests in PostgreSQL, named `..._in_postgres`, need containers and run apart. The
+  # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
     command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres)'"
-    inputs: ['@group(rust)', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+
+  # Writes every generated contract from the code of the unit that owns it: each unit's
+  # `its_documents_are_committed` writes its documents instead of comparing them.
+  contracts:
+    command: "sh tools/cargo.sh nextest run -p conductor -p vault -p egress --locked -E 'test(=api::tests::its_documents_are_committed)'"
+    env:
+      UPDATE_CONTRACTS: '1'
+    options:
+      cache: false
+      runInCI: false
 
   # Vulnerabilities in every lockfile. The license list binds what ships, which cargo-deny judges;
   # the only other lockfile holds devtools, which the list does not bind.

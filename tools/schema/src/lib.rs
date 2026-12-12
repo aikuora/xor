@@ -1,14 +1,17 @@
-//! Validates JSON values against the schemas of `contracts/`, which use only a small subset of
-//! JSON Schema. A keyword outside that subset is reported, never ignored, so a schema can never
-//! promise more than the contract tests check.
+//! Test support for the contracts of `contracts/`: validates JSON values against their schemas with
+//! jsonschema, as JSON Schema Draft 2020-12, the dialect of `OpenAPI` 3.1, formats included; checks
+//! that a generated document is the committed one and that a unit's answers are declared; and
+//! serves a unit's router for those checks. A document holds every schema it uses, so a `$ref` to
+//! another file does not resolve.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use jsonschema::Registry;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 
 mod documents;
 mod served;
@@ -18,24 +21,10 @@ mod tests;
 pub use documents::{committed, declared};
 pub use served::{Operation, Served};
 
-/// The keywords this validator understands; `examples`, `description`, `title` only document.
-const KEYWORDS: [&str; 15] = [
-    "$ref",
-    "type",
-    "enum",
-    "properties",
-    "required",
-    "additionalProperties",
-    "minLength",
-    "maxLength",
-    "minimum",
-    "maximum",
-    "format",
-    "items",
-    "examples",
-    "description",
-    "title",
-];
+/// The name a document takes while it is validated.
+const DOCUMENT: &str = "urn:contract";
+/// The digits of a percent-encoded byte.
+const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Why a schema could not be used.
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +41,8 @@ pub enum SchemaError {
     },
     #[error("{0} does not resolve")]
     Unresolved(String),
+    #[error("{0}")]
+    Invalid(String),
 }
 
 /// The folder of the contracts, `contracts/` at the repository's root.
@@ -87,7 +78,7 @@ pub fn round_trip<T: DeserializeOwned + Serialize>(file: &str, name: &str) -> Re
     Ok(())
 }
 
-/// The contract documents read so far, by path, so a `$ref` to another file reads it once.
+/// The contract documents read so far, by path.
 #[derive(Default)]
 pub struct Schemas {
     documents: HashMap<PathBuf, Value>,
@@ -99,20 +90,31 @@ impl Schemas {
     ///
     /// # Errors
     ///
-    /// When a document cannot be read or parsed, or a reference does not resolve.
+    /// When the document cannot be read or parsed, or the schema is not valid or does not resolve.
     pub fn validate(
         &mut self,
         file: &Path,
         pointer: &str,
         value: &Value,
     ) -> Result<Vec<String>, SchemaError> {
-        let schema = self.resolve(file, pointer)?;
-        let mut checker = Checker {
-            schemas: self,
-            violations: Vec::new(),
+        self.resolve(file, pointer)?;
+        let invalid = |error: &dyn std::fmt::Display| {
+            SchemaError::Invalid(format!("{}{pointer}: {error}", file.display()))
         };
-        checker.check(file, &schema, value, "$")?;
-        Ok(checker.violations)
+        let registry = Registry::new()
+            .add(DOCUMENT, self.document(file)?.clone())
+            .and_then(jsonschema::RegistryBuilder::prepare)
+            .map_err(|error| invalid(&error))?;
+        let reference = json!({"$ref": format!("{DOCUMENT}{}", fragment(pointer))});
+        let validator = jsonschema::draft202012::options()
+            .with_registry(&registry)
+            .should_validate_formats(true)
+            .build(&reference)
+            .map_err(|error| invalid(&error))?;
+        Ok(validator
+            .iter_errors(value)
+            .map(|error| format!("${}: {error}", error.instance_path()))
+            .collect())
     }
 
     /// The schema at `pointer` of `file`.
@@ -126,18 +128,6 @@ impl Schemas {
             .pointer(pointer.trim_start_matches('#'))
             .cloned()
             .ok_or_else(|| SchemaError::Unresolved(format!("{}{pointer}", file.display())))
-    }
-
-    /// The file and pointer a `$ref` names, relative to the file it appears in.
-    #[must_use]
-    pub fn target(file: &Path, reference: &str) -> (PathBuf, String) {
-        let (relative, pointer) = reference.split_once('#').unwrap_or((reference, ""));
-        let target = if relative.is_empty() {
-            file.to_path_buf()
-        } else {
-            file.parent().unwrap_or(Path::new(".")).join(relative)
-        };
-        (target, format!("#{pointer}"))
     }
 
     fn document(&mut self, file: &Path) -> Result<&Value, SchemaError> {
@@ -160,160 +150,21 @@ impl Schemas {
     }
 }
 
-/// One validation in progress: the documents it reads and what it found so far.
-struct Checker<'a> {
-    schemas: &'a mut Schemas,
-    violations: Vec<String>,
-}
-
-impl Checker<'_> {
-    fn check(
-        &mut self,
-        file: &Path,
-        schema: &Value,
-        value: &Value,
-        at: &str,
-    ) -> Result<(), SchemaError> {
-        let Some(schema) = schema.as_object() else {
-            self.violations
-                .push(format!("{at}: the schema is not an object"));
-            return Ok(());
-        };
-        if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-            let (target, pointer) = Schemas::target(file, reference);
-            let resolved = self.schemas.resolve(&target, &pointer)?;
-            return self.check(&target, &resolved, value, at);
-        }
-        for keyword in schema
-            .keys()
-            .filter(|key| !KEYWORDS.contains(&key.as_str()))
-        {
-            self.violations
-                .push(format!("{at}: unsupported keyword `{keyword}`"));
-        }
-        check_scalar(schema, value, at, &mut self.violations);
-        if let (Some(object), true) = (value.as_object(), schema.contains_key("properties")) {
-            self.check_object(file, schema, object, at)?;
-        }
-        if let (Some(items), Some(array)) = (schema.get("items"), value.as_array()) {
-            for (index, item) in array.iter().enumerate() {
-                self.check(file, items, item, &format!("{at}[{index}]"))?;
+/// `pointer`, a JSON pointer after `#`, as a URI fragment: every character a fragment may not hold
+/// raw, such as the braces of a path parameter, is percent-encoded.
+fn fragment(pointer: &str) -> String {
+    let mut encoded = String::new();
+    for character in pointer.chars() {
+        if character.is_ascii_alphanumeric() || "#-._~!$&'()*+,;=:@/?".contains(character) {
+            encoded.push(character);
+        } else {
+            let mut bytes = [0; 4];
+            for byte in character.encode_utf8(&mut bytes).bytes() {
+                encoded.push('%');
+                encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+                encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
             }
         }
-        Ok(())
     }
-
-    fn check_object(
-        &mut self,
-        file: &Path,
-        schema: &Map<String, Value>,
-        object: &Map<String, Value>,
-        at: &str,
-    ) -> Result<(), SchemaError> {
-        let empty = Map::new();
-        let properties = schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let required = schema.get("required").and_then(Value::as_array);
-        for name in required.into_iter().flatten().filter_map(Value::as_str) {
-            if !object.contains_key(name) {
-                self.violations.push(format!("{at}: `{name}` is required"));
-            }
-        }
-        let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
-        for (name, field) in object {
-            match properties.get(name) {
-                Some(property) => {
-                    self.check(file, property, field, &format!("{at}.{name}"))?;
-                }
-                None if closed => self
-                    .violations
-                    .push(format!("{at}: `{name}` is not allowed")),
-                None => {}
-            }
-        }
-        Ok(())
-    }
-}
-
-/// `type`, `enum`, lengths, bounds and the `uuid` format.
-fn check_scalar(
-    schema: &Map<String, Value>,
-    value: &Value,
-    at: &str,
-    violations: &mut Vec<String>,
-) {
-    if let Some(expected) = schema.get("type") {
-        let names: Vec<&str> = match expected {
-            Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
-            other => other.as_str().into_iter().collect(),
-        };
-        if !names.iter().any(|name| is_type(value, name)) {
-            violations.push(format!("{at}: expected {}", names.join(" or ")));
-        }
-    }
-    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
-        && !allowed.contains(value)
-    {
-        violations.push(format!("{at}: {value} is not one of the allowed values"));
-    }
-    if let Some(text) = value.as_str() {
-        check_text(schema, text, at, violations);
-    }
-    if let Some(number) = value.as_f64() {
-        let below = schema
-            .get("minimum")
-            .and_then(Value::as_f64)
-            .is_some_and(|min| number < min);
-        let above = schema
-            .get("maximum")
-            .and_then(Value::as_f64)
-            .is_some_and(|max| number > max);
-        if below || above {
-            violations.push(format!("{at}: {number} is out of bounds"));
-        }
-    }
-}
-
-fn check_text(schema: &Map<String, Value>, text: &str, at: &str, violations: &mut Vec<String>) {
-    let length = u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
-    let short = schema
-        .get("minLength")
-        .and_then(Value::as_u64)
-        .is_some_and(|min| length < min);
-    let long = schema
-        .get("maxLength")
-        .and_then(Value::as_u64)
-        .is_some_and(|max| length > max);
-    if short || long {
-        violations.push(format!("{at}: its length {length} is out of bounds"));
-    }
-    match schema.get("format").and_then(Value::as_str) {
-        Some("uuid") if !is_uuid(text) => violations.push(format!("{at}: `{text}` is not a UUID")),
-        Some("uuid") | None => {}
-        Some(other) => violations.push(format!("{at}: unsupported format `{other}`")),
-    }
-}
-
-fn is_type(value: &Value, name: &str) -> bool {
-    match name {
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "string" => value.is_string(),
-        "integer" => value.is_i64() || value.is_u64(),
-        "number" => value.is_number(),
-        "boolean" => value.is_boolean(),
-        "null" => value.is_null(),
-        _ => false,
-    }
-}
-
-/// The textual form of a UUID: 8-4-4-4-12 hexadecimal digits.
-fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.chars().all(|c| c.is_ascii_hexdigit())
-        })
+    encoded
 }
