@@ -31,7 +31,8 @@ flowchart LR
 fresh Wasmtime store with no WASI: the component imports only `xor:tool/connector`, so it reaches no
 clock, randomness, file, network or environment. The connector import refuses any method or path
 other than the run's request and sends the rest to `egress`. A tool that cannot be loaded, traps, or
-returns more than 65,536 characters fails its run; every run handed out is reported. `startup_micros`
+returns more than 65,536 characters fails its run, and its result is reported to `conductor`; if that report fails, the run stays
+`running` and the error is dropped, since no unit emits telemetry yet. `startup_micros`
 measures from asking for the tool to entering its export, compiling or taking it from the cache and
 instantiating it. Interface: `run_work`, `Ports`, and the adapters `ConductorWork`,
 `ComponentRuntime` and `EgressGate`.

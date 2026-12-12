@@ -1,0 +1,38 @@
+# config
+
+Reads a unit's settings from the environment into typed values at start, so a unit exits with an
+error before it listens when one is missing or invalid. It serves flow 1, the governed write.
+
+## How it works
+
+```mermaid
+flowchart LR
+  unit["a unit's config: its settings and their checks"]
+  config["config: required, address, json"]
+  environment["the process's environment"]
+  unit -- "asks for each setting" --> config
+  config -- "reads" --> environment
+```
+
+**config** owns nothing. `Settings` reads from the environment (`environment()`), or from any
+lookup in a test. `required` refuses a setting that is not set, `address` reads an address and
+port with a default, and `json` reads JSON of a given type; each error names the setting and what
+it must be. `every_interface(port)` is the default address a unit listens on in its container.
+Interface: `Settings`, `SettingError`, `environment`, `every_interface`, `invalid`.
+
+## Contracts
+
+None.
+
+## Use cases
+
+```mermaid
+sequenceDiagram
+  participant M as a unit's main
+  participant C as its Config::read
+  participant S as Settings
+  M->>C: environment()
+  C->>S: required, address or json, per setting
+  S-->>C: the value, or the error that names it
+  C-->>M: the configuration, or exit before listening
+```

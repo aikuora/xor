@@ -71,7 +71,9 @@ erDiagram
 - **run:** a tool call: its input, its endpoint, its state, its output and its start-up time in
   `sandbox`.
 - **approval:** the exact effect a write waits on, `pending` or `approved`.
-- **record_entry, record_content:** what happened, and its content apart.
+- **record_entry, record_content:** what happened, and its content apart. `xor_conductor` cannot
+  change or delete either; it may only run `erase_record_content`, which deletes one entry's content
+  for a privacy erasure, a function no code calls yet.
 
 Every table has `project_id` with forced row-level security; `catalog.json` names the roles the
 `catalog` check judges, and `database/roles.sql` creates them.
@@ -84,6 +86,35 @@ the hash chain and its seal are not built yet: the platform API takes requests a
 identity.
 
 ## Use cases
+
+Requesting a tool call, the route of the platform API:
+
+```mermaid
+sequenceDiagram
+  participant H as runs http adapter
+  participant A as runs application
+  participant G as governance
+  participant S as PgRuns
+  H->>A: request_tool_call(project, tool, input)
+  A->>G: decide: the tool's Grant
+  A->>S: create the run, waiting for a write, queued for a read
+  opt a write
+    A->>G: open the approval of its exact effect
+  end
+  H-->>H: 202 with the run, or 400 and 404
+```
+
+Handing out work, for `sandbox`:
+
+```mermaid
+sequenceDiagram
+  participant H as runs http adapter
+  participant A as runs application
+  participant S as PgRuns
+  H->>A: hand_out_work(project)
+  A->>S: claim the oldest queued run, marking it running
+  H-->>H: 200 with the work and its request, 204, or 404 for a malformed project
+```
 
 Approving a write, the route of the platform API:
 
