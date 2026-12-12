@@ -63,6 +63,9 @@ case "${1:-}" in
     build_tool
     prune
     compose up --build --detach --wait --wait-timeout 600
+    # The migrations and the seed have done their work; their stopped containers would only make
+    # the project look half up.
+    compose rm --force conductor-migrate seed >/dev/null
     ;;
   ports)
     platform=$(port conductor 8080)
