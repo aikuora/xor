@@ -1,6 +1,6 @@
 //! `vault`'s credential API.
 
-use internal_client::{ClientError, InternalClient};
+use link::{ClientError, Link};
 
 use super::super::domain::{Request, Secret};
 use super::super::ports::{CredentialStore, PortError};
@@ -10,20 +10,20 @@ const FOUND: u16 = 200;
 
 #[derive(Clone)]
 pub struct VaultCredentials {
-    client: InternalClient,
+    client: Link,
 }
 
 impl VaultCredentials {
     pub fn new(base: &str) -> Result<Self, ClientError> {
         Ok(Self {
-            client: InternalClient::new(base)?,
+            client: Link::new(base)?,
         })
     }
 }
 
 impl CredentialStore for VaultCredentials {
     async fn credential(&self, request: &Request) -> Result<Secret, PortError> {
-        let body = wire::CredentialRequest {
+        let body = protocol::CredentialRequest {
             request: request.clone(),
         };
         let answer = self
@@ -34,7 +34,7 @@ impl CredentialStore for VaultCredentials {
         if answer.status != FOUND {
             return Err(PortError::Refused(answer.status.to_string()));
         }
-        let credential: wire::Credential = answer
+        let credential: protocol::Credential = answer
             .json()
             .map_err(|error| PortError::Unavailable(error.to_string()))?;
         Secret::new(credential.secret).ok_or_else(|| PortError::Refused("empty".to_owned()))

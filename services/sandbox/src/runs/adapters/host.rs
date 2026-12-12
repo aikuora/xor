@@ -4,7 +4,7 @@ use super::super::domain::{Request, allows};
 use super::super::ports::Egress;
 
 wasmtime::component::bindgen!({
-    path: "../../contracts/tool.wit",
+    path: "../../contracts/external/tool.wit",
     world: "tool",
     imports: { default: async },
     exports: { default: async },

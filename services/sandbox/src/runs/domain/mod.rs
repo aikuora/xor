@@ -1,7 +1,7 @@
 //! A run's work, the one call it may make, and how it ended.
 
 /// The request for the run's one exact call, as `conductor` issued it; it travels unchanged.
-pub use wire::Request;
+pub use protocol::Request;
 
 /// Whether the tool's call is the one `request` allows: same method, same path.
 pub fn allows(request: &Request, method: &str, path: &str) -> bool {

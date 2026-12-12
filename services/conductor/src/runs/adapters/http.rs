@@ -20,7 +20,7 @@ use super::super::application::{
 use super::super::domain::{Outcome, ToolCallView, Work};
 use super::super::ports::Finish;
 
-/// The longest output a run may report, as `contracts/internal/work` limits it.
+/// The longest output a run may report, as `contracts/internal/work.openapi.json` limits it.
 const OUTPUT_MAX_CHARS: usize = 65_536;
 
 #[derive(Debug, Serialize, Deserialize, Validate)]
@@ -150,8 +150,8 @@ async fn work_handler(State(platform): State<Platform>, Path(project): Path<Stri
     }
 }
 
-fn work_body(project: &ProjectId, work: Work) -> wire::Work {
-    wire::Work {
+fn work_body(project: &ProjectId, work: Work) -> protocol::Work {
+    protocol::Work {
         request: request(project, &work.run, &work.endpoint),
         run_id: work.run.to_string(),
         tool: work.tool.as_str().to_owned(),
@@ -162,7 +162,7 @@ fn work_body(project: &ProjectId, work: Work) -> wire::Work {
 async fn result_handler(
     State(platform): State<Platform>,
     Path((project, run)): Path<(String, String)>,
-    Json(body): Json<wire::RunResult>,
+    Json(body): Json<protocol::RunResult>,
 ) -> Response {
     let not_running = || error(StatusCode::CONFLICT, "the run is not running");
     let (Ok(project), Ok(run)) = (ProjectId::parse(&project), RunId::parse(&run)) else {
@@ -192,8 +192,8 @@ mod tests {
 
     #[test]
     fn the_tool_calls_match_the_platform_contract() {
-        round_trips::<ToolCallRequestBody>("platform/openapi.json", "ToolCallRequest");
-        round_trips::<ToolCallAcceptedBody>("platform/openapi.json", "ToolCallAccepted");
-        round_trips::<ToolCallBody>("platform/openapi.json", "ToolCall");
+        round_trips::<ToolCallRequestBody>("external/platform.openapi.json", "ToolCallRequest");
+        round_trips::<ToolCallAcceptedBody>("external/platform.openapi.json", "ToolCallAccepted");
+        round_trips::<ToolCallBody>("external/platform.openapi.json", "ToolCall");
     }
 }

@@ -15,7 +15,7 @@ async fn server(size: usize) -> String {
 
 #[test]
 fn refuses_an_address_the_operator_did_not_configure() {
-    let client = InternalClient::new("http://conductor:8081/internal").unwrap();
+    let client = Link::new("http://conductor:8081/internal").unwrap();
     for path in [
         "http://elsewhere:8081/internal/v1",
         "//elsewhere/internal/v1",
@@ -42,20 +42,20 @@ fn refuses_a_base_that_is_not_http() {
         "unix:/run/socket",
         "not a url",
     ] {
-        assert!(InternalClient::new(base).is_err(), "{base}");
+        assert!(Link::new(base).is_err(), "{base}");
     }
 }
 
 #[tokio::test]
 async fn sends_nothing_to_another_address() {
-    let client = InternalClient::new("http://127.0.0.1:9").unwrap();
+    let client = Link::new("http://127.0.0.1:9").unwrap();
     let outcome = client.post_json("http://127.0.0.1:1/x", &"hello").await;
     assert!(matches!(outcome, Err(ClientError::OtherAddress(_))));
 }
 
 #[tokio::test]
 async fn reads_an_answer_within_its_limit() {
-    let client = InternalClient::new(&server(1024).await)
+    let client = Link::new(&server(1024).await)
         .unwrap()
         .with_answer_limit(1024);
     let answer = client.post_json("/answer", &"hello").await.unwrap();
@@ -64,7 +64,7 @@ async fn reads_an_answer_within_its_limit() {
 
 #[tokio::test]
 async fn refuses_an_answer_over_its_limit() {
-    let client = InternalClient::new(&server(1025).await)
+    let client = Link::new(&server(1025).await)
         .unwrap()
         .with_answer_limit(1024);
     let outcome = client.post_json("/answer", &"hello").await;

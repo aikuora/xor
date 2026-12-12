@@ -7,12 +7,12 @@ mod config;
 
 use tokio::net::TcpListener;
 
+use crate::config::Config;
 use calls::{ConductorRecorder, Connectors, VaultCredentials};
-use config::Config;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::read(&settings::environment())?;
+    let config = Config::read(&::config::environment())?;
     let ports = calls::Ports {
         recorder: ConductorRecorder::new(&config.conductor_url)?,
         credentials: VaultCredentials::new(&config.vault_url)?,

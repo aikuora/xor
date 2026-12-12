@@ -8,13 +8,13 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-internal-client.workspace = true
+link.workspace = true
 serde_json.workspace = true
-settings.workspace = true
+config.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 wasmtime.workspace = true
-wire.workspace = true
+protocol.workspace = true
 
 [lints]
 workspace = true

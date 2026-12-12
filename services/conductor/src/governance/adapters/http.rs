@@ -13,7 +13,7 @@ use crate::platform::Platform;
 
 use super::super::application::{ApproveError, approve};
 
-/// The answer to an approval, as `contracts/platform` names it.
+/// The answer to an approval, as `contracts/external/platform.openapi.json` names it.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalBody {
@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn the_approval_matches_the_platform_contract() {
-        round_trips::<ApprovalBody>("platform/openapi.json", "Approval");
-        round_trips::<wire::Error>("platform/openapi.json", "Error");
+        round_trips::<ApprovalBody>("external/platform.openapi.json", "Approval");
+        round_trips::<protocol::Error>("external/platform.openapi.json", "Error");
     }
 }

@@ -30,10 +30,10 @@ notes_key() {
 
 # The add_note tool: its import types from the WIT, then JavaScript, then a component.
 build_tool() {
-  pnpm exec jco guest-types contracts/tool.wit -n tool -o target/e2e/types >/dev/null
+  pnpm exec jco guest-types contracts/external/tool.wit -n tool -o target/e2e/types >/dev/null
   pnpm exec tsc -p "$e2e/add-note/tsconfig.json"
   mkdir -p target/e2e/tools
-  pnpm exec componentize-js target/e2e/add-note/add_note.js -w contracts/tool.wit -n tool \
+  pnpm exec componentize-js target/e2e/add-note/add_note.js -w contracts/external/tool.wit -n tool \
     -d stdio random clocks http fetch-event -o target/e2e/tools/add_note.wasm >/dev/null
 }
 

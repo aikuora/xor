@@ -5,12 +5,12 @@
 mod config;
 mod runs;
 
-use config::Config;
+use crate::config::Config;
 use runs::{ComponentRuntime, ConductorWork, EgressGate};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::read(&settings::environment())?;
+    let config = Config::read(&::config::environment())?;
     let ports = runs::Ports {
         work: ConductorWork::new(&config.conductor_url, &config.project_id)?,
         runtime: ComponentRuntime::new(config.tools)?,

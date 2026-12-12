@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use wire::{Credential, CredentialRequest, Error};
+use protocol::{Credential, CredentialRequest, Error};
 
 use super::super::application::open_credential;
 use super::configured::ConfiguredCredentials;

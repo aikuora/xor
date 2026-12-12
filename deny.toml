@@ -38,16 +38,16 @@ multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
 # Each banned crate may be used only by its wrappers, the crates that hold that permission: egress
-# reaches external systems and model providers, the internal client reaches the endpoints the
+# reaches external systems and model providers, `link` reaches the endpoints the
 # operator configures, vault's key provider reaches the key service, and telemetry exports traces.
 # The exporter's own parents are confirmed with `cargo deny check bans` when its features are set.
 deny = [
   { crate = "rig-core", wrappers = ["egress"], reason = "model calls leave only through egress" },
-  { crate = "reqwest", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
-  { crate = "ureq", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
-  { crate = "isahc", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
-  { crate = "surf", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
-  { crate = "attohttpc", wrappers = ["egress", "internal-client", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "reqwest", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "ureq", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "isahc", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "surf", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "attohttpc", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
   { crate = "opentelemetry", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry_sdk", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
   { crate = "opentelemetry_sdk", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
   { crate = "opentelemetry-otlp", wrappers = ["telemetry"], reason = "telemetry goes through the telemetry crate" },

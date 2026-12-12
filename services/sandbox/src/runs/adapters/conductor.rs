@@ -1,6 +1,6 @@
 //! `conductor`'s work API, for this sandbox's one project.
 
-use internal_client::{ClientError, InternalClient};
+use link::{ClientError, Link};
 
 use super::super::domain::{Finished, Work};
 use super::super::ports::{PortError, WorkSource};
@@ -10,14 +10,14 @@ const NOTHING_QUEUED: u16 = 204;
 const STORED: u16 = 204;
 
 pub struct ConductorWork {
-    client: InternalClient,
+    client: Link,
     project_id: String,
 }
 
 impl ConductorWork {
     pub fn new(base: &str, project_id: &str) -> Result<Self, ClientError> {
         Ok(Self {
-            client: InternalClient::new(base)?,
+            client: Link::new(base)?,
             project_id: project_id.to_owned(),
         })
     }
@@ -38,7 +38,7 @@ impl WorkSource for ConductorWork {
         match answer.status {
             NOTHING_QUEUED => Ok(None),
             HANDED_OUT => {
-                let work: wire::Work = answer.json().map_err(|error| unavailable(&error))?;
+                let work: protocol::Work = answer.json().map_err(|error| unavailable(&error))?;
                 Ok(Some(work_from_wire(work)))
             }
             other => Err(unavailable(&format!("conductor answered {other}"))),
@@ -50,7 +50,7 @@ impl WorkSource for ConductorWork {
             "/internal/v1/projects/{}/runs/{run_id}/result",
             self.project_id
         );
-        let result = wire::RunResult {
+        let result = protocol::RunResult {
             outcome: if finished.succeeded {
                 "succeeded"
             } else {
@@ -71,7 +71,7 @@ impl WorkSource for ConductorWork {
     }
 }
 
-fn work_from_wire(work: wire::Work) -> Work {
+fn work_from_wire(work: protocol::Work) -> Work {
     Work {
         run_id: work.run_id,
         tool: work.tool,

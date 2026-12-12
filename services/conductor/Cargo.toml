@@ -14,11 +14,11 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
-wire.workspace = true
+protocol.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
-internal-client.workspace = true
+link.workspace = true
 schema = { path = "../../tools/schema" }
 testcontainers.workspace = true
 

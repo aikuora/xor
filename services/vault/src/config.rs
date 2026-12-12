@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use settings::{SettingError, Settings, every_interface, invalid};
+use ::config::{SettingError, Settings, every_interface, invalid};
 
 use crate::credentials::Credential;
 

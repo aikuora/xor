@@ -60,13 +60,13 @@ impl Answer {
 }
 
 #[derive(Debug, Clone)]
-pub struct InternalClient {
+pub struct Link {
     base: Url,
     http: Client,
     answer_limit: usize,
 }
 
-impl InternalClient {
+impl Link {
     /// A client of `base`, such as `http://conductor:8081`.
     ///
     /// # Errors

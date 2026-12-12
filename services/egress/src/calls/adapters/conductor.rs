@@ -1,6 +1,6 @@
 //! `conductor`'s record, reached through its internal listener.
 
-use internal_client::{ClientError, InternalClient};
+use link::{ClientError, Link};
 
 use super::super::domain::Call;
 use super::super::ports::{PortError, Recorder};
@@ -11,13 +11,13 @@ const RECORDED: u16 = 201;
 
 #[derive(Clone)]
 pub struct ConductorRecorder {
-    client: InternalClient,
+    client: Link,
 }
 
 impl ConductorRecorder {
     pub fn new(base: &str) -> Result<Self, ClientError> {
         Ok(Self {
-            client: InternalClient::new(base)?,
+            client: Link::new(base)?,
         })
     }
 }
@@ -33,7 +33,7 @@ impl Recorder for ConductorRecorder {
             return Err(PortError::Refused(answer.status.to_string()));
         }
         answer
-            .json::<wire::Recorded>()
+            .json::<protocol::Recorded>()
             .map(drop)
             .map_err(|error| PortError::Unavailable(error.to_string()))
     }

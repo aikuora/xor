@@ -30,13 +30,13 @@ pub fn router(ports: EgressPorts) -> Router {
 
 async fn send_handler(
     State(ports): State<Arc<EgressPorts>>,
-    Json(call): Json<wire::Call>,
+    Json(call): Json<protocol::Call>,
 ) -> Response {
     match send_call(&ports, &call_from_wire(call)).await {
         Ok(answer) => Json(answer_to_wire(answer)).into_response(),
         Err(error) => (
             StatusCode::BAD_GATEWAY,
-            Json(wire::Error {
+            Json(protocol::Error {
                 error: error.to_string(),
             }),
         )

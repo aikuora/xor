@@ -38,7 +38,7 @@
             "description": "The result is not valid: an unknown outcome, or an output over its limit.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
               }
             }
           },
@@ -46,7 +46,7 @@
             "description": "The run is not running.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
               }
             }
           }
@@ -72,7 +72,7 @@
           "run_id": { "type": "string", "format": "uuid" },
           "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
           "input": { "type": "object" },
-          "request": { "$ref": "../signed-request/openapi.json#/components/schemas/Request" }
+          "request": { "$ref": "signed-request.openapi.json#/components/schemas/Request" }
         },
         "examples": [
           {

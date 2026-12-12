@@ -7,12 +7,12 @@ mod credentials;
 
 use tokio::net::TcpListener;
 
-use config::Config;
+use crate::config::Config;
 use credentials::ConfiguredCredentials;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::read(&settings::environment())?;
+    let config = Config::read(&::config::environment())?;
     let source = ConfiguredCredentials::new(config.credentials);
     let listener = TcpListener::bind(config.address).await?;
     axum::serve(listener, credentials::router(source)).await?;

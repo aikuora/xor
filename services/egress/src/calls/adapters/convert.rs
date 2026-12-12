@@ -2,22 +2,22 @@
 
 use super::super::domain::{Answer, Call};
 
-pub fn call_to_wire(call: &Call) -> wire::Call {
-    wire::Call {
+pub fn call_to_wire(call: &Call) -> protocol::Call {
+    protocol::Call {
         request: call.request.clone(),
         body: call.body.clone(),
     }
 }
 
-pub fn call_from_wire(call: wire::Call) -> Call {
+pub fn call_from_wire(call: protocol::Call) -> Call {
     Call {
         request: call.request,
         body: call.body,
     }
 }
 
-pub fn answer_to_wire(answer: Answer) -> wire::Answer {
-    wire::Answer {
+pub fn answer_to_wire(answer: Answer) -> protocol::Answer {
+    protocol::Answer {
         status: answer.status,
         body: answer.body,
     }

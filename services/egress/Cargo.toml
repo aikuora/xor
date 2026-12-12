@@ -9,10 +9,10 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
-internal-client.workspace = true
-settings.workspace = true
+link.workspace = true
+config.workspace = true
 thiserror.workspace = true
-wire.workspace = true
+protocol.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [lints]

@@ -10,7 +10,7 @@ what it answers. It serves flow 1, the governed write.
 internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_URL`, and each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs; it refuses to start when any is missing or invalid. Every connection goes
-through the internal client, which reaches only its configured base URL, follows no redirect, uses
+through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
 no proxy, and reads at most 64 KiB of an external system's answer.
 
 ```mermaid
@@ -34,10 +34,10 @@ be asked, nothing is sent. A `Secret` never prints itself in a debug form. Inter
 
 ## Contracts
 
-Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request/openapi.json)
+Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
 contract: `{request, body}` answers `200 {status, body}` or `502 {error}` when nothing was sent.
-Consumes the [record before sending](../../contracts/internal/record/openapi.json) and
-[credential](../../contracts/internal/credential/openapi.json) APIs. The request is not signed yet,
+Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
+[credential](../../contracts/internal/credential.openapi.json) APIs. The request is not signed yet,
 so `egress` does not check who issued it.
 
 ## Sensitive zones

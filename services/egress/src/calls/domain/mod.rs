@@ -4,7 +4,7 @@ use std::fmt;
 
 /// The request for one exact call, as `conductor` issued it with the run's work; it travels
 /// unchanged.
-pub use wire::Request;
+pub use protocol::Request;
 
 /// A run's call: its request and the body to send.
 #[derive(Debug, Clone, PartialEq, Eq)]

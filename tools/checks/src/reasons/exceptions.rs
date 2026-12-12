@@ -18,7 +18,7 @@ const GUARDED: [(&str, &[&str], &[&str]); 4] = [
     (
         "clippy::disallowed_methods",
         &["clippy::disallowed_methods", "clippy::style", "clippy::all"],
-        &["egress", "internal-client", "vault-key-provider"],
+        &["egress", "link", "vault-key-provider"],
     ),
     (
         "clippy::print_stdout",

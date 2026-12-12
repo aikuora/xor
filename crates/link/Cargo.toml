@@ -1,5 +1,5 @@
 [package]
-name = "internal-client"
+name = "link"
 version = "0.0.0"
 description = "JSON over HTTP to one base URL the operator configures, and nowhere else."
 edition.workspace = true

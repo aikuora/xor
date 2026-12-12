@@ -1,6 +1,6 @@
 //! `egress`, the only way a run's call leaves.
 
-use internal_client::{ClientError, InternalClient};
+use link::{ClientError, Link};
 
 use super::super::domain::{Answer, Request};
 use super::super::ports::Egress;
@@ -9,20 +9,20 @@ const ANSWERED: u16 = 200;
 
 #[derive(Clone)]
 pub struct EgressGate {
-    client: InternalClient,
+    client: Link,
 }
 
 impl EgressGate {
     pub fn new(base: &str) -> Result<Self, ClientError> {
         Ok(Self {
-            client: InternalClient::new(base)?,
+            client: Link::new(base)?,
         })
     }
 }
 
 impl Egress for EgressGate {
     async fn send(&self, request: &Request, body: String) -> Result<Answer, String> {
-        let call = wire::Call {
+        let call = protocol::Call {
             request: request.clone(),
             body,
         };
@@ -32,10 +32,10 @@ impl Egress for EgressGate {
             .await
             .map_err(|_| "egress could not be reached".to_owned())?;
         if answer.status != ANSWERED {
-            let error: Result<wire::Error, _> = answer.json();
+            let error: Result<protocol::Error, _> = answer.json();
             return Err(error.map_or_else(|_| "egress refused the call".to_owned(), |e| e.error));
         }
-        let answer: wire::Answer = answer
+        let answer: protocol::Answer = answer
             .json()
             .map_err(|_| "egress answered something else".to_owned())?;
         Ok(Answer {

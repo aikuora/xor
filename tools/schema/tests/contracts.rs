@@ -1,5 +1,6 @@
-//! Every contract under `contracts/` is consistent: each `$ref` resolves, and each example of a
-//! schema conforms to it, so the examples the units' contract tests read are valid instances.
+//! Every contract under `contracts/` is consistent: the folder keeps its layout, each `$ref`
+//! resolves, and each example of a schema conforms to it, so the examples the units' contract tests
+//! read are valid instances.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,18 +8,28 @@ use std::path::{Path, PathBuf};
 use schema::{Schemas, contracts};
 use serde_json::Value;
 
-/// Every `openapi.json` under `folder`.
-fn documents(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+/// The folders of `contracts/`: what each release publishes, and what is never published.
+const FOLDERS: [&str; 2] = ["external", "internal"];
+/// Each contract file is `<contract>.<format>`, in one of these formats.
+const FORMATS: [&str; 4] = [".openapi.json", ".asyncapi.json", ".schema.json", ".wit"];
+
+/// Every file of the two folders of `contracts/`.
+fn files() -> anyhow::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            found.extend(documents(&path)?);
-        } else if path.file_name().is_some_and(|name| name == "openapi.json") {
-            found.push(path);
+    for folder in FOLDERS {
+        for entry in fs::read_dir(contracts().join(folder))? {
+            found.push(entry?.path());
         }
     }
     Ok(found)
+}
+
+/// Every `.openapi.json` document.
+fn documents() -> anyhow::Result<Vec<PathBuf>> {
+    Ok(files()?
+        .into_iter()
+        .filter(|path| path.to_string_lossy().ends_with(".openapi.json"))
+        .collect())
 }
 
 fn references(value: &Value, found: &mut Vec<String>) {
@@ -40,13 +51,45 @@ fn read(path: &Path) -> anyhow::Result<Value> {
 
 #[test]
 fn the_contracts_exist() {
-    assert_eq!(documents(&contracts()).unwrap().len(), 5);
+    assert_eq!(documents().unwrap().len(), 5);
+}
+
+#[test]
+fn contracts_are_two_flat_folders_of_named_files() {
+    for entry in fs::read_dir(contracts()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            assert!(
+                FOLDERS.contains(&name.as_str()),
+                "contracts/{name} is not a contracts folder"
+            );
+        } else {
+            assert_eq!(
+                name, "README.md",
+                "contracts/{name} belongs in external/ or internal/"
+            );
+        }
+    }
+    for path in files().unwrap() {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            path.is_file(),
+            "{} is a folder inside a contracts folder",
+            path.display()
+        );
+        let contract = FORMATS.iter().find_map(|format| name.strip_suffix(format));
+        assert!(
+            contract.is_some_and(|contract| !contract.is_empty() && !contract.contains('.')),
+            "{name} is not named <contract>.<format>"
+        );
+    }
 }
 
 #[test]
 fn every_reference_resolves() {
     let mut schemas = Schemas::default();
-    for document in documents(&contracts()).unwrap() {
+    for document in documents().unwrap() {
         let mut found = Vec::new();
         references(&read(&document).unwrap(), &mut found);
         for reference in found {
@@ -62,7 +105,7 @@ fn every_reference_resolves() {
 fn every_example_conforms_to_its_schema() {
     let mut schemas = Schemas::default();
     let mut checked = 0;
-    for document in documents(&contracts()).unwrap() {
+    for document in documents().unwrap() {
         let value = read(&document).unwrap();
         let Some(named) = value
             .pointer("/components/schemas")

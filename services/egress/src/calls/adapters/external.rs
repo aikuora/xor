@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use internal_client::{ClientError, InternalClient, Outgoing};
+use link::{ClientError, Link, Outgoing};
 
 use super::super::domain::{Answer, Call, Secret};
 use super::super::ports::{ExternalSystem, PortError};
@@ -13,7 +13,7 @@ const ANSWER_LIMIT_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub struct Connectors {
-    clients: Arc<BTreeMap<String, InternalClient>>,
+    clients: Arc<BTreeMap<String, Link>>,
 }
 
 impl Connectors {
@@ -22,7 +22,7 @@ impl Connectors {
         let clients = bases
             .iter()
             .map(|(connector, base)| {
-                let client = InternalClient::new(base)?.with_answer_limit(ANSWER_LIMIT_BYTES);
+                let client = Link::new(base)?.with_answer_limit(ANSWER_LIMIT_BYTES);
                 Ok((connector.clone(), client))
             })
             .collect::<Result<_, ClientError>>()?;

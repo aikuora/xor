@@ -14,7 +14,7 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Call" }
+              "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Call" }
             }
           }
         },
@@ -27,7 +27,7 @@
             "description": "Refused: the run is not running, or the request is not the run's own.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
               }
             }
           }

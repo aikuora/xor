@@ -50,12 +50,12 @@ stateDiagram-v2
 
 ## Contracts
 
-Provides the [platform API](../../contracts/platform/openapi.json) (tool calls and approvals), the
-[work](../../contracts/internal/work/openapi.json) API, the
-[record before sending](../../contracts/internal/record/openapi.json) API, and the
-[request](../../contracts/internal/signed-request/openapi.json) for each run's exact call, not
+Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and approvals), the
+[work](../../contracts/internal/work.openapi.json) API, the
+[record before sending](../../contracts/internal/record.openapi.json) API, and the
+[request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
 signed yet. The platform API's wire types are its own, and its tests read and write every example
-of them; the internal contracts' come from `crates/wire`, whose test does the same.
+of them; the internal contracts' come from `crates/protocol`, whose test does the same.
 
 ## Data
 

@@ -1,7 +1,7 @@
 [package]
-name = "settings"
+name = "protocol"
 version = "0.0.0"
-description = "Reads a unit's settings from the environment into typed values, refusing missing or invalid ones."
+description = "The wire types of the internal contracts, shared by the units that provide and consume them."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
+
+[dev-dependencies]
+schema = { path = "../../tools/schema" }
 
 [lints]
 workspace = true

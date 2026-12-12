@@ -25,10 +25,10 @@ prints its secret in a debug form; it is revealed only in the answer to `egress`
 
 ## Contracts
 
-Provides the [credential](../../contracts/internal/credential/openapi.json) API: `POST
-/v1/credentials` with the [request](../../contracts/internal/signed-request/openapi.json) for one
+Provides the [credential](../../contracts/internal/credential.openapi.json) API: `POST
+/v1/credentials` with the [request](../../contracts/internal/signed-request.openapi.json) for one
 exact call answers `{secret}`, or `404` when its connector has none, with the wire types of
-`crates/wire`, whose test reads and writes every example.
+`crates/protocol`, whose test reads and writes every example.
 
 ## Sensitive zones
 

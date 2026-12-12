@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use internal_client::{InternalClient, Outgoing};
+use link::{Link, Outgoing};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
@@ -91,12 +91,12 @@ impl Drop for Stack {
 }
 
 struct Apis {
-    platform: InternalClient,
-    notes: InternalClient,
+    platform: Link,
+    notes: Link,
     key: String,
 }
 
-async fn post(client: &InternalClient, path: &str) -> Result<(u16, Value)> {
+async fn post(client: &Link, path: &str) -> Result<(u16, Value)> {
     let answer = client.post_json(path, &json!(null)).await?;
     Ok((
         answer.status,
@@ -173,7 +173,7 @@ impl Apis {
 }
 
 async fn apis(stack: &Stack) -> Result<Apis> {
-    let local = |port| InternalClient::new(&format!("http://127.0.0.1:{port}"));
+    let local = |port| Link::new(&format!("http://127.0.0.1:{port}"));
     let apis = Apis {
         platform: local(stack.port("platform")?)?,
         notes: local(stack.port("notes")?)?,

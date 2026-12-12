@@ -19,7 +19,7 @@ pub fn internal_router() -> Router<Platform> {
 
 async fn record_handler(
     State(platform): State<Platform>,
-    Json(call): Json<wire::Call>,
+    Json(call): Json<protocol::Call>,
 ) -> Response {
     let refused = || {
         error(
@@ -39,7 +39,9 @@ async fn record_handler(
     )
     .await;
     match recorded {
-        Ok(entry_id) => (StatusCode::CREATED, Json(wire::Recorded { entry_id })).into_response(),
+        Ok(entry_id) => {
+            (StatusCode::CREATED, Json(protocol::Recorded { entry_id })).into_response()
+        }
         Err(RecordError::NotItsCall) => refused(),
         Err(RecordError::Store(_)) => internal(),
     }

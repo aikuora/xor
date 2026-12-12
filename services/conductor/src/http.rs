@@ -14,7 +14,7 @@ pub const BODY_LIMIT_BYTES: usize = 128 * 1024;
 pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (
         status,
-        Json(wire::Error {
+        Json(protocol::Error {
             error: message.into(),
         }),
     )
@@ -22,8 +22,8 @@ pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
 }
 
 /// The request for one exact call of a run, for the work `sandbox` gets.
-pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> wire::Request {
-    wire::Request {
+pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> protocol::Request {
+    protocol::Request {
         project_id: project.to_string(),
         run_id: run.to_string(),
         connector: endpoint.connector.clone(),
@@ -33,7 +33,7 @@ pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> wire::R
 }
 
 /// The project, run and endpoint a request names; `None` when any of them is malformed.
-pub fn parse_request(request: &wire::Request) -> Option<(ProjectId, RunId, Endpoint)> {
+pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, Endpoint)> {
     Some((
         ProjectId::parse(&request.project_id).ok()?,
         RunId::parse(&request.run_id).ok()?,

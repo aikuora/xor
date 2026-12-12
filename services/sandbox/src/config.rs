@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use settings::{SettingError, Settings, invalid};
+use ::config::{SettingError, Settings, invalid};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";

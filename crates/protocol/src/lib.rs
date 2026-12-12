@@ -89,16 +89,16 @@ mod tests {
 
     #[test]
     fn every_type_reads_and_writes_its_examples_unchanged() {
-        let signed = "internal/signed-request/openapi.json";
+        let signed = "internal/signed-request.openapi.json";
         round_trip::<Request>(signed, "Request").unwrap();
         round_trip::<Call>(signed, "Call").unwrap();
         round_trip::<Answer>(signed, "Answer").unwrap();
         round_trip::<Error>(signed, "Error").unwrap();
-        round_trip::<Recorded>("internal/record/openapi.json", "Recorded").unwrap();
-        let credential = "internal/credential/openapi.json";
+        round_trip::<Recorded>("internal/record.openapi.json", "Recorded").unwrap();
+        let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
         round_trip::<Credential>(credential, "Credential").unwrap();
-        round_trip::<Work>("internal/work/openapi.json", "Work").unwrap();
-        round_trip::<RunResult>("internal/work/openapi.json", "RunResult").unwrap();
+        round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
+        round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
     }
 }

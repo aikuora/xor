@@ -38,10 +38,10 @@ instantiating it. Interface: `run_work`, `Ports`, and the adapters `ConductorWor
 
 ## Contracts
 
-Implements the host side of the [tool interface](../../contracts/tool.wit), bound with
+Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
 `wasmtime::component::bindgen!`, so a mismatch fails its build. Consumes the
-[work](../../contracts/internal/work/openapi.json) API and `egress`'s `POST /v1/calls` of the
-[signed request](../../contracts/internal/signed-request/openapi.json) contract.
+[work](../../contracts/internal/work.openapi.json) API and `egress`'s `POST /v1/calls` of the
+[signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
 ## Sensitive zones
 

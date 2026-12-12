@@ -408,7 +408,8 @@ dependencies = [
  "anyhow",
  "axum",
  "garde",
- "internal-client",
+ "link",
+ "protocol",
  "schema",
  "serde",
  "serde_json",
@@ -416,7 +417,15 @@ dependencies = [
  "testcontainers",
  "thiserror",
  "tokio",
- "wire",
+]
+
+[[package]]
+name = "config"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -804,11 +813,11 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
- "internal-client",
- "settings",
+ "config",
+ "link",
+ "protocol",
  "thiserror",
  "tokio",
- "wire",
 ]
 
 [[package]]
@@ -1514,18 +1523,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "internal-client"
-version = "0.0.0"
-dependencies = [
- "axum",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1705,6 +1702,18 @@ checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "link"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -2090,6 +2099,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "protocol"
+version = "0.0.0"
+dependencies = [
+ "schema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pulley-interpreter"
 version = "48.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2368,13 +2386,13 @@ name = "sandbox"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "internal-client",
+ "config",
+ "link",
+ "protocol",
  "serde_json",
- "settings",
  "thiserror",
  "tokio",
  "wasmtime",
- "wire",
 ]
 
 [[package]]
@@ -2565,15 +2583,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "settings"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -3306,10 +3315,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "config",
+ "protocol",
  "serde",
- "settings",
  "tokio",
- "wire",
 ]
 
 [[package]]
@@ -3847,15 +3856,6 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
-
-[[package]]
-name = "wire"
-version = "0.0.0"
-dependencies = [
- "schema",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "wit-component"
