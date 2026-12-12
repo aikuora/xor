@@ -8,8 +8,7 @@
 
 ## How it was verified
 
-<!-- Tests added or changed, the acceptance tests that pass, and the checks run locally: format,
-lint, limits, architecture. -->
+<!-- The tests added or changed, and the checks run locally: format, lint, limits, architecture. -->
 
 ## Risks
 

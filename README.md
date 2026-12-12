@@ -33,7 +33,6 @@ moon run repo:format
 | Run the checks a change affects, as the CI does | `moon ci` |
 | Run the unit tests and the checks' fixture tests | `moon run repo:test` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
-| Run the acceptance tests of the repository, on the Mac | `moon run repo:acceptance` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto
@@ -68,8 +67,7 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 
 ## Units
 
-None yet: the repository has no unit. `tools/checks` holds the repository's own checks, and
-`tools/acceptance` the tests of its setup, hooks, workflows and documents.
+None yet: the repository has no unit. `tools/checks` holds the repository's own checks.
 
 ## Documentation
 
