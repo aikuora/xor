@@ -12,25 +12,25 @@ uv = "0.13.14"
 cargo-nextest = "0.9.152"
 # renovate: datasource=github-releases depName=EmbarkStudios/cargo-deny
 cargo-deny = "0.22.3"
-# renovate: datasource=github-releases depName=taiki-e/cargo-llvm-cov
+# renovate: datasource=github-releases depName=taiki-e/cargo-llvm-cov extractVersion=^v(?<version>.+)$
 cargo-llvm-cov = "0.9.4"
-# renovate: datasource=github-releases depName=mozilla/sccache
+# renovate: datasource=github-releases depName=mozilla/sccache extractVersion=^v(?<version>.+)$
 sccache = "0.21.0"
-# renovate: datasource=github-releases depName=kucherenko/jscpd
+# renovate: datasource=github-releases depName=kucherenko/jscpd extractVersion=^v(?<version>.+)$
 jscpd = "5.4.3"
-# renovate: datasource=github-releases depName=evilmartians/lefthook
+# renovate: datasource=github-releases depName=evilmartians/lefthook extractVersion=^v(?<version>.+)$
 lefthook = "2.3.2"
-# renovate: datasource=github-releases depName=crate-ci/committed
+# renovate: datasource=github-releases depName=crate-ci/committed extractVersion=^v(?<version>.+)$
 committed = "1.1.12"
-# renovate: datasource=github-releases depName=betterleaks/betterleaks
+# renovate: datasource=github-releases depName=betterleaks/betterleaks extractVersion=^v(?<version>.+)$
 betterleaks = "1.10.1"
-# renovate: datasource=github-releases depName=google/osv-scanner
+# renovate: datasource=github-releases depName=google/osv-scanner extractVersion=^v(?<version>.+)$
 osv-scanner = "2.7.1"
 # renovate: datasource=github-releases depName=lycheeverse/lychee extractVersion=^lychee-v(?<version>.+)$
 lychee = "0.24.2"
-# renovate: datasource=github-releases depName=rhysd/actionlint
+# renovate: datasource=github-releases depName=rhysd/actionlint extractVersion=^v(?<version>.+)$
 actionlint = "1.7.12"
-# renovate: datasource=github-releases depName=nektos/act
+# renovate: datasource=github-releases depName=nektos/act extractVersion=^v(?<version>.+)$
 act = "0.2.99"
 
 [plugins.tools]
