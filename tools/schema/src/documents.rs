@@ -2,6 +2,7 @@
 //! files, and each answer its routes give is one its document declares.
 
 use std::fs;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ const UPDATE: &str = "UPDATE_CONTRACTS";
 const JSON: &str = "application~1json";
 
 /// The contract test of a generated document: `document`, with a final newline, must equal
-/// `contracts/<file>` byte for byte. With `UPDATE_CONTRACTS` set, it writes the file instead.
+/// `contracts/<file>` byte for byte. With `UPDATE_CONTRACTS=1`, it writes the file instead.
 ///
 /// # Errors
 ///
@@ -22,17 +23,19 @@ const JSON: &str = "application~1json";
 pub fn committed(file: &str, document: &str) -> Result<(), String> {
     let path = contracts().join(file);
     let generated = format!("{document}\n");
-    if std::env::var_os(UPDATE).is_some() {
+    if std::env::var_os(UPDATE).is_some_and(|value| value == "1") {
         return fs::write(&path, generated).map_err(|error| format!("contracts/{file}: {error}"));
     }
-    let written =
-        fs::read_to_string(&path).map_err(|error| format!("contracts/{file}: {error}"))?;
+    same(&path, &generated).map_err(|error| format!("contracts/{file} {error}"))
+}
+
+/// Whether the file at `path` holds exactly `generated`.
+fn same(path: &Path, generated: &str) -> Result<(), String> {
+    let written = fs::read_to_string(path).map_err(|error| format!("cannot be read: {error}"))?;
     if written == generated {
         Ok(())
     } else {
-        Err(format!(
-            "contracts/{file} is not what the code generates; run `moon run repo:contracts`"
-        ))
+        Err("is not what the code generates; run `moon run repo:contracts`".to_owned())
     }
 }
 
@@ -94,5 +97,23 @@ pub fn declared(
         Err(format!(
             "{file}: {operation} {status} answered {value}: {violations:?}"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::same;
+    use crate::contracts;
+
+    #[test]
+    fn a_document_must_equal_its_committed_file() {
+        let path = contracts().join("internal/record.openapi.json");
+        let written = fs::read_to_string(&path).unwrap();
+        same(&path, &written).unwrap();
+        let refused = same(&path, &written.replace("0.1.0", "0.1.1")).unwrap_err();
+        assert!(refused.contains("moon run repo:contracts"), "{refused}");
+        assert!(same(&path, &format!("{written}\n")).is_err());
     }
 }

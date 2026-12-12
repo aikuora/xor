@@ -148,7 +148,8 @@ fn objects(value: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(serde_json::Map::values)
 }
 
-/// Every schema reached from `schema`, through `$ref` inside `document`, `properties` and `items`.
+/// Every schema reached from `schema`, through `$ref` inside `document`, `properties`, `items`,
+/// `oneOf`, `anyOf` and `allOf`.
 fn reached(document: &Value, schema: &Value, found: &mut Vec<Value>) {
     if found.contains(schema) {
         return;
@@ -166,6 +167,11 @@ fn reached(document: &Value, schema: &Value, found: &mut Vec<Value>) {
     }
     if let Some(items) = schema.get("items") {
         reached(document, items, found);
+    }
+    for keyword in ["oneOf", "anyOf", "allOf"] {
+        for choice in schema[keyword].as_array().into_iter().flatten() {
+            reached(document, choice, found);
+        }
     }
 }
 

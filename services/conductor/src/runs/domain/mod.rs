@@ -31,6 +31,15 @@ impl RunState {
         }
     }
 
+    /// Every state, in the order a run goes through them.
+    pub const ALL: [Self; 5] = [
+        Self::Waiting,
+        Self::Queued,
+        Self::Running,
+        Self::Succeeded,
+        Self::Failed,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",

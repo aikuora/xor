@@ -49,3 +49,11 @@ fn an_output_over_the_limit_fails_the_run() {
         (false, "no", 7)
     );
 }
+
+#[test]
+fn the_work_contract_declares_the_output_limit_sandbox_enforces() {
+    let schema =
+        serde_json::to_value(<protocol::RunResult as utoipa::PartialSchema>::schema()).unwrap();
+    let declared = schema["properties"]["output"]["maxLength"].as_u64();
+    assert_eq!(declared, u64::try_from(OUTPUT_MAX_CHARS).ok());
+}

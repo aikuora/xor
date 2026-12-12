@@ -1,9 +1,7 @@
-//! `declared` accepts only the answers a contract lists, and `committed` only a document equal to
-//! the committed file, against the record-before-sending contract.
+//! `declared` accepts only the answers a contract lists, against the record-before-sending
+//! contract.
 
-use std::fs;
-
-use schema::{committed, contracts, declared};
+use schema::declared;
 
 const RECORD: &str = "internal/record.openapi.json";
 const RECORDS: &str = "/internal/v1/records";
@@ -37,14 +35,4 @@ fn a_body_that_breaks_its_schema_is_not_declared() {
             String::from_utf8_lossy(body)
         );
     }
-}
-
-#[test]
-fn a_document_must_equal_its_committed_file() {
-    let written = fs::read_to_string(contracts().join(RECORD)).unwrap();
-    let document = written.strip_suffix('\n').unwrap();
-    committed(RECORD, document).unwrap();
-    let refused = committed(RECORD, &document.replace("0.1.0", "0.1.1")).unwrap_err();
-    assert!(refused.contains("moon run repo:contracts"), "{refused}");
-    assert!(committed(RECORD, &written).is_err());
 }

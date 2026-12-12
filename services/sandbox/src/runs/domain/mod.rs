@@ -34,7 +34,8 @@ pub struct ToolRun {
     pub startup_micros: u64,
 }
 
-/// The largest output a run reports, in characters, as the work contract allows.
+/// The largest output a run reports, in characters; `protocol::RunResult` declares the same limit,
+/// which a test checks.
 pub const OUTPUT_MAX_CHARS: usize = 65_536;
 
 /// How a run ended, as `conductor` stores it.

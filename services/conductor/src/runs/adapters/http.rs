@@ -21,18 +21,20 @@ use crate::platform::Platform;
 use super::super::application::{
     FinishError, finish_run, hand_out_work, read_tool_call, request_tool_call,
 };
-use super::super::domain::{Outcome, ToolCallView, Work, holds_nul, storable};
+use super::super::domain::{Outcome, RunState, ToolCallView, Work, holds_nul, storable};
 use super::super::ports::Finish;
 
-/// The longest output a run may report, as `contracts/internal/work.openapi.json` limits it.
+/// The longest output a run may report; `protocol::RunResult` declares the same limit, which a test
+/// below checks.
 const OUTPUT_MAX_CHARS: usize = 65_536;
 
+/// A tool call starts waiting for approval, or queued.
 fn accepted_states() -> Object {
-    one_of(&["waiting", "queued"])
+    one_of(&[RunState::first(true), RunState::first(false)].map(RunState::as_str))
 }
 
 fn tool_call_states() -> Object {
-    one_of(&["waiting", "queued", "running", "succeeded", "failed"])
+    one_of(&RunState::ALL.map(RunState::as_str))
 }
 
 /// A call of one of the project's tools, with its input.
@@ -286,5 +288,20 @@ mod tests {
         round_trips::<ToolCallRequestBody>("external/platform.openapi.json", "ToolCallRequest");
         round_trips::<ToolCallAcceptedBody>("external/platform.openapi.json", "ToolCallAccepted");
         round_trips::<ToolCallBody>("external/platform.openapi.json", "ToolCall");
+    }
+
+    /// The `maxLength` the schema of `T` declares for `field`.
+    fn max_length<T: utoipa::PartialSchema>(field: &str) -> Option<u64> {
+        let schema = serde_json::to_value(T::schema()).unwrap();
+        schema["properties"][field]["maxLength"].as_u64()
+    }
+
+    #[test]
+    fn the_schemas_declare_the_limits_conductor_enforces() {
+        let tool = u64::try_from(TOOL_NAME_MAX).ok();
+        assert_eq!(max_length::<ToolCallRequestBody>("tool"), tool);
+        assert_eq!(max_length::<protocol::Work>("tool"), tool);
+        let output = u64::try_from(OUTPUT_MAX_CHARS).ok();
+        assert_eq!(max_length::<protocol::RunResult>("output"), output);
     }
 }

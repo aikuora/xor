@@ -16,5 +16,8 @@ tokio = { workspace = true, features = ["time"] }
 wasmtime.workspace = true
 protocol.workspace = true
 
+[dev-dependencies]
+utoipa.workspace = true
+
 [lints]
 workspace = true
