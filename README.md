@@ -48,6 +48,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
 | [vault](services/vault/README.md) | `services/vault` | Gives `egress` the one credential a request's connector needs |
 | [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it |
+| [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, whose only way out is their run's call |
 
 `crates/` holds the libraries units share: `internal-client` (HTTP to one configured base URL),
 `wire` (the internal contracts' wire types) and `settings` (typed settings from the environment).

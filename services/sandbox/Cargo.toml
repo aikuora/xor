@@ -1,0 +1,20 @@
+[package]
+name = "sandbox"
+version = "0.0.0"
+description = "Runs a project's tools as WebAssembly components, asking conductor for work and accepting no connection."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+internal-client.workspace = true
+serde_json.workspace = true
+settings.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+wasmtime.workspace = true
+wire.workspace = true
+
+[lints]
+workspace = true

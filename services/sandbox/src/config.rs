@@ -1,0 +1,93 @@
+//! Sandbox's configuration, read from the environment and checked before it asks for work.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use settings::{SettingError, Settings, invalid};
+
+const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
+const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
+const PROJECT_ID: &str = "XOR_SANDBOX_PROJECT_ID";
+const TOOLS: &str = "XOR_SANDBOX_TOOLS";
+const POLL_MILLIS: &str = "XOR_SANDBOX_POLL_MILLIS";
+const DEFAULT_POLL: Duration = Duration::from_millis(100);
+
+pub struct Config {
+    /// `conductor`'s internal listener, where work is handed out.
+    pub conductor_url: String,
+    /// `egress`, where a run's call goes.
+    pub egress_url: String,
+    /// The one project whose work this sandbox runs.
+    pub project_id: String,
+    /// The folder of `<tool>.wasm` components.
+    pub tools: PathBuf,
+    /// How long to wait before asking again when there is no work.
+    pub poll: Duration,
+}
+
+impl Config {
+    pub fn read(
+        settings: &Settings<impl Fn(&str) -> Option<String>>,
+    ) -> Result<Self, SettingError> {
+        let poll = match settings.required(POLL_MILLIS) {
+            Err(_) => DEFAULT_POLL,
+            Ok(text) => Duration::from_millis(
+                text.parse()
+                    .map_err(|_| invalid(POLL_MILLIS, "a number of milliseconds"))?,
+            ),
+        };
+        let tools = PathBuf::from(settings.required(TOOLS)?);
+        if !tools.is_dir() {
+            return Err(invalid(TOOLS, "a folder of components"));
+        }
+        Ok(Self {
+            conductor_url: settings.required(CONDUCTOR_URL)?,
+            egress_url: settings.required(EGRESS_URL)?,
+            project_id: settings.required(PROJECT_ID)?,
+            tools,
+            poll,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn read(extra: &[(&str, &str)], skipped: Option<&str>) -> Result<Config, SettingError> {
+        let folder = env!("CARGO_MANIFEST_DIR");
+        let mut pairs: BTreeMap<String, String> = [
+            (CONDUCTOR_URL, "http://conductor:8081"),
+            (EGRESS_URL, "http://egress:8080"),
+            (PROJECT_ID, "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"),
+            (TOOLS, folder),
+        ]
+        .iter()
+        .chain(extra)
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+        if let Some(name) = skipped {
+            pairs.remove(name);
+        }
+        Config::read(&Settings::new(move |name: &str| pairs.get(name).cloned()))
+    }
+
+    #[test]
+    fn a_complete_configuration_is_read() {
+        let config = read(&[], None).unwrap();
+        assert_eq!(config.poll, DEFAULT_POLL);
+        let config = read(&[(POLL_MILLIS, "250")], None).unwrap();
+        assert_eq!(config.poll, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn a_missing_or_invalid_setting_is_refused() {
+        for name in [CONDUCTOR_URL, EGRESS_URL, PROJECT_ID, TOOLS] {
+            assert!(read(&[], Some(name)).is_err(), "{name}");
+        }
+        assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());
+        assert!(read(&[(TOOLS, "/no/such/folder")], None).is_err());
+    }
+}

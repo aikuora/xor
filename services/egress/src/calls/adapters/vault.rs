@@ -4,7 +4,6 @@ use internal_client::{ClientError, InternalClient};
 
 use super::super::domain::{Request, Secret};
 use super::super::ports::{CredentialStore, PortError};
-use super::convert::request_to_wire;
 
 const CREDENTIALS: &str = "/v1/credentials";
 const FOUND: u16 = 200;
@@ -25,7 +24,7 @@ impl VaultCredentials {
 impl CredentialStore for VaultCredentials {
     async fn credential(&self, request: &Request) -> Result<Secret, PortError> {
         let body = wire::CredentialRequest {
-            request: request_to_wire(request),
+            request: request.clone(),
         };
         let answer = self
             .client

@@ -24,6 +24,8 @@ testcontainers = "0.28.0"
 thiserror = "2.0.21"
 wire = { path = "crates/wire" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
+# Components only, compiled with Cranelift and run asynchronously; no WASI, profiling or debugging.
+wasmtime = { version = "48.0.11", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "gc", "gc-drc", "parallel-compilation", "runtime", "std"] }
 
 # Every member inherits these with `[lints] workspace = true`; none may loosen them.
 [workspace.lints.rust]
