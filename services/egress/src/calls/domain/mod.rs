@@ -93,46 +93,43 @@ mod tests {
 
     #[test]
     fn strikes_the_base64_form_at_every_alignment() {
-        for (echo, key) in [
-            (
-                "czNjcjN0L2tleSt3aXRoIHNwYWNlJm1vcmU9",
-                "czNjcjN0L2tleSt3aXRoIHNwYWNlJm1vcmU9",
-            ),
+        for (echo, left) in [
+            ("czNjcjN0L2tleSt3aXRoIHNwYWNlJm1vcmU9", "[credential]"),
             (
                 "QmVhcmVyIHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ==",
-                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl",
+                "QmVhcmVyIH[credential]Q==",
             ),
             (
-                "eHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ",
-                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl",
+                "YWJzM2NyM3Qva2V5K3dpdGggc3BhY2UmbW9yZT0=",
+                "YWJ[credential]0=",
             ),
         ] {
-            let body = struck(&format!(r#"{{"echo":"{echo}"}}"#));
-            assert!(!body.contains(key) && body.contains(STRUCK), "{body}");
+            assert_eq!(struck(echo), left);
         }
     }
 
     #[test]
     fn strikes_the_url_safe_base64_form() {
-        let body = struck(
-            "eHMzY3IzdC9rZXkrd2l0aCBzcGFjZSZtb3JlPQ"
-                .replace('/', "_")
-                .as_str(),
-        );
-        assert!(
-            !body.contains(
-                "Y3IzdC9rZXkrd2l0aCBzcGFjZSZtb3Jl"
-                    .replace('/', "_")
-                    .as_str()
-            )
-        );
-        assert!(body.contains(STRUCK), "{body}");
+        let secret = Secret::new("key?>>~~~?>?/".to_owned()).unwrap();
+        let answer = Answer {
+            status: 200,
+            body: "eGtleT8-Pn5-fj8-Py8=".to_owned(),
+        };
+        assert_eq!(secret.strike(answer).body, "eG[credential]8=");
     }
 
     #[test]
     fn strikes_a_basic_pair() {
         let body = struck("Authorization: Basic dXNlcjpzM2NyM3Qva2V5K3dpdGggc3BhY2UmbW9yZT0=");
-        assert_eq!(body, "Authorization: Basic dXNlcjpz[credential]ZT0=");
+        assert_eq!(body, "Authorization: Basic dXNlcjp[credential]0=");
+    }
+
+    #[test]
+    fn strikes_it_raw_in_json_that_escapes_slashes() {
+        assert_eq!(
+            struck(r#"{"seen":"s3cr3t\/key+with space&more="}"#),
+            r#"{"seen":"[credential]"}"#
+        );
     }
 
     #[test]
@@ -146,11 +143,13 @@ mod tests {
     }
 
     #[test]
-    fn strikes_the_form_encoded_form() {
-        assert_eq!(
-            struck("token=s3cr3t%2Fkey%2Bwith+space%26more%3D&next=1"),
-            "token=[credential]&next=1"
-        );
+    fn strikes_the_form_encoded_form_in_either_case() {
+        for echo in [
+            "token=s3cr3t%2Fkey%2Bwith+space%26more%3D&next=1",
+            "token=s3cr3t%2fkey%2bwith+space%26more%3d&next=1",
+        ] {
+            assert_eq!(struck(echo), "token=[credential]&next=1");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! The forms a credential can take when an external system echoes it back: raw, base64 (standard
-//! or URL-safe, alone or inside a longer encoded text such as a Basic pair), percent-encoded and
-//! form-encoded. An error address carries the key raw or percent-encoded, so it needs no form of
-//! its own.
+//! The forms a credential can take when an external system echoes it back: raw, raw in JSON that
+//! escapes `/`, base64 (standard or URL-safe, alone or inside a longer encoded text such as a Basic
+//! pair), percent-encoded and form-encoded. An error address carries the key raw or
+//! percent-encoded, so it needs no form of its own.
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -13,9 +13,11 @@ pub fn forms(secret: &str) -> Vec<String> {
     let bytes = secret.as_bytes();
     let mut found = vec![
         secret.to_owned(),
+        secret.replace('/', "\\/"),
         percent(bytes, false, b"0123456789ABCDEF"),
         percent(bytes, false, b"0123456789abcdef"),
         percent(bytes, true, b"0123456789ABCDEF"),
+        percent(bytes, true, b"0123456789abcdef"),
     ];
     for offset in 0..3 {
         let standard = base64_inside(bytes, offset);
@@ -23,20 +25,24 @@ pub fn forms(secret: &str) -> Vec<String> {
         found.push(standard);
     }
     found.retain(|form| form == secret || form.len() >= SHORTEST_FORM);
-    found.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    found.sort_by(|one, other| other.len().cmp(&one.len()).then_with(|| one.cmp(other)));
     found.dedup();
     found
 }
 
-/// The part of the base64 of a text that holds `bytes` after `offset` other bytes, made only of the
-/// groups of three bytes that lie wholly inside `bytes`, so it is the same whatever surrounds them.
-/// At most two bytes at each end of the key stay visible, which does not reveal it.
+/// The part of the base64 of a text that holds `bytes` after `offset` other bytes: the characters
+/// whose six bits all come from `bytes`, so it is the same whatever surrounds them. Only the
+/// character at each end that mixes the key's bits with its neighbours' stays, at most 4 of the
+/// key's bits at each end.
 fn base64_inside(bytes: &[u8], offset: usize) -> String {
-    let first = offset.div_ceil(3) * 3 - offset;
-    let whole = bytes.len().saturating_sub(first) / 3 * 3;
-    bytes
-        .get(first..first + whole)
-        .map_or_else(String::new, base64)
+    let mut text = vec![0; offset];
+    text.extend_from_slice(bytes);
+    let first = (8 * offset).div_ceil(6);
+    let last = 8 * text.len() / 6;
+    base64(&text)
+        .get(first..last)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// Standard base64 without padding.
