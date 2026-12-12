@@ -8,6 +8,6 @@ mod ports;
 
 pub use adapters::conductor::ConductorRecorder;
 pub use adapters::external::Connectors;
-pub use adapters::http::router;
+pub use adapters::http::{EgressPorts, router};
 pub use adapters::vault::VaultCredentials;
 pub use application::Ports;

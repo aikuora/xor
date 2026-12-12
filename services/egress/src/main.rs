@@ -2,13 +2,23 @@
 //! connector's credential, only after `conductor` recorded the call, and strikes the credential
 //! from what it answers.
 
+mod api;
 mod calls;
 mod config;
 
+use std::sync::Arc;
+
+use axum::Router;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
-use calls::{ConductorRecorder, Connectors, VaultCredentials};
+use calls::{ConductorRecorder, Connectors, EgressPorts, VaultCredentials};
+
+/// The call API, sending through `ports`.
+fn call_api(ports: EgressPorts) -> Router {
+    let (routes, _) = api::calls().split_for_parts();
+    routes.with_state(Arc::new(ports))
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -19,6 +29,6 @@ async fn main() -> anyhow::Result<()> {
         external: Connectors::new(&config.connectors)?,
     };
     let listener = TcpListener::bind(config.address).await?;
-    axum::serve(listener, calls::router(ports)).await?;
+    axum::serve(listener, call_api(ports)).await?;
     Ok(())
 }

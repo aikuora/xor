@@ -819,8 +819,12 @@ dependencies = [
  "config",
  "link",
  "protocol",
+ "schema",
+ "serde_json",
  "thiserror",
  "tokio",
+ "utoipa",
+ "utoipa-axum",
 ]
 
 [[package]]

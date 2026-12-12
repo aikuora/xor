@@ -14,6 +14,12 @@ config.workspace = true
 thiserror.workspace = true
 protocol.workspace = true
 tokio = { workspace = true, features = ["net"] }
+utoipa.workspace = true
+utoipa-axum.workspace = true
+
+[dev-dependencies]
+schema = { path = "../../tools/schema" }
+serde_json.workspace = true
 
 [lints]
 workspace = true

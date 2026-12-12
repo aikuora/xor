@@ -32,7 +32,7 @@ flowchart LR
 connector, then sends it with `Authorization: Bearer <credential>`, and replaces every occurrence of
 the credential in the answer's body with `[credential]`. If `conductor` refuses the call or cannot
 be asked, nothing is sent. A `Secret` never prints itself in a debug form. Interface: `router`,
-`Ports`, and the adapters `ConductorRecorder`, `VaultCredentials` and `Connectors`.
+`Ports`, `EgressPorts`, and the adapters `ConductorRecorder`, `VaultCredentials` and `Connectors`.
 
 ## Contracts
 
@@ -41,6 +41,12 @@ contract: `{request, body}` answers `200 {status, body}` or `502 {error}` when n
 Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
 [credential](../../contracts/internal/credential.openapi.json) APIs. The request is not signed yet,
 so `egress` does not check who issued it.
+
+The module `api` builds the signed-request document from that route's own declaration (utoipa and
+utoipa-axum), with the request `conductor` issues taken from `crates/protocol`; its tests fail
+when the document differs byte for byte from the committed file, or when the served route answers
+a status or body the document does not declare, against a local fake of `conductor`, `vault` and a
+connector.
 
 ## Sensitive zones
 
