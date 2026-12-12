@@ -10,12 +10,9 @@ publish.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+settings.workspace = true
+wire.workspace = true
 tokio = { workspace = true, features = ["net"] }
-
-[dev-dependencies]
-schema = { path = "../../tools/schema" }
 
 [lints]
 workspace = true

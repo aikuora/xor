@@ -1,0 +1,57 @@
+//! The external systems, one configured base URL per connector, and nowhere else.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use internal_client::{ClientError, InternalClient, Outgoing};
+
+use super::super::domain::{Answer, Call, Secret};
+use super::super::ports::{ExternalSystem, PortError};
+
+/// The largest answer egress reads from an external system, the largest output a run may report.
+const ANSWER_LIMIT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone)]
+pub struct Connectors {
+    clients: Arc<BTreeMap<String, InternalClient>>,
+}
+
+impl Connectors {
+    /// A client per connector, from each one's base URL.
+    pub fn new(bases: &BTreeMap<String, String>) -> Result<Self, ClientError> {
+        let clients = bases
+            .iter()
+            .map(|(connector, base)| {
+                let client = InternalClient::new(base)?.with_answer_limit(ANSWER_LIMIT_BYTES);
+                Ok((connector.clone(), client))
+            })
+            .collect::<Result<_, ClientError>>()?;
+        Ok(Self {
+            clients: Arc::new(clients),
+        })
+    }
+}
+
+impl ExternalSystem for Connectors {
+    async fn send(&self, call: &Call, secret: &Secret) -> Result<Answer, PortError> {
+        let request = &call.request;
+        let client = self
+            .clients
+            .get(&request.connector)
+            .ok_or_else(|| PortError::Refused("no such connector".to_owned()))?;
+        let outgoing = Outgoing {
+            method: &request.method,
+            path: &request.path,
+            bearer: Some(secret.reveal()),
+            body: Some(call.body.clone().into_bytes()),
+        };
+        let answer = client
+            .send(outgoing)
+            .await
+            .map_err(|error| PortError::Unavailable(error.to_string()))?;
+        Ok(Answer {
+            status: answer.status,
+            body: String::from_utf8_lossy(&answer.body).into_owned(),
+        })
+    }
+}

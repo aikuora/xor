@@ -77,8 +77,10 @@ Every table has `project_id` with forced row-level security; `catalog.json` name
 
 ## Sensitive zones
 
-Approvals and the action record. Identity, rejection and expiry, the hash chain and its seal are
-not built yet: the platform API takes requests and approvals without identity.
+Approvals and the action record, whose attack lists are `security/approvals.md` and
+`security/action-record.md` in the system's direction repository. Identity, rejection and expiry,
+the hash chain and its seal are not built yet: the platform API takes requests and approvals without
+identity.
 
 ## Use cases
 

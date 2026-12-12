@@ -7,42 +7,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use serde::{Deserialize, Serialize};
+use wire::{Credential, CredentialRequest, Error};
 
 use super::super::application::open_credential;
 use super::configured::ConfiguredCredentials;
 
 /// The largest request vault reads.
 const BODY_LIMIT_BYTES: usize = 16 * 1024;
-
-/// The request for one exact call; vault reads only its connector.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CallRequest {
-    pub project_id: String,
-    pub run_id: String,
-    pub connector: String,
-    pub method: String,
-    pub path: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialRequestBody {
-    pub request: CallRequest,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialBody {
-    pub secret: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ErrorBody {
-    pub error: String,
-}
 
 pub fn router(source: ConfiguredCredentials) -> Router {
     Router::new()
@@ -53,22 +24,19 @@ pub fn router(source: ConfiguredCredentials) -> Router {
 
 async fn credential_handler(
     State(source): State<ConfiguredCredentials>,
-    Json(body): Json<CredentialRequestBody>,
+    Json(body): Json<CredentialRequest>,
 ) -> Response {
     match open_credential(&source, &body.request.connector) {
-        Some(credential) => Json(CredentialBody {
+        Some(credential) => Json(Credential {
             secret: credential.reveal().to_owned(),
         })
         .into_response(),
         None => (
             StatusCode::NOT_FOUND,
-            Json(ErrorBody {
+            Json(Error {
                 error: "the connector has no credential".to_owned(),
             }),
         )
             .into_response(),
     }
 }
-
-#[cfg(test)]
-mod tests;

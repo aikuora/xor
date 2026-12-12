@@ -1,0 +1,15 @@
+[package]
+name = "settings"
+version = "0.0.0"
+description = "Reads a unit's settings from the environment into typed values, refusing missing or invalid ones."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

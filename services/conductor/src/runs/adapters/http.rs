@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::governance::{DecideError, TOOL_NAME_MAX, ToolName};
-use crate::http::{RequestBody, error, internal};
+use crate::http::{error, internal, request};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
 
@@ -47,26 +47,6 @@ pub struct ToolCallBody {
     pub tool: String,
     pub state: String,
     pub output: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkBody {
-    pub run_id: String,
-    pub tool: String,
-    pub input: Value,
-    pub request: RequestBody,
-}
-
-#[derive(Debug, Serialize, Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct RunResultBody {
-    #[garde(skip)]
-    pub outcome: String,
-    #[garde(length(max = OUTPUT_MAX_CHARS))]
-    pub output: String,
-    #[garde(skip)]
-    pub startup_micros: u64,
 }
 
 pub fn platform_router() -> Router<Platform> {
@@ -170,9 +150,9 @@ async fn work_handler(State(platform): State<Platform>, Path(project): Path<Stri
     }
 }
 
-fn work_body(project: &ProjectId, work: Work) -> WorkBody {
-    WorkBody {
-        request: RequestBody::new(project, &work.run, &work.endpoint),
+fn work_body(project: &ProjectId, work: Work) -> wire::Work {
+    wire::Work {
+        request: request(project, &work.run, &work.endpoint),
         run_id: work.run.to_string(),
         tool: work.tool.as_str().to_owned(),
         input: work.input,
@@ -182,13 +162,14 @@ fn work_body(project: &ProjectId, work: Work) -> WorkBody {
 async fn result_handler(
     State(platform): State<Platform>,
     Path((project, run)): Path<(String, String)>,
-    Json(body): Json<RunResultBody>,
+    Json(body): Json<wire::RunResult>,
 ) -> Response {
     let not_running = || error(StatusCode::CONFLICT, "the run is not running");
     let (Ok(project), Ok(run)) = (ProjectId::parse(&project), RunId::parse(&run)) else {
         return not_running();
     };
-    let (Some(outcome), true) = (Outcome::parse(&body.outcome), body.validate().is_ok()) else {
+    let within = body.output.chars().count() <= OUTPUT_MAX_CHARS;
+    let (Some(outcome), true) = (Outcome::parse(&body.outcome), within) else {
         return error(StatusCode::BAD_REQUEST, "invalid result");
     };
     let finish = Finish {
@@ -206,7 +187,6 @@ async fn result_handler(
 #[cfg(test)]
 mod tests {
     use crate::http::contract::round_trips;
-    use crate::http::{ErrorBody, RequestBody};
 
     use super::*;
 
@@ -215,13 +195,5 @@ mod tests {
         round_trips::<ToolCallRequestBody>("platform/openapi.json", "ToolCallRequest");
         round_trips::<ToolCallAcceptedBody>("platform/openapi.json", "ToolCallAccepted");
         round_trips::<ToolCallBody>("platform/openapi.json", "ToolCall");
-    }
-
-    #[test]
-    fn the_work_matches_its_contract() {
-        round_trips::<WorkBody>("internal/work/openapi.json", "Work");
-        round_trips::<RunResultBody>("internal/work/openapi.json", "RunResult");
-        round_trips::<RequestBody>("internal/signed-request/openapi.json", "Request");
-        round_trips::<ErrorBody>("internal/signed-request/openapi.json", "Error");
     }
 }

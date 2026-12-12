@@ -3,21 +3,14 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
+use settings::{SettingError, Settings, every_interface, invalid};
+
 use crate::credentials::Credential;
 
 const ADDRESS: &str = "XOR_VAULT_ADDRESS";
 const CREDENTIALS: &str = "XOR_VAULT_CREDENTIALS";
-const DEFAULT_ADDRESS: &str = "0.0.0.0:8080";
-
-#[derive(Debug, thiserror::Error)]
-pub enum ConfigError {
-    #[error("{0} is not set")]
-    Missing(&'static str),
-    #[error("{0} is not an address and port")]
-    InvalidAddress(&'static str),
-    #[error("{CREDENTIALS} must be a JSON object of connector names to non-empty credentials")]
-    InvalidCredentials,
-}
+const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
+const EXPECTED: &str = "a JSON object of connector names to non-empty credentials";
 
 pub struct Config {
     pub address: SocketAddr,
@@ -26,46 +19,37 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::read(|name| std::env::var(name).ok())
-    }
-
-    fn read(variable: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let address = variable(ADDRESS)
-            .unwrap_or_else(|| DEFAULT_ADDRESS.to_owned())
-            .parse()
-            .map_err(|_| ConfigError::InvalidAddress(ADDRESS))?;
-        let text = variable(CREDENTIALS).ok_or(ConfigError::Missing(CREDENTIALS))?;
+    pub fn read(
+        settings: &Settings<impl Fn(&str) -> Option<String>>,
+    ) -> Result<Self, SettingError> {
+        let pairs: BTreeMap<String, String> = settings.json(CREDENTIALS, EXPECTED)?;
+        if pairs.is_empty() {
+            return Err(invalid(CREDENTIALS, EXPECTED));
+        }
+        let credentials = pairs
+            .into_iter()
+            .map(|(connector, secret)| {
+                Credential::new(secret)
+                    .map(|credential| (connector, credential))
+                    .ok_or_else(|| invalid(CREDENTIALS, EXPECTED))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
-            address,
-            credentials: credentials(&text)?,
+            address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
+            credentials,
         })
     }
-}
-
-fn credentials(text: &str) -> Result<BTreeMap<String, Credential>, ConfigError> {
-    let pairs: BTreeMap<String, String> =
-        serde_json::from_str(text).map_err(|_| ConfigError::InvalidCredentials)?;
-    if pairs.is_empty() {
-        return Err(ConfigError::InvalidCredentials);
-    }
-    pairs
-        .into_iter()
-        .map(|(connector, secret)| {
-            Credential::new(secret)
-                .map(|credential| (connector, credential))
-                .ok_or(ConfigError::InvalidCredentials)
-        })
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn read(credentials: Option<&str>) -> Result<Config, ConfigError> {
+    fn read(credentials: Option<&str>) -> Result<Config, SettingError> {
         let credentials = credentials.map(str::to_owned);
-        Config::read(move |name| (name == CREDENTIALS).then(|| credentials.clone()).flatten())
+        Config::read(&Settings::new(move |name: &str| {
+            (name == CREDENTIALS).then(|| credentials.clone()).flatten()
+        }))
     }
 
     #[test]

@@ -60,7 +60,6 @@ async fn approve_handler(
 
 #[cfg(test)]
 mod tests {
-    use crate::http::ErrorBody;
     use crate::http::contract::round_trips;
 
     use super::ApprovalBody;
@@ -68,6 +67,6 @@ mod tests {
     #[test]
     fn the_approval_matches_the_platform_contract() {
         round_trips::<ApprovalBody>("platform/openapi.json", "Approval");
-        round_trips::<ErrorBody>("platform/openapi.json", "Error");
+        round_trips::<wire::Error>("platform/openapi.json", "Error");
     }
 }

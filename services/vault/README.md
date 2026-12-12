@@ -32,7 +32,7 @@ writes every example.
 
 ## Sensitive zones
 
-Credentials.
+Credentials, whose attack list is `security/credentials.md` in the system's direction repository.
 
 ## Use cases
 

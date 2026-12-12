@@ -1,0 +1,19 @@
+[package]
+name = "egress"
+version = "0.0.0"
+description = "The only way out: sends a run's call to its external system once conductor recorded it."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+internal-client.workspace = true
+settings.workspace = true
+thiserror.workspace = true
+wire.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

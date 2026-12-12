@@ -1,0 +1,17 @@
+[package]
+name = "wire"
+version = "0.0.0"
+description = "The wire types of the internal contracts, shared by the units that provide and consume them."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+schema = { path = "../../tools/schema" }
+
+[lints]
+workspace = true
