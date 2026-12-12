@@ -90,6 +90,12 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['@group(code)', '.jscpd.json', '@group(checks)']
 
+  # The layers of every unit's modules, and that no module reaches into another's layers.
+  layers:
+    command: 'target/tools/bin/checks layers .'
+    deps: ['~:build-checks']
+    inputs: ['services/**/*.rs', '@group(checks)']
+
   # Unit tests and the checks' fixture tests; the catalog's tests need containers and run apart.
   test:
     command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog)'"
@@ -170,6 +176,7 @@ tasks:
       - '~:lint-config'
       - '~:complexity'
       - '~:duplication'
+      - '~:layers'
       - '~:osv'
       - '~:secrets'
       - '~:links'

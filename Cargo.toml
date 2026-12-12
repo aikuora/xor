@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["tools/*"]
+members = ["services/*", "tools/*"]
 # The fixtures are minimal repositories the checks' tests copy and judge, not members.
 exclude = ["tools/checks/tests/fixtures"]
 
@@ -11,6 +11,8 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+axum = "0.8.9"
+garde = { version = "0.23.0", features = ["derive"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate"] }

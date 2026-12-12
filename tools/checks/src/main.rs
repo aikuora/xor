@@ -8,6 +8,7 @@ mod deny;
 mod duplication;
 mod error;
 mod filesize;
+mod layers;
 mod lint_config;
 mod reasons;
 mod report;
@@ -21,7 +22,7 @@ use std::process::ExitCode;
 use error::CheckError;
 use violation::Violation;
 
-const USAGE: &str = "usage: checks <filesize|reasons|lint-config|complexity|duplication|clippy|deny|catalog> <root>";
+const USAGE: &str = "usage: checks <filesize|reasons|lint-config|complexity|duplication|clippy|deny|catalog|layers> <root>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +53,7 @@ fn run(check: &str, root: &Path) -> Result<Vec<Violation>, CheckError> {
         clippy::RULE => clippy::run(root),
         deny::RULE => deny::run(root),
         catalog::RULE => catalog::run(root),
+        layers::RULE => layers::run(root),
         other => Err(CheckError::UnknownCheck(other.to_owned())),
     }
 }

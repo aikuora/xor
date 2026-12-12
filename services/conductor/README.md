@@ -1,0 +1,118 @@
+# conductor
+
+The decider: it governs tool calls, hands each approved run to `sandbox` once, and records every
+external call before `egress` sends it. It serves flow 1, the governed write.
+
+## How it works
+
+`conductor migrate` runs the embedded migrations as the role that owns the tables. `conductor
+serve` serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by default) and
+the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
+connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
+bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
+only its project's rows. It refuses to start with a missing or invalid setting.
+
+```mermaid
+flowchart LR
+  runs["runs: tool calls, work, results"]
+  governance["governance: Grants, approvals"]
+  record["record: append-only entries"]
+  runs -- "decide, open approval" --> governance
+  governance -- "queue an approved run" --> runs
+  governance -- "record the approval" --> record
+  runs -- "record how a run ended" --> record
+  record -- "is this the running run's call?" --> runs
+```
+
+Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
+public interface; the `layers` check keeps it so.
+
+- **governance** owns `tool_grant` and `approval`. A Grant names a tool's one endpoint (connector,
+  method, path) and whether it reads or writes; a write waits for the approval of its exact effect
+  (the tool and its input), which is answered once. Interface: `decide`, `open_approval`, and the
+  route that approves.
+- **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue` and
+  `running_call`.
+- **record** owns `record_entry` and `record_content`: an entry per approval, per external call
+  (its content, the call's body, kept apart) and per finished run. Entries are never updated or
+  deleted, except by the retention role once a year old. Interface: `record_event` and the record
+  route.
+
+```mermaid
+stateDiagram-v2
+  [*] --> waiting: a write is asked for
+  [*] --> queued: a read is asked for
+  waiting --> queued: approved
+  queued --> running: handed out to sandbox, once
+  running --> succeeded
+  running --> failed
+```
+
+## Contracts
+
+Provides the [platform API](../../contracts/platform/openapi.json) (tool calls and approvals), the
+[work](../../contracts/internal/work/openapi.json) API, the
+[record before sending](../../contracts/internal/record/openapi.json) API, and the
+[request](../../contracts/internal/signed-request/openapi.json) for each run's exact call, not
+signed yet. Its contract tests read and write every example of these schemas.
+
+## Data
+
+```mermaid
+erDiagram
+  TOOL_GRANT ||--o{ RUN : "allows"
+  RUN ||--o| APPROVAL : "waits on"
+  RUN ||--o{ RECORD_ENTRY : "leaves"
+  RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
+```
+
+- **tool_grant:** a tool of a project, its endpoint, and `read` or `write`.
+- **run:** a tool call: its input, its endpoint, its state, its output and its start-up time in
+  `sandbox`.
+- **approval:** the exact effect a write waits on, `pending` or `approved`.
+- **record_entry, record_content:** what happened, and its content apart.
+
+Every table has `project_id` with forced row-level security; `catalog.json` names the roles the
+`catalog` check judges, and `database/roles.sql` creates them.
+
+## Sensitive zones
+
+Approvals and the action record. Identity, rejection and expiry, the hash chain and its seal are
+not built yet: the platform API takes requests and approvals without identity.
+
+## Use cases
+
+Approving a write, the route of the platform API:
+
+```mermaid
+sequenceDiagram
+  participant H as governance http adapter
+  participant A as governance application
+  participant G as PgGovernance
+  participant R as record
+  participant Q as runs
+  H->>A: approve(project, approval)
+  A->>G: approval's run and state
+  A->>G: mark approved, only if pending
+  A->>R: record approval.approved
+  A->>Q: queue the run, waiting to queued
+  H-->>H: 200, or 404 and 409
+```
+
+Recording a call before it leaves, for `egress`:
+
+```mermaid
+sequenceDiagram
+  participant H as record http adapter
+  participant A as record application
+  participant Q as runs
+  participant S as PgRecord
+  H->>A: record_call(request, body)
+  A->>Q: endpoint of the run while running
+  alt not running, or not its endpoint
+    A-->>H: refused, 409
+  else its own call
+    A->>S: content and external_call entry, one transaction
+    A-->>H: 201 with the entry's id
+  end
+```

@@ -1,0 +1,83 @@
+//! Identifiers of projects, runs and approvals: UUIDs in their textual form, checked where they
+//! enter, so the rest of the code never handles a malformed one.
+
+use std::fmt;
+
+/// A text that is not a UUID.
+#[derive(Debug, thiserror::Error)]
+#[error("`{0}` is not a UUID")]
+pub struct NotAnId(pub String);
+
+macro_rules! identifier {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name(String);
+
+        impl $name {
+            /// Accepts the 8-4-4-4-12 hexadecimal form, in any case, and keeps it in lowercase.
+            pub fn parse(text: &str) -> Result<Self, NotAnId> {
+                if is_uuid(text) {
+                    Ok(Self(text.to_ascii_lowercase()))
+                } else {
+                    Err(NotAnId(text.chars().take(64).collect()))
+                }
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    };
+}
+
+identifier!(
+    /// A project: one tenant.
+    ProjectId
+);
+identifier!(
+    /// One run of a tool call.
+    RunId
+);
+identifier!(
+    /// One request for approval of an exact effect.
+    ApprovalId
+);
+
+fn is_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.len() == 5
+        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
+            group.len() == length && group.chars().all(|digit| digit.is_ascii_hexdigit())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_uuid_is_kept_in_lowercase() {
+        let id = RunId::parse("5F3C2A10-9B1E-4D3A-8F61-2C7E9D4B8A22").unwrap();
+        assert_eq!(id.as_str(), "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22");
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for text in [
+            "",
+            "5f3c2a10",
+            "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a2g",
+            "../etc",
+            "a\0b",
+        ] {
+            assert!(ProjectId::parse(text).is_err(), "{text:?}");
+        }
+    }
+}

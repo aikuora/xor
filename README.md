@@ -1,8 +1,7 @@
 # Xor
 
 The open core of Xor, under the [Apache-2.0 license](LICENSE), for the people and agents who build
-it. It holds no unit yet: only the devtools, checks, git hooks and workflows that judge every
-change.
+it: its units, and the devtools, checks, git hooks and workflows that judge every change.
 
 ## How to run it
 
@@ -53,6 +52,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | `complexity` | a function with a cyclomatic complexity over 10 (lizard) |
 | `duplication` | a duplicated block over 50 tokens (jscpd) |
 | `catalog` | a table of a unit's migrations without project or organization isolation, or a record that can be changed |
+| `layers` | in a unit's module, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
 | `osv` | a known vulnerability in a lockfile |
 | `secrets` | a secret anywhere in the history (betterleaks) |
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
@@ -68,7 +68,13 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 
 ## Units
 
-None yet: the repository has no unit. `tools/checks` holds the repository's own checks.
+| Unit | Folder | What it does |
+|---|---|---|
+| [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves |
+| [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
+
+`tools/checks` holds the repository's own checks, and `tools/schema` validates JSON against the
+contracts' schemas in tests.
 
 ## Documentation
 
