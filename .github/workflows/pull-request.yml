@@ -42,9 +42,9 @@ jobs:
           repo:test
 
   # Containers cost the most, so the job asks moon first whether the change affects the
-  # migrations' catalog, and sets up Rust and runs it only when it does.
+  # migrations' catalog or the units' tests in PostgreSQL, and sets up Rust only when it does.
   catalog:
-    name: migrations' catalog
+    name: migrations' catalog and PostgreSQL tests
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -57,7 +57,7 @@ jobs:
       - id: affected
         run: |
           affected=$(moon query affected < /dev/null)
-          catalog=$(jq -n --argjson affected "$affected" '($affected.tasks // {}) | has("repo:catalog")')
+          catalog=$(jq -n --argjson affected "$affected" '($affected.tasks // {}) | has("repo:catalog") or has("repo:integration")')
           echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
       - if: steps.affected.outputs.catalog == 'true'
         uses: ./.github/actions/rust
@@ -70,7 +70,7 @@ jobs:
           shared-key: rust
           save-if: false
       - if: steps.affected.outputs.catalog == 'true'
-        run: moon ci repo:catalog
+        run: moon ci repo:catalog repo:integration
 
   documents:
     name: links and diagrams

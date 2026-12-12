@@ -33,6 +33,7 @@ moon run repo:format
 | Run the checks a change affects, as the CI does | `moon ci` |
 | Run the unit tests and the checks' fixture tests | `moon run repo:test` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
+| Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto

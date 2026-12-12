@@ -10,3 +10,6 @@ pub use adapters::http::internal_router;
 pub use adapters::postgres::PgRecord;
 pub use application::record_event;
 pub use domain::EntryKind;
+
+#[cfg(test)]
+mod tests;

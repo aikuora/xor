@@ -59,5 +59,5 @@ jobs:
       # repo:coverage measures the tests' line coverage with cargo-llvm-cov.
       - if: steps.compare.outputs.changed == 'true'
         run: >-
-          moon run --force repo:check repo:catalog repo:osv repo:secrets repo:links-external
+          moon run --force repo:check repo:catalog repo:integration repo:osv repo:secrets repo:links-external
           repo:coverage repo:workflows
