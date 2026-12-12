@@ -1,82 +1,154 @@
 //! The wire types of the internal contracts in `contracts/internal/`, one per schema, shared by
-//! every unit that provides or consumes it so the two sides cannot drift apart. Each reads only
-//! its schema's fields and reads and writes every example of it unchanged; checking what the
-//! values mean is the receiving unit's job, helped by `is_uuid` for the format every id shares.
+//! every unit that provides or consumes it so the two sides cannot drift apart. Each type declares
+//! its own schema, examples included, from which the providers generate the contracts' documents;
+//! each reads only its schema's fields, refuses any other, and reads and writes every example of
+//! it unchanged. Checking what the values mean is the receiving unit's job, helped by `is_uuid` for
+//! the format every id shares.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::ToSchema;
+use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 
-/// `signed-request` `Request`: the request for one exact call, issued by `conductor`. Not signed
-/// yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The HTTP methods a request may name.
+const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+/// How a run may end.
+const OUTCOMES: [&str; 2] = ["succeeded", "failed"];
+
+/// A string that holds one of `values`.
+fn one_of(values: &[&str]) -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(values.iter().copied()))
+        .build()
+}
+
+fn methods() -> Object {
+    one_of(&METHODS)
+}
+
+fn outcomes() -> Object {
+    one_of(&OUTCOMES)
+}
+
+/// The request every example shares: the notes connector's one endpoint.
+fn request_example() -> Value {
+    serde_json::json!({
+        "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+        "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "connector": "notes",
+        "method": "POST",
+        "path": "/notes"
+    })
+}
+
+/// The request for one exact call, issued by `conductor` with a run's work. Not signed yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!(request_example())))]
 pub struct Request {
+    #[schema(format = "uuid")]
     pub project_id: String,
+    #[schema(format = "uuid")]
     pub run_id: String,
+    #[schema(min_length = 1, max_length = 64)]
     pub connector: String,
+    #[schema(schema_with = methods)]
     pub method: String,
+    #[schema(min_length = 1, max_length = 1024)]
     pub path: String,
 }
 
-/// `signed-request` `Call`: a run's call, its request and the body to send.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A run's call: its request and the body to send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({
+    "request": request_example(),
+    "body": "{\"text\":\"hello\"}"
+})))]
 pub struct Call {
     pub request: Request,
+    #[schema(max_length = 65536)]
     pub body: String,
 }
 
-/// `signed-request` `Answer`: the external system's answer, as `egress` gives it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The external system's answer, as `egress` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({"status": 201, "body": "{\"id\":1,\"text\":\"hello\"}"})))]
 pub struct Answer {
+    #[schema(minimum = 100, maximum = 599)]
     pub status: u16,
     pub body: String,
 }
 
-/// `signed-request` `Error`, the error body of every internal contract.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The error body of every internal contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({"error": "not recorded"})))]
 pub struct Error {
     pub error: String,
 }
 
-/// `record` `Recorded`: the entry written before the call may leave.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The record entry written before the call may leave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({"entry_id": 42})))]
 pub struct Recorded {
+    #[schema(minimum = 1)]
     pub entry_id: i64,
 }
 
-/// `credential` `CredentialRequest`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What `egress` asks `vault` for: the credential of the request's connector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({
+    "request": request_example()
+})))]
 pub struct CredentialRequest {
     pub request: Request,
 }
 
-/// `credential` `Credential`. It never derives `Debug`, so it cannot be printed whole.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A connector's credential.
+// It never derives `Debug`, so it cannot be printed whole.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({"secret": "example-credential"})))]
 pub struct Credential {
+    #[schema(min_length = 1)]
     pub secret: String,
 }
 
-/// `work` `Work`: one run handed out to `sandbox`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One run handed out to `sandbox`, with the request for its one exact call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(json!({
+    "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+    "tool": "add_note",
+    "input": {"text": "hello"},
+    "request": request_example()
+})))]
 pub struct Work {
+    #[schema(format = "uuid")]
     pub run_id: String,
+    #[schema(min_length = 1, max_length = 64)]
     pub tool: String,
+    #[schema(value_type = Object)]
     pub input: Value,
     pub request: Request,
 }
 
-/// `work` `RunResult`: how a run ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(examples(
+    json!({"outcome": "succeeded", "output": "{\"id\":1,\"text\":\"hello\"}", "startup_micros": 1830}),
+    json!({"outcome": "failed", "output": "the call could not be recorded", "startup_micros": 1910})
+))]
 pub struct RunResult {
+    #[schema(schema_with = outcomes)]
     pub outcome: String,
+    #[schema(max_length = 65536)]
     pub output: String,
     pub startup_micros: u64,
 }
@@ -95,8 +167,35 @@ pub fn is_uuid(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use schema::round_trip;
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+    use utoipa::PartialSchema;
 
     use super::*;
+
+    /// `T` reads every example its own schema declares and writes it back unchanged.
+    fn declares_its_examples<T: PartialSchema + DeserializeOwned + Serialize>() {
+        let schema = serde_json::to_value(T::schema()).unwrap();
+        let examples = schema["examples"].as_array().unwrap();
+        assert!(!examples.is_empty(), "{schema} has no example");
+        for example in examples {
+            let typed: T = serde_json::from_value(example.clone()).unwrap();
+            assert_eq!(&serde_json::to_value(&typed).unwrap(), example);
+        }
+    }
+
+    #[test]
+    fn every_type_declares_examples_it_reads_and_writes_unchanged() {
+        declares_its_examples::<Request>();
+        declares_its_examples::<Call>();
+        declares_its_examples::<Answer>();
+        declares_its_examples::<Error>();
+        declares_its_examples::<Recorded>();
+        declares_its_examples::<CredentialRequest>();
+        declares_its_examples::<Credential>();
+        declares_its_examples::<Work>();
+        declares_its_examples::<RunResult>();
+    }
 
     #[test]
     fn every_type_reads_and_writes_its_examples_unchanged() {
@@ -111,5 +210,19 @@ mod tests {
         round_trip::<Credential>(credential, "Credential").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
+    }
+
+    #[test]
+    fn a_method_or_an_outcome_is_one_of_its_values() {
+        let method = serde_json::to_value(Request::schema()).unwrap();
+        assert_eq!(
+            method["properties"]["method"]["enum"],
+            serde_json::json!(["GET", "POST", "PUT", "PATCH", "DELETE"])
+        );
+        let outcome = serde_json::to_value(RunResult::schema()).unwrap();
+        assert_eq!(
+            outcome["properties"]["outcome"]["enum"],
+            serde_json::json!(["succeeded", "failed"])
+        );
     }
 }

@@ -15,8 +15,9 @@ flowchart LR
   units -- "read and write with" --> protocol
 ```
 
-**protocol** owns nothing. Each type reads only its schema's fields and refuses any other;
-checking what the values mean is the receiving unit's job. The one check it shares is `is_uuid`,
+**protocol** owns nothing. Each type declares its own OpenAPI schema with utoipa, its limits and
+examples included, and reads only that schema's fields, refusing any other; checking what the
+values mean is the receiving unit's job. The one check it shares is `is_uuid`,
 since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
 `Recorded`, `CredentialRequest`, `Credential`, `Work`, `RunResult`, `is_uuid`.
 
@@ -26,7 +27,7 @@ The types of [work](../../contracts/internal/work.openapi.json),
 [signed request](../../contracts/internal/signed-request.openapi.json),
 [record](../../contracts/internal/record.openapi.json) and
 [credential](../../contracts/internal/credential.openapi.json). Its test reads and writes every
-example of every one of these schemas unchanged.
+example of every one of these schemas unchanged, and every example its own schema declares.
 
 ## Use cases
 
