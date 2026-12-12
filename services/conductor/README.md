@@ -54,7 +54,8 @@ Provides the [platform API](../../contracts/platform/openapi.json) (tool calls a
 [work](../../contracts/internal/work/openapi.json) API, the
 [record before sending](../../contracts/internal/record/openapi.json) API, and the
 [request](../../contracts/internal/signed-request/openapi.json) for each run's exact call, not
-signed yet. Its contract tests read and write every example of these schemas.
+signed yet. The platform API's wire types are its own, and its tests read and write every example
+of them; the internal contracts' come from `crates/wire`, whose test does the same.
 
 ## Data
 

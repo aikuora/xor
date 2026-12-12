@@ -10,8 +10,9 @@ Each schema lives in its standard format next to the others: OpenAPI 3.1, writte
 HTTP APIs, and WIT for the tool interface. Every schema in `components.schemas` carries
 `examples`. `tools/schema` validates JSON against the subset of JSON Schema these files use, and
 its test `tools/schema/tests/contracts.rs` proves every `$ref` resolves and every example conforms.
-Each provider and consumer has its own contract test, which reads and writes every example with its
-own wire types. Internal contracts sit under `internal/` and are never published.
+The internal contracts' wire types live in `crates/wire`, shared by every provider and consumer,
+and its test reads and writes every example with them; `conductor`'s tests do the same for the
+platform API's types. Internal contracts sit under `internal/` and are never published.
 
 ## Contracts
 
