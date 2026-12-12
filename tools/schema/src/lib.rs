@@ -10,8 +10,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+mod documents;
+mod served;
 #[cfg(test)]
 mod tests;
+
+pub use documents::{committed, declared};
+pub use served::{Operation, Served};
 
 /// The keywords this validator understands; `examples`, `description`, `title` only document.
 const KEYWORDS: [&str; 15] = [

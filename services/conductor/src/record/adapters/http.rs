@@ -1,22 +1,34 @@
 //! The record-before-sending API `egress` calls before every external call.
 
 use axum::{
-    Json, Router,
+    Json,
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::post,
 };
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::http::{error, internal, parse_request};
 use crate::platform::Platform;
 
 use super::super::application::{RecordError, record_call};
 
-pub fn internal_router() -> Router<Platform> {
-    Router::new().route("/internal/v1/records", post(record_handler))
+pub fn internal_router() -> OpenApiRouter<Platform> {
+    OpenApiRouter::new().routes(routes!(record_handler))
 }
 
+/// Writes the record entry of a call that is about to leave.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/records",
+    operation_id = "recordCall",
+    request_body = protocol::Call,
+    responses(
+        (status = 201, description = "Recorded: the call may leave.", body = protocol::Recorded),
+        (status = 409, description = "Refused: the run is not running, or the request is not the run's own.", body = protocol::Error),
+    ),
+)]
 async fn record_handler(
     State(platform): State<Platform>,
     Json(call): Json<protocol::Call>,

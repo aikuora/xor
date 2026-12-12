@@ -1,16 +1,20 @@
 //! The platform API's tool calls, and the work API `sandbox` uses.
 
+use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use garde::Validate;
+use protocol::one_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::ToSchema;
+use utoipa::openapi::schema::Object;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::governance::{DecideError, TOOL_NAME_MAX, ToolName};
-use crate::http::{error, internal, request};
+use crate::http::{PlatformError, error, internal, platform_error, request};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
 
@@ -23,63 +27,104 @@ use super::super::ports::Finish;
 /// The longest output a run may report, as `contracts/internal/work.openapi.json` limits it.
 const OUTPUT_MAX_CHARS: usize = 65_536;
 
-#[derive(Debug, Serialize, Deserialize, Validate)]
+fn accepted_states() -> Object {
+    one_of(&["waiting", "queued"])
+}
+
+fn tool_call_states() -> Object {
+    one_of(&["waiting", "queued", "running", "succeeded", "failed"])
+}
+
+/// A call of one of the project's tools, with its input.
+#[derive(Debug, Serialize, Deserialize, Validate, ToSchema)]
 #[serde(deny_unknown_fields)]
+#[schema(as = ToolCallRequest, examples(json!({"tool": "add_note", "input": {"text": "hello"}})))]
 pub struct ToolCallRequestBody {
     #[garde(length(min = 1, max = TOOL_NAME_MAX))]
+    #[schema(min_length = 1, max_length = 64)]
     pub tool: String,
     #[garde(skip)]
+    #[schema(value_type = Object)]
     pub input: Value,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A tool call just accepted: waiting for approval, with the approval that answers it, or queued.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ToolCallAccepted, examples(
+    json!({
+        "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "state": "waiting",
+        "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10"
+    }),
+    json!({"id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22", "state": "queued", "approval_id": null})
+))]
 pub struct ToolCallAcceptedBody {
+    #[schema(format = "uuid")]
     pub id: String,
+    #[schema(schema_with = accepted_states)]
     pub state: String,
+    #[schema(required = true, format = "uuid")]
     pub approval_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A tool call's state, and its output once it ran.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ToolCall, examples(
+    json!({
+        "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "tool": "add_note",
+        "state": "succeeded",
+        "output": "{\"id\":1,\"text\":\"hello\"}"
+    }),
+    json!({
+        "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "tool": "add_note",
+        "state": "waiting",
+        "output": null
+    })
+))]
 pub struct ToolCallBody {
+    #[schema(format = "uuid")]
     pub id: String,
     pub tool: String,
+    #[schema(schema_with = tool_call_states)]
     pub state: String,
+    #[schema(required = true)]
     pub output: Option<String>,
 }
 
-pub fn platform_router() -> Router<Platform> {
-    Router::new()
-        .route(
-            "/v1/projects/{project_id}/tool-calls",
-            post(request_handler),
-        )
-        .route(
-            "/v1/projects/{project_id}/tool-calls/{tool_call_id}",
-            get(read_handler),
-        )
+pub fn platform_router() -> OpenApiRouter<Platform> {
+    OpenApiRouter::new()
+        .routes(routes!(request_handler))
+        .routes(routes!(read_handler))
 }
 
-pub fn internal_router() -> Router<Platform> {
-    Router::new()
-        .route(
-            "/internal/v1/projects/{project_id}/work",
-            post(work_handler),
-        )
-        .route(
-            "/internal/v1/projects/{project_id}/runs/{run_id}/result",
-            post(result_handler),
-        )
+pub fn internal_router() -> OpenApiRouter<Platform> {
+    OpenApiRouter::new()
+        .routes(routes!(work_handler))
+        .routes(routes!(result_handler))
 }
 
+/// Asks for a tool call; a call whose Grant classifies it as a write waits for approval.
+#[utoipa::path(
+    post,
+    path = "/v1/projects/{project_id}/tool-calls",
+    operation_id = "requestToolCall",
+    params(("project_id" = String, Path, format = "uuid")),
+    request_body = ToolCallRequestBody,
+    responses(
+        (status = 202, description = "Accepted: waiting for approval, or queued to run.", body = ToolCallAcceptedBody),
+        (status = 400, description = "The input is not a JSON object, or holds a NUL character.", body = PlatformError),
+        (status = 404, description = "The project has no Grant for the tool.", body = PlatformError),
+    ),
+)]
 async fn request_handler(
     State(platform): State<Platform>,
     Path(project): Path<String>,
     Json(body): Json<ToolCallRequestBody>,
 ) -> Response {
     let no_grant = || {
-        error(
+        platform_error(
             StatusCode::NOT_FOUND,
             "the project has no Grant for this tool",
         )
@@ -91,7 +136,7 @@ async fn request_handler(
         return no_grant();
     };
     if !body.input.is_object() || holds_nul(&body.input) {
-        return error(
+        return platform_error(
             StatusCode::BAD_REQUEST,
             "the input must be an object without NUL characters",
         );
@@ -118,11 +163,25 @@ async fn request_handler(
     }
 }
 
+/// Reads a tool call's state and output.
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/tool-calls/{tool_call_id}",
+    operation_id = "readToolCall",
+    params(
+        ("project_id" = String, Path, format = "uuid"),
+        ("tool_call_id" = String, Path, format = "uuid"),
+    ),
+    responses(
+        (status = 200, description = "The tool call.", body = ToolCallBody),
+        (status = 404, description = "No such tool call.", body = PlatformError),
+    ),
+)]
 async fn read_handler(
     State(platform): State<Platform>,
     Path((project, run)): Path<(String, String)>,
 ) -> Response {
-    let not_found = || error(StatusCode::NOT_FOUND, "no such tool call");
+    let not_found = || platform_error(StatusCode::NOT_FOUND, "no such tool call");
     let (Ok(project), Ok(run)) = (ProjectId::parse(&project), RunId::parse(&run)) else {
         return not_found();
     };
@@ -142,6 +201,18 @@ fn tool_call_body(run: &RunId, view: ToolCallView) -> ToolCallBody {
     }
 }
 
+/// Hands out one queued run, once, and marks it running.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/projects/{project_id}/work",
+    operation_id = "handOutWork",
+    params(("project_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "A run to execute.", body = protocol::Work),
+        (status = 204, description = "No run is queued."),
+        (status = 404, description = "The project id is not a UUID.", body = protocol::Error),
+    ),
+)]
 async fn work_handler(State(platform): State<Platform>, Path(project): Path<String>) -> Response {
     let Ok(project) = ProjectId::parse(&project) else {
         return error(StatusCode::NOT_FOUND, "no such project");
@@ -162,6 +233,22 @@ fn work_body(project: &ProjectId, work: Work) -> protocol::Work {
     }
 }
 
+/// Stores a running run's result.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/projects/{project_id}/runs/{run_id}/result",
+    operation_id = "finishRun",
+    params(
+        ("project_id" = String, Path, format = "uuid"),
+        ("run_id" = String, Path, format = "uuid"),
+    ),
+    request_body = protocol::RunResult,
+    responses(
+        (status = 204, description = "Stored."),
+        (status = 400, description = "The result is not valid: an unknown outcome, or an output over its limit.", body = protocol::Error),
+        (status = 409, description = "The run is not running.", body = protocol::Error),
+    ),
+)]
 async fn result_handler(
     State(platform): State<Platform>,
     Path((project, run)): Path<(String, String)>,
@@ -193,23 +280,6 @@ mod tests {
     use crate::http::contract::round_trips;
 
     use super::*;
-
-    #[tokio::test]
-    async fn a_malformed_project_is_not_found() {
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgres://nobody@127.0.0.1:1/none")
-            .unwrap();
-        let app = internal_router().with_state(Platform::new(&pool));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        let client = link::Link::new(&base).unwrap();
-        let answer = client
-            .post_json("/internal/v1/projects/not-a-uuid/work", &())
-            .await
-            .unwrap();
-        assert_eq!(answer.status, 404);
-    }
 
     #[test]
     fn the_tool_calls_match_the_platform_contract() {

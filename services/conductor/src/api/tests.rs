@@ -1,0 +1,252 @@
+//! conductor's documents are the committed contracts, and every answer its served routes give is
+//! one they declare. Answers that need the store run against conductor's own migrations in
+//! PostgreSQL 18, in tests whose names end in `in_postgres`; the others reach no store.
+
+use schema::{Operation, Served, committed};
+use serde_json::{Value, json};
+
+use crate::database::testing::{Database, PROJECT, database, run};
+use crate::platform::Platform;
+use crate::{internal_api, platform_api};
+
+use super::{platform, record, work};
+
+const PLATFORM: &str = "external/platform.openapi.json";
+const WORK: &str = "internal/work.openapi.json";
+const RECORD: &str = "internal/record.openapi.json";
+
+const REQUEST_TOOL_CALL: Operation = Operation {
+    contract: PLATFORM,
+    method: "POST",
+    path: "/v1/projects/{project_id}/tool-calls",
+};
+const READ_TOOL_CALL: Operation = Operation {
+    contract: PLATFORM,
+    method: "GET",
+    path: "/v1/projects/{project_id}/tool-calls/{tool_call_id}",
+};
+const APPROVE: Operation = Operation {
+    contract: PLATFORM,
+    method: "POST",
+    path: "/v1/projects/{project_id}/approvals/{approval_id}/approve",
+};
+const HAND_OUT_WORK: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/work",
+};
+const FINISH_RUN: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/runs/{run_id}/result",
+};
+const RECORD_CALL: Operation = Operation {
+    contract: RECORD,
+    method: "POST",
+    path: "/internal/v1/records",
+};
+
+/// A well-formed id that names nothing.
+const NOTHING: &str = "7a1c3e5f-0000-4000-8000-0000000000ff";
+
+#[test]
+fn its_documents_are_committed() {
+    for (file, routes) in [(PLATFORM, platform()), (WORK, work()), (RECORD, record())] {
+        let document = routes.into_openapi().to_pretty_json().unwrap();
+        committed(file, &document).unwrap();
+    }
+}
+
+/// The platform API and the internal APIs, served as `conductor serve` serves them.
+async fn serve(platform: Platform) -> (Served, Served) {
+    let public = Served::start(platform_api(platform.clone())).await.unwrap();
+    let internal = Served::start(internal_api(platform)).await.unwrap();
+    (public, internal)
+}
+
+/// Stores that are never reached: every answer below comes before a query.
+async fn without_store() -> (Served, Served) {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    serve(Platform::new(&pool)).await
+}
+
+async fn status(
+    api: &Served,
+    operation: &Operation<'_>,
+    values: &[&str],
+    body: Option<Value>,
+) -> u16 {
+    api.call(operation, values, body.as_ref())
+        .await
+        .unwrap()
+        .status
+}
+
+fn tool_call(tool: &str, input: &Value) -> Value {
+    json!({"tool": tool, "input": input})
+}
+
+/// The call of `run` to the notes connector's one endpoint.
+fn notes_call(run: &str) -> Value {
+    json!({
+        "request": {
+            "project_id": PROJECT,
+            "run_id": run,
+            "connector": "notes",
+            "method": "POST",
+            "path": "/notes"
+        },
+        "body": "{\"text\":\"hello\"}"
+    })
+}
+
+fn result(outcome: &str) -> Value {
+    json!({"outcome": outcome, "output": "{\"id\":1}", "startup_micros": 1830})
+}
+
+#[tokio::test]
+async fn tool_call_refusals_are_declared() {
+    let (platform, _) = without_store().await;
+    let hello = tool_call("add_note", &json!({"text": "hello"}));
+    let not_an_object = tool_call("add_note", &json!("hello"));
+    assert_eq!(
+        status(&platform, &REQUEST_TOOL_CALL, &["nope"], Some(hello)).await,
+        404
+    );
+    assert_eq!(
+        status(
+            &platform,
+            &REQUEST_TOOL_CALL,
+            &[PROJECT],
+            Some(not_an_object)
+        )
+        .await,
+        400
+    );
+    assert_eq!(
+        status(&platform, &READ_TOOL_CALL, &[PROJECT, "nope"], None).await,
+        404
+    );
+    assert_eq!(
+        status(&platform, &APPROVE, &[PROJECT, "nope"], None).await,
+        404
+    );
+}
+
+#[tokio::test]
+async fn work_and_record_refusals_are_declared() {
+    let (_, internal) = without_store().await;
+    assert_eq!(
+        status(&internal, &HAND_OUT_WORK, &["nope"], None).await,
+        404
+    );
+    let unknown = Some(result("unknown"));
+    assert_eq!(
+        status(&internal, &FINISH_RUN, &[PROJECT, NOTHING], unknown).await,
+        400
+    );
+    let succeeded = Some(result("succeeded"));
+    assert_eq!(
+        status(&internal, &FINISH_RUN, &[PROJECT, "nope"], succeeded).await,
+        409
+    );
+    let malformed = Some(notes_call("nope"));
+    assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
+}
+
+/// A Grant of the notes connector's one endpoint to `tool`, which reads or writes.
+async fn grant(database: &Database, tool: &str, effect: &str) {
+    sqlx::query(
+        "INSERT INTO tool_grant (project_id, tool, connector, method, path, effect)
+         VALUES ($1::uuid, $2, 'notes', 'POST', '/notes', $3)",
+    )
+    .bind(PROJECT)
+    .bind(tool)
+    .bind(effect)
+    .execute(&database.admin)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn platform_answers_are_declared_in_postgres() {
+    let database = database().await;
+    grant(&database, "add_note", "write").await;
+    grant(&database, "count_notes", "read").await;
+    let (platform, _) = serve(Platform::new(&database.app)).await;
+    let input = json!({"text": "hello"});
+    let write = Some(tool_call("add_note", &input));
+    let accepted: Value = platform
+        .call(&REQUEST_TOOL_CALL, &[PROJECT], write.as_ref())
+        .await
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(accepted["state"], "waiting");
+    let read = platform
+        .call(
+            &REQUEST_TOOL_CALL,
+            &[PROJECT],
+            Some(&tool_call("count_notes", &input)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (read.status, read.json::<Value>().unwrap()["state"].clone()),
+        (202, json!("queued"))
+    );
+    let ungranted = Some(tool_call("drop_notes", &input));
+    assert_eq!(
+        status(&platform, &REQUEST_TOOL_CALL, &[PROJECT], ungranted).await,
+        404
+    );
+    let (id, approval) = (
+        accepted["id"].as_str().unwrap(),
+        accepted["approval_id"].as_str().unwrap(),
+    );
+    assert_eq!(
+        status(&platform, &READ_TOOL_CALL, &[PROJECT, id], None).await,
+        200
+    );
+    assert_eq!(
+        status(&platform, &READ_TOOL_CALL, &[PROJECT, NOTHING], None).await,
+        404
+    );
+    assert_eq!(
+        status(&platform, &APPROVE, &[PROJECT, approval], None).await,
+        200
+    );
+    assert_eq!(
+        status(&platform, &APPROVE, &[PROJECT, approval], None).await,
+        409
+    );
+}
+
+#[tokio::test]
+async fn internal_answers_are_declared_in_postgres() {
+    let database = database().await;
+    let (_, internal) = serve(Platform::new(&database.app)).await;
+    let queued = run(&database, PROJECT, "queued").await;
+    assert_eq!(
+        status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,
+        200
+    );
+    assert_eq!(
+        status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,
+        204
+    );
+    let finished = [PROJECT, queued.as_str()];
+    assert_eq!(
+        status(&internal, &FINISH_RUN, &finished, Some(result("succeeded"))).await,
+        204
+    );
+    assert_eq!(
+        status(&internal, &FINISH_RUN, &finished, Some(result("failed"))).await,
+        409
+    );
+    let running = run(&database, PROJECT, "running").await;
+    let call = Some(notes_call(running.as_str()));
+    assert_eq!(status(&internal, &RECORD_CALL, &[], call).await, 201);
+}

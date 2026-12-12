@@ -1,33 +1,47 @@
 {
-  "openapi": "3.1.1",
+  "openapi": "3.1.0",
   "info": {
     "title": "Record before sending",
-    "version": "0.1.0",
-    "description": "conductor records a run's call before egress sends it; egress sends only after this answers 201."
+    "description": "conductor records a run's call before egress sends it; egress sends only after this answers 201.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
   },
   "paths": {
     "/internal/v1/records": {
       "post": {
-        "operationId": "recordCall",
         "summary": "Writes the record entry of a call that is about to leave.",
+        "operationId": "recordCall",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Call" }
+              "schema": {
+                "$ref": "#/components/schemas/Call"
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
             "description": "Recorded: the call may leave.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Recorded" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recorded"
+                }
+              }
+            }
           },
           "409": {
             "description": "Refused: the run is not running, or the request is not the run's own.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -37,12 +51,124 @@
   },
   "components": {
     "schemas": {
+      "Call": {
+        "type": "object",
+        "description": "A run's call: its request and the body to send.",
+        "required": [
+          "request",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "request": {
+            "$ref": "#/components/schemas/Request"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"text\":\"hello\"}",
+            "request": {
+              "connector": "notes",
+              "method": "POST",
+              "path": "/notes",
+              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            }
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "The error body of every internal contract.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "error": "not recorded"
+          }
+        ]
+      },
       "Recorded": {
         "type": "object",
+        "description": "The record entry written before the call may leave.",
+        "required": [
+          "entry_id"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
         "additionalProperties": false,
-        "required": ["entry_id"],
-        "properties": { "entry_id": { "type": "integer", "minimum": 1 } },
-        "examples": [{ "entry_id": 42 }]
+        "examples": [
+          {
+            "entry_id": 42
+          }
+        ]
+      },
+      "Request": {
+        "type": "object",
+        "description": "The request for one exact call, issued by `conductor` with a run's work. Not signed yet.",
+        "required": [
+          "project_id",
+          "run_id",
+          "connector",
+          "method",
+          "path"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "connector": "notes",
+            "method": "POST",
+            "path": "/notes",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+          }
+        ]
       }
     }
   }

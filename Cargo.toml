@@ -26,6 +26,7 @@ protocol = { path = "crates/protocol" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros"] }
 # The contracts' OpenAPI documents are generated from the code that serves them.
 utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
 # Components only, compiled with Cranelift and run asynchronously; no WASI, profiling or debugging.
 wasmtime = { version = "48.0.11", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "gc", "gc-drc", "parallel-compilation", "runtime", "std"] }
 

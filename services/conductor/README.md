@@ -54,8 +54,14 @@ Provides the [platform API](../../contracts/external/platform.openapi.json) (too
 [work](../../contracts/internal/work.openapi.json) API, the
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
-signed yet. The platform API's wire types are its own, and its tests read and write every example
-of them; the internal contracts' come from `crates/protocol`, whose test does the same.
+signed yet. The module `api` builds the first three documents from the routes' own declarations
+(utoipa and utoipa-axum): each handler declares its path, parameters, body and every status it
+answers, so the served routes and the documents cannot differ. `api`'s tests fail when a document
+differs byte for byte from its committed file, and call every operation through the served routes,
+at least once per declared status, failing on an answer the document does not declare; those that
+need the store end in `_in_postgres`. The platform API's wire types are its own, and its response
+types accept fields they do not know, so adding one is not a breaking change; the internal
+contracts' come from `crates/protocol`.
 
 ## Data
 

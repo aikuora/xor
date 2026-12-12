@@ -1,9 +1,11 @@
-//! What every HTTP adapter of conductor shares: the error answer, the request of a run's call, and
+//! What every HTTP adapter of conductor shares: the error answers, the request of a run's call, and
 //! the limit on the size of any request body it reads.
 
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::governance::{Endpoint, Method};
 use crate::ids::{ProjectId, RunId};
@@ -11,6 +13,27 @@ use crate::ids::{ProjectId, RunId};
 /// The largest request body conductor reads; anything larger is refused before it is parsed.
 pub const BODY_LIMIT_BYTES: usize = 128 * 1024;
 
+/// What went wrong, in the platform API's own words.
+// Unlike `protocol::Error`, it accepts fields it does not know, so a field added later is not a
+// breaking change for the apps that read it.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Error, examples(json!({"error": "the approval was already answered"})))]
+pub struct PlatformError {
+    pub error: String,
+}
+
+/// An error of the platform API.
+pub fn platform_error(status: StatusCode, message: impl Into<String>) -> Response {
+    (
+        status,
+        Json(PlatformError {
+            error: message.into(),
+        }),
+    )
+        .into_response()
+}
+
+/// An error of an internal API.
 pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (
         status,

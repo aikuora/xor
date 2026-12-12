@@ -2,6 +2,7 @@
 //! `egress` sends it. `conductor migrate` runs the database migrations; `conductor serve` serves
 //! its APIs.
 
+mod api;
 mod config;
 mod database;
 mod governance;
@@ -38,16 +39,16 @@ async fn migrate(url: &str) -> Result<(), ServeError> {
 
 /// The platform API, for apps and people.
 fn platform_api(platform: Platform) -> Router {
-    governance::platform_router()
-        .merge(runs::platform_router())
+    let (routes, _) = api::platform().split_for_parts();
+    routes
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
 }
 
 /// The internal APIs, for `sandbox` and `egress`.
 fn internal_api(platform: Platform) -> Router {
-    runs::internal_router()
-        .merge(record::internal_router())
+    let (routes, _) = api::work().merge(api::record()).split_for_parts();
+    routes
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
 }

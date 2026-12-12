@@ -17,6 +17,8 @@ sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
 protocol.workspace = true
 tokio = { workspace = true, features = ["net"] }
+utoipa.workspace = true
+utoipa-axum.workspace = true
 
 [dev-dependencies]
 link.workspace = true

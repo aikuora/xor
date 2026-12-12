@@ -19,7 +19,8 @@ flowchart LR
 examples included, and reads only that schema's fields, refusing any other; checking what the
 values mean is the receiving unit's job. The one check it shares is `is_uuid`,
 since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
-`Recorded`, `CredentialRequest`, `Credential`, `Work`, `RunResult`, `is_uuid`.
+`Recorded`, `CredentialRequest`, `Credential`, `Work`, `RunResult`, `is_uuid`, and `one_of`, the
+schema of a string with a closed set of values.
 
 ## Contracts
 

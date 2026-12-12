@@ -15,8 +15,10 @@ const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 /// How a run may end.
 const OUTCOMES: [&str; 2] = ["succeeded", "failed"];
 
-/// A string that holds one of `values`.
-fn one_of(values: &[&str]) -> Object {
+/// The schema of a string that holds one of `values`, for a field whose values the receiving unit
+/// checks itself.
+#[must_use]
+pub fn one_of(values: &[&str]) -> Object {
     ObjectBuilder::new()
         .schema_type(Type::String)
         .enum_values(Some(values.iter().copied()))

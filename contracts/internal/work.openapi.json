@@ -1,48 +1,60 @@
 {
-  "openapi": "3.1.1",
+  "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "version": "0.1.0",
-    "description": "sandbox asks conductor for the next run of its project, and returns its result."
+    "description": "sandbox asks conductor for the next run of its project, and returns its result.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
   },
   "paths": {
-    "/internal/v1/projects/{project_id}/work": {
-      "post": {
-        "operationId": "handOutWork",
-        "summary": "Hands out one queued run, once, and marks it running.",
-        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
-        "responses": {
-          "200": {
-            "description": "A run to execute.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Work" } } }
-          },
-          "204": { "description": "No run is queued." },
-          "404": {
-            "description": "The project id is not a UUID.",
-            "content": { "application/json": { "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" } } }
-          }
-        }
-      }
-    },
     "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
       "post": {
-        "operationId": "finishRun",
         "summary": "Stores a running run's result.",
+        "operationId": "finishRun",
         "parameters": [
-          { "$ref": "#/components/parameters/ProjectId" },
-          { "name": "run_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         ],
         "requestBody": {
-          "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunResult" } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunResult"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
-          "204": { "description": "Stored." },
+          "204": {
+            "description": "Stored."
+          },
           "400": {
             "description": "The result is not valid: an unknown outcome, or an output over its limit.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           },
@@ -50,7 +62,51 @@
             "description": "The run is not running.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/work": {
+      "post": {
+        "summary": "Hands out one queued run, once, and marks it running.",
+        "operationId": "handOutWork",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A run to execute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Work"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No run is queued."
+          },
+          "404": {
+            "description": "The project id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -59,52 +115,158 @@
     }
   },
   "components": {
-    "parameters": {
-      "ProjectId": {
-        "name": "project_id",
-        "in": "path",
-        "required": true,
-        "schema": { "type": "string", "format": "uuid" }
-      }
-    },
     "schemas": {
-      "Work": {
+      "Error": {
         "type": "object",
-        "additionalProperties": false,
-        "required": ["run_id", "tool", "input", "request"],
+        "description": "The error body of every internal contract.",
+        "required": [
+          "error"
+        ],
         "properties": {
-          "run_id": { "type": "string", "format": "uuid" },
-          "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "input": { "type": "object" },
-          "request": { "$ref": "signed-request.openapi.json#/components/schemas/Request" }
+          "error": {
+            "type": "string"
+          }
         },
+        "additionalProperties": false,
         "examples": [
           {
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "tool": "add_note",
-            "input": { "text": "hello" },
-            "request": {
-              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "connector": "notes",
-              "method": "POST",
-              "path": "/notes"
-            }
+            "error": "not recorded"
+          }
+        ]
+      },
+      "Request": {
+        "type": "object",
+        "description": "The request for one exact call, issued by `conductor` with a run's work. Not signed yet.",
+        "required": [
+          "project_id",
+          "run_id",
+          "connector",
+          "method",
+          "path"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "connector": "notes",
+            "method": "POST",
+            "path": "/notes",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
           }
         ]
       },
       "RunResult": {
         "type": "object",
-        "additionalProperties": false,
-        "required": ["outcome", "output", "startup_micros"],
+        "description": "How a run ended.",
+        "required": [
+          "outcome",
+          "output",
+          "startup_micros"
+        ],
         "properties": {
-          "outcome": { "type": "string", "enum": ["succeeded", "failed"] },
-          "output": { "type": "string", "maxLength": 65536 },
-          "startup_micros": { "type": "integer", "minimum": 0 }
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "startup_micros": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
         },
+        "additionalProperties": false,
         "examples": [
-          { "outcome": "succeeded", "output": "{\"id\":1,\"text\":\"hello\"}", "startup_micros": 1830 },
-          { "outcome": "failed", "output": "the call could not be recorded", "startup_micros": 1910 }
+          {
+            "outcome": "succeeded",
+            "output": "{\"id\":1,\"text\":\"hello\"}",
+            "startup_micros": 1830
+          },
+          {
+            "outcome": "failed",
+            "output": "the call could not be recorded",
+            "startup_micros": 1910
+          }
+        ]
+      },
+      "Work": {
+        "type": "object",
+        "description": "One run handed out to `sandbox`, with the request for its one exact call.",
+        "required": [
+          "run_id",
+          "tool",
+          "input",
+          "request"
+        ],
+        "properties": {
+          "input": {
+            "type": "object"
+          },
+          "request": {
+            "$ref": "#/components/schemas/Request"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tool": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "input": {
+              "text": "hello"
+            },
+            "request": {
+              "connector": "notes",
+              "method": "POST",
+              "path": "/notes",
+              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            },
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "tool": "add_note"
+          }
         ]
       }
     }
