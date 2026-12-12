@@ -76,7 +76,7 @@ impl Outcome {
 }
 
 /// The exact effect an approval covers: the tool and the input it would run with.
-pub fn effect(tool: &ToolName, input: &Value) -> Value {
+pub fn exact_effect(tool: &ToolName, input: &Value) -> Value {
     json!({ "tool": tool.as_str(), "input": input })
 }
 
@@ -166,7 +166,7 @@ mod tests {
         let tool = ToolName::parse("add_note").unwrap();
         let input = json!({"text": "hello"});
         assert_eq!(
-            effect(&tool, &input),
+            exact_effect(&tool, &input),
             json!({"tool": "add_note", "input": {"text": "hello"}})
         );
     }

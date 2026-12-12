@@ -7,7 +7,7 @@ use crate::database::StoreError;
 use crate::governance::{DecideError, Endpoint, ToolName};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Outcome, RunState, ToolCallView, Work, effect};
+use super::domain::{Outcome, RunState, ToolCallView, Work, exact_effect};
 use super::ports::{Finish, Governor, NewRun, RunRecorder, RunStore};
 
 /// A tool call accepted: its run, where it stands, and its approval when it waits for one.
@@ -47,7 +47,7 @@ pub async fn request_tool_call(
     let approval = if state == RunState::Waiting {
         Some(
             governor
-                .open_approval(project, &run, &effect(tool, input))
+                .open_approval(project, &run, &exact_effect(tool, input))
                 .await?,
         )
     } else {
