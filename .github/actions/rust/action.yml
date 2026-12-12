@@ -1,14 +1,9 @@
-# GitHub's runners come with rustup; a runner without it, such as act's image, gets it here, before
-# proto installs the Rust that `.prototools` pins through it.
+# proto installs rustup when it is missing, as on act's image, but cannot add its folder to the PATH
+# of the steps that follow; this does.
 name: rust
-description: Puts rustup and cargo on the PATH.
+description: Puts cargo and rustup on the PATH of the following steps.
 runs:
   using: composite
   steps:
     - shell: bash
-      run: |
-        if ! command -v rustup >/dev/null; then
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain none
-        fi
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

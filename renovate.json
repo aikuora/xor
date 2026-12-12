@@ -12,6 +12,7 @@
     { "matchManagers": ["npm"], "groupName": "Node devtools" },
     { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" },
     { "matchManagers": ["proto"], "groupName": "proto tools" },
-    { "matchManagers": ["rust-toolchain"], "groupName": "Rust toolchain" }
+    { "matchManagers": ["rust-toolchain"], "groupName": "Rust toolchain" },
+    { "matchManagers": ["proto"], "matchPackageNames": ["rust"], "groupName": "Rust toolchain" }
   ]
 }
