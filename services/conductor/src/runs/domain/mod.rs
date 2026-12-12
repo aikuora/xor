@@ -179,4 +179,20 @@ mod tests {
             json!({"tool": "add_note", "input": {"text": "hello"}})
         );
     }
+
+    #[test]
+    fn every_state_is_in_all() {
+        // A new state does not compile here until it is matched: give it the next position and
+        // add it there to `ALL`, which lists the states the platform schema declares.
+        let index = |state: RunState| match state {
+            RunState::Waiting => 0,
+            RunState::Queued => 1,
+            RunState::Running => 2,
+            RunState::Succeeded => 3,
+            RunState::Failed => 4,
+        };
+        for (position, state) in RunState::ALL.into_iter().enumerate() {
+            assert_eq!(index(state), position);
+        }
+    }
 }

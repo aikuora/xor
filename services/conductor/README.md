@@ -56,7 +56,7 @@ Provides the [platform API](../../contracts/external/platform.openapi.json) (too
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
 signed yet. The module `api` builds the first three documents from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
-answers, so a route and its document cannot differ. Two kinds of answer are not declared yet: a
+answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
 store failure answers `500`, and axum itself answers a malformed, oversized or non-JSON body with
 `400`, `413`, `415` or `422`. `api`'s tests fail when a document
 differs byte for byte from its committed file, and call every operation through the served routes,
