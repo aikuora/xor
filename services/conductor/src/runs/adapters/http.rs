@@ -144,7 +144,7 @@ fn tool_call_body(run: &RunId, view: ToolCallView) -> ToolCallBody {
 
 async fn work_handler(State(platform): State<Platform>, Path(project): Path<String>) -> Response {
     let Ok(project) = ProjectId::parse(&project) else {
-        return StatusCode::NO_CONTENT.into_response();
+        return error(StatusCode::NOT_FOUND, "no such project");
     };
     match hand_out_work(&platform.runs, &project).await {
         Ok(Some(work)) => Json(work_body(&project, work)).into_response(),

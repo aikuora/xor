@@ -16,7 +16,11 @@
             "description": "A run to execute.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Work" } } }
           },
-          "204": { "description": "No run is queued." }
+          "204": { "description": "No run is queued." },
+          "404": {
+            "description": "The project id is not a UUID.",
+            "content": { "application/json": { "schema": { "$ref": "signed-request.openapi.json#/components/schemas/Error" } } }
+          }
         }
       }
     },

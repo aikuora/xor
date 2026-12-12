@@ -40,10 +40,14 @@ impl Config {
         if !tools.is_dir() {
             return Err(invalid(TOOLS, "a folder of components"));
         }
+        let project_id = settings.required(PROJECT_ID)?;
+        if !protocol::is_uuid(&project_id) {
+            return Err(invalid(PROJECT_ID, "a UUID"));
+        }
         Ok(Self {
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
-            project_id: settings.required(PROJECT_ID)?,
+            project_id: project_id.to_ascii_lowercase(),
             tools,
             poll,
         })
@@ -89,5 +93,6 @@ mod tests {
         }
         assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());
         assert!(read(&[(TOOLS, "/no/such/folder")], None).is_err());
+        assert!(read(&[(PROJECT_ID, "0b0e7f4e-7c55")], None).is_err());
     }
 }
