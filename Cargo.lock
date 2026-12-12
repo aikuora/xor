@@ -1884,6 +1884,7 @@ name = "schema"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "serde",
  "serde_json",
  "thiserror",
 ]
@@ -2722,6 +2723,19 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "vault"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "schema",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
 
 [[package]]
 name = "vcpkg"

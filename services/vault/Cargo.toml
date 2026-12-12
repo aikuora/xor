@@ -1,0 +1,21 @@
+[package]
+name = "vault"
+version = "0.0.0"
+description = "The credential store: gives egress the one credential a request's connector needs."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[dev-dependencies]
+schema = { path = "../../tools/schema" }
+
+[lints]
+workspace = true

@@ -4,12 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use schema::Schemas;
+use schema::{Schemas, contracts};
 use serde_json::Value;
-
-fn contracts() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
-}
 
 /// Every `openapi.json` under `folder`.
 fn documents(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {

@@ -74,30 +74,12 @@ pub fn internal() -> Response {
 pub mod contract {
     //! Contract tests: a wire type reads and writes every example of its schema unchanged.
 
-    use std::path::{Path, PathBuf};
-
-    use schema::Schemas;
     use serde::Serialize;
     use serde::de::DeserializeOwned;
-    use serde_json::Value;
 
-    pub fn contract(relative: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../contracts")
-            .join(relative)
-    }
-
-    /// Every example of the schema `name` in `file`, each round-tripped through `T`.
     pub fn round_trips<T: DeserializeOwned + Serialize>(file: &str, name: &str) {
-        let path = contract(file);
-        let pointer = format!("#/components/schemas/{name}");
-        let schema = Schemas::default().resolve(&path, &pointer).unwrap();
-        let examples = schema["examples"].as_array().unwrap();
-        assert_ne!(examples.len(), 0);
-        for example in examples {
-            let typed: T = serde_json::from_value(example.clone()).unwrap();
-            let written: Value = serde_json::to_value(&typed).unwrap();
-            assert_eq!(&written, example, "{file} {name}");
+        if let Err(failure) = schema::round_trip::<T>(file, name) {
+            panic!("{failure}");
         }
     }
 }

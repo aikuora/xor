@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 #[cfg(test)]
@@ -45,6 +47,39 @@ pub enum SchemaError {
     },
     #[error("{0} does not resolve")]
     Unresolved(String),
+}
+
+/// The folder of the contracts, `contracts/` at the repository's root.
+#[must_use]
+pub fn contracts() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts")
+}
+
+/// The contract test of a wire type: `T` reads every example of the schema `name` in the contract
+/// `file` (relative to `contracts/`) and writes it back unchanged. The first example that does not
+/// is the error.
+///
+/// # Errors
+///
+/// When the schema cannot be read, has no example, or an example does not round-trip.
+pub fn round_trip<T: DeserializeOwned + Serialize>(file: &str, name: &str) -> Result<(), String> {
+    let path = contracts().join(file);
+    let schema = Schemas::default()
+        .resolve(&path, &format!("#/components/schemas/{name}"))
+        .map_err(|error| error.to_string())?;
+    let examples = schema["examples"].as_array().cloned().unwrap_or_default();
+    if examples.is_empty() {
+        return Err(format!("{file} {name} has no example"));
+    }
+    for example in examples {
+        let typed: T = serde_json::from_value(example.clone())
+            .map_err(|error| format!("{file} {name}: {error} reading {example}"))?;
+        let written = serde_json::to_value(&typed).map_err(|error| error.to_string())?;
+        if written != example {
+            return Err(format!("{file} {name}: wrote {written} for {example}"));
+        }
+    }
+    Ok(())
 }
 
 /// The contract documents read so far, by path, so a `$ref` to another file reads it once.

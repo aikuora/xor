@@ -14,7 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "signal"] }
+tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 schema = { path = "../../tools/schema" }

@@ -72,6 +72,7 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 |---|---|---|
 | [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
+| [vault](services/vault/README.md) | `services/vault` | Gives `egress` the one credential a request's connector needs |
 
 `tools/checks` holds the repository's own checks, and `tools/schema` validates JSON against the
 contracts' schemas in tests.

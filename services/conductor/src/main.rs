@@ -52,32 +52,16 @@ fn internal_api(platform: Platform) -> Router {
         .with_state(platform)
 }
 
-/// Serves both APIs until the process is asked to stop.
+/// Serves both APIs; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let pool = database::connect(&config.database_url).await?;
     let platform = Platform::new(&pool);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TcpListener::bind(config.internal_address).await?;
-    let public =
-        axum::serve(public, platform_api(platform.clone())).with_graceful_shutdown(stopped());
-    let internal = axum::serve(internal, internal_api(platform)).with_graceful_shutdown(stopped());
+    let public = axum::serve(public, platform_api(platform.clone()));
+    let internal = axum::serve(internal, internal_api(platform));
     tokio::try_join!(public.into_future(), internal.into_future())?;
     Ok(())
-}
-
-/// Resolves when the process receives SIGTERM or SIGINT, so a container stops at once.
-async fn stopped() {
-    let terminate = async {
-        if let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            signal.recv().await;
-        }
-    };
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        () = terminate => {}
-    }
 }
 
 #[tokio::main]
