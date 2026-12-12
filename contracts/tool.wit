@@ -1,0 +1,21 @@
+package xor:tool@0.1.0;
+
+/// What a tool reaches outside itself: only the one exact call its run was authorized for.
+interface connector {
+  /// The external system's answer, with any credential already struck from it.
+  record answer {
+    status: u16,
+    body: string,
+  }
+
+  /// Sends the run's authorized call with `body` as its JSON text, and returns the answer. Fails
+  /// with a reason when the call is not the run's own, or when it could not be recorded or sent.
+  call: func(method: string, path: string, body: string) -> result<answer, string>;
+}
+
+/// A tool: it takes its input as JSON text and returns its output as JSON text.
+world tool {
+  import connector;
+
+  export run: func(input: string) -> result<string, string>;
+}

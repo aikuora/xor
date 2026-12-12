@@ -1,0 +1,93 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Signed request",
+    "version": "0.1.0",
+    "description": "The request for one exact call, issued by conductor with a run's work, carried by sandbox to egress and by egress to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request."
+  },
+  "paths": {
+    "/v1/calls": {
+      "post": {
+        "operationId": "sendCall",
+        "summary": "Records, sends and answers a run's call; nothing is sent unless conductor recorded it.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Call" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The external system's answer, with the credential struck from it.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Answer" } } }
+          },
+          "502": {
+            "description": "Nothing was sent: the call was not recorded, or it could not be sent.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project_id", "run_id", "connector", "method", "path"],
+        "properties": {
+          "project_id": { "type": "string", "format": "uuid" },
+          "run_id": { "type": "string", "format": "uuid" },
+          "connector": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          "path": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        },
+        "examples": [
+          {
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "connector": "notes",
+            "method": "POST",
+            "path": "/notes"
+          }
+        ]
+      },
+      "Call": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request", "body"],
+        "properties": {
+          "request": { "$ref": "#/components/schemas/Request" },
+          "body": { "type": "string", "maxLength": 65536 }
+        },
+        "examples": [
+          {
+            "request": {
+              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+              "connector": "notes",
+              "method": "POST",
+              "path": "/notes"
+            },
+            "body": "{\"text\":\"hello\"}"
+          }
+        ]
+      },
+      "Answer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "body"],
+        "properties": {
+          "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+          "body": { "type": "string" }
+        },
+        "examples": [{ "status": 201, "body": "{\"id\":1,\"text\":\"hello\"}" }]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": { "error": { "type": "string" } },
+        "examples": [{ "error": "not recorded" }]
+      }
+    }
+  }
+}

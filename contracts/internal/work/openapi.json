@@ -1,0 +1,100 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Work",
+    "version": "0.1.0",
+    "description": "sandbox asks conductor for the next run of its project, and returns its result."
+  },
+  "paths": {
+    "/internal/v1/projects/{project_id}/work": {
+      "post": {
+        "operationId": "handOutWork",
+        "summary": "Hands out one queued run, once, and marks it running.",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": {
+          "200": {
+            "description": "A run to execute.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Work" } } }
+          },
+          "204": { "description": "No run is queued." }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
+      "post": {
+        "operationId": "finishRun",
+        "summary": "Stores a running run's result.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "run_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunResult" } } }
+        },
+        "responses": {
+          "204": { "description": "Stored." },
+          "409": {
+            "description": "The run is not running.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "project_id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" }
+      }
+    },
+    "schemas": {
+      "Work": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "tool", "input", "request"],
+        "properties": {
+          "run_id": { "type": "string", "format": "uuid" },
+          "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "input": { "type": "object" },
+          "request": { "$ref": "../signed-request/openapi.json#/components/schemas/Request" }
+        },
+        "examples": [
+          {
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "tool": "add_note",
+            "input": { "text": "hello" },
+            "request": {
+              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+              "connector": "notes",
+              "method": "POST",
+              "path": "/notes"
+            }
+          }
+        ]
+      },
+      "RunResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "output", "startup_micros"],
+        "properties": {
+          "outcome": { "type": "string", "enum": ["succeeded", "failed"] },
+          "output": { "type": "string", "maxLength": 65536 },
+          "startup_micros": { "type": "integer", "minimum": 0 }
+        },
+        "examples": [
+          { "outcome": "succeeded", "output": "{\"id\":1,\"text\":\"hello\"}", "startup_micros": 1830 },
+          { "outcome": "failed", "output": "the call could not be recorded", "startup_micros": 1910 }
+        ]
+      }
+    }
+  }
+}

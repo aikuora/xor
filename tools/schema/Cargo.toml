@@ -1,0 +1,17 @@
+[package]
+name = "schema"
+version = "0.0.0"
+description = "Test support: validates JSON against the subset of JSON Schema the contracts use."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,166 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Platform API",
+    "version": "0.1.0",
+    "description": "What apps and people ask of a project: tool calls and their approvals."
+  },
+  "paths": {
+    "/v1/projects/{project_id}/tool-calls": {
+      "post": {
+        "operationId": "requestToolCall",
+        "summary": "Asks for a tool call; a call whose Grant classifies it as a write waits for approval.",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ToolCallRequest" } }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted: waiting for approval, or queued to run.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ToolCallAccepted" } }
+            }
+          },
+          "404": {
+            "description": "The project has no Grant for the tool.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/tool-calls/{tool_call_id}": {
+      "get": {
+        "operationId": "readToolCall",
+        "summary": "Reads a tool call's state and output.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          {
+            "name": "tool_call_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tool call.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ToolCall" } } }
+          },
+          "404": {
+            "description": "No such tool call.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/approvals/{approval_id}/approve": {
+      "post": {
+        "operationId": "approve",
+        "summary": "Approves a pending approval; its tool call is queued to run.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Approval" } } }
+          },
+          "404": {
+            "description": "No such approval.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "409": {
+            "description": "The approval was already answered.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "project_id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" }
+      }
+    },
+    "schemas": {
+      "ToolCallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tool", "input"],
+        "properties": {
+          "tool": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "input": { "type": "object" }
+        },
+        "examples": [{ "tool": "add_note", "input": { "text": "hello" } }]
+      },
+      "ToolCallAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "state", "approval_id"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "state": { "type": "string", "enum": ["waiting", "queued"] },
+          "approval_id": { "type": ["string", "null"], "format": "uuid" }
+        },
+        "examples": [
+          {
+            "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "state": "waiting",
+            "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10"
+          },
+          { "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22", "state": "queued", "approval_id": null }
+        ]
+      },
+      "ToolCall": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tool", "state", "output"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "tool": { "type": "string" },
+          "state": { "type": "string", "enum": ["waiting", "queued", "running", "succeeded", "failed"] },
+          "output": { "type": ["string", "null"] }
+        },
+        "examples": [
+          {
+            "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "tool": "add_note",
+            "state": "succeeded",
+            "output": "{\"id\":1,\"text\":\"hello\"}"
+          },
+          { "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22", "tool": "add_note", "state": "waiting", "output": null }
+        ]
+      },
+      "Approval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "state"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "state": { "type": "string", "enum": ["approved"] }
+        },
+        "examples": [{ "id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10", "state": "approved" }]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": { "error": { "type": "string" } },
+        "examples": [{ "error": "the approval was already answered" }]
+      }
+    }
+  }
+}

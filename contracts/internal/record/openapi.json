@@ -1,0 +1,49 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Record before sending",
+    "version": "0.1.0",
+    "description": "conductor records a run's call before egress sends it; egress sends only after this answers 201."
+  },
+  "paths": {
+    "/internal/v1/records": {
+      "post": {
+        "operationId": "recordCall",
+        "summary": "Writes the record entry of a call that is about to leave.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Call" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded: the call may leave.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Recorded" } } }
+          },
+          "409": {
+            "description": "Refused: the run is not running, or the request is not the run's own.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Recorded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entry_id"],
+        "properties": { "entry_id": { "type": "integer", "minimum": 1 } },
+        "examples": [{ "entry_id": 42 }]
+      }
+    }
+  }
+}
