@@ -22,7 +22,16 @@ Run every check, changed or not:
 moon run repo:check
 ```
 
-Format the Rust code:
+Start the governed chain on this machine (the four units, PostgreSQL and the end-to-end test's
+notes API, isolated per worktree), print its host ports, and remove it:
+
+```sh
+moon run local:up
+moon run local:ports
+moon run local:down
+```
+
+Format the Rust and TypeScript code:
 
 ```sh
 moon run repo:format
@@ -34,6 +43,7 @@ moon run repo:format
 | Run the unit tests and the checks' fixture tests | `moon run repo:test` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
+| Run the end-to-end test of the governed write, in Docker | `moon run repo:e2e` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto

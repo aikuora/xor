@@ -1,0 +1,31 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+language: 'bash'
+layer: 'automation'
+project:
+  title: 'local'
+  description: 'The governed chain on this machine, in Docker, isolated per worktree.'
+
+tasks:
+  # Builds the tool, then builds and starts the platform and the end-to-end fixture.
+  up:
+    command: 'sh run.sh up'
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: 'stream'
+
+  # The host ports of the platform listener, the notes API and PostgreSQL.
+  ports:
+    command: 'sh run.sh ports'
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: 'stream'
+
+  # Stops and removes everything this worktree started, volumes included.
+  down:
+    command: 'sh run.sh down'
+    options:
+      cache: false
+      runInCI: false

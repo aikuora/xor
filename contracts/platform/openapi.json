@@ -24,6 +24,10 @@
               "application/json": { "schema": { "$ref": "#/components/schemas/ToolCallAccepted" } }
             }
           },
+          "400": {
+            "description": "The input is not a JSON object.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
           "404": {
             "description": "The project has no Grant for the tool.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }

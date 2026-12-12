@@ -1,0 +1,60 @@
+# The platform on one machine: PostgreSQL with conductor's roles, conductor's migrations, and the
+# four units. `moon run local:up` starts it with the end-to-end fixture's overlay, under a Compose
+# project named after the worktree, and Docker picks every published host port, so two worktrees
+# never collide. Only the platform listener and PostgreSQL are published, on 127.0.0.1 only.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      # A throwaway local database; the units connect with their own roles.
+      POSTGRES_PASSWORD: postgres # betterleaks:allow -- the password of a throwaway local database
+    volumes:
+      - ./services/conductor/database/roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 1s
+      retries: 60
+
+  conductor-migrate:
+    build: { context: ., target: conductor }
+    command: ["migrate"]
+    environment:
+      XOR_CONDUCTOR_MIGRATION_DATABASE_URL: postgres://xor_migrator:xor_migrator@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  conductor:
+    build: { context: ., target: conductor }
+    command: ["serve"]
+    environment:
+      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+    depends_on:
+      conductor-migrate: { condition: service_completed_successfully }
+    ports:
+      - "127.0.0.1::8080"
+
+  vault:
+    build: { context: ., target: vault }
+    environment:
+      XOR_VAULT_CREDENTIALS: ${XOR_VAULT_CREDENTIALS:-}
+
+  egress:
+    build: { context: ., target: egress }
+    environment:
+      XOR_EGRESS_CONDUCTOR_URL: http://conductor:8081
+      XOR_EGRESS_VAULT_URL: http://vault:8080
+      XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
+    depends_on: [conductor, vault]
+
+  sandbox:
+    build: { context: ., target: sandbox }
+    environment:
+      XOR_SANDBOX_CONDUCTOR_URL: http://conductor:8081
+      XOR_SANDBOX_EGRESS_URL: http://egress:8080
+      XOR_SANDBOX_PROJECT_ID: ${XOR_SANDBOX_PROJECT_ID:-}
+      XOR_SANDBOX_TOOLS: /tools
+    depends_on: [conductor, egress]

@@ -34,6 +34,14 @@
         },
         "responses": {
           "204": { "description": "Stored." },
+          "400": {
+            "description": "The result is not valid: an unknown outcome, or an output over its limit.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "../signed-request/openapi.json#/components/schemas/Error" }
+              }
+            }
+          },
           "409": {
             "description": "The run is not running.",
             "content": {

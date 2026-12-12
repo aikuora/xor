@@ -408,6 +408,7 @@ dependencies = [
  "anyhow",
  "axum",
  "garde",
+ "internal-client",
  "schema",
  "serde",
  "serde_json",

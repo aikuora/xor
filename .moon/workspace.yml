@@ -1,7 +1,8 @@
-# One project, `repo`, at the root: the repository has one Rust workspace and no unit yet. Each unit
-# becomes a project of its own when it is created.
+# `repo`, at the root, holds the checks and tests of the one Rust workspace and its units; `local`
+# runs the governed chain on this machine.
 projects:
   repo: '.'
+  local: 'deploy/local'
 
 vcs:
   client: 'git'

@@ -1,0 +1,7 @@
+# The image build needs the Cargo workspace only. rust-toolchain.toml stays out so the image's own
+# Rust, the same version, does not install the developer components it lists.
+.git
+.moon/cache
+node_modules
+target
+rust-toolchain.toml

@@ -1,5 +1,5 @@
 # Every night main changed, everything runs, whatever changed: every check and test, the
-# migrations' catalog, coverage, external links, and the audits against advisories published
+# migrations' catalog, the end-to-end test, coverage, external links, and the audits against advisories published
 # since the last run.
 name: nightly
 
@@ -59,5 +59,5 @@ jobs:
       # repo:coverage measures the tests' line coverage with cargo-llvm-cov.
       - if: steps.compare.outputs.changed == 'true'
         run: >-
-          moon run --force repo:check repo:catalog repo:integration repo:osv repo:secrets repo:links-external
+          moon run --force repo:check repo:catalog repo:integration repo:e2e repo:osv repo:secrets repo:links-external
           repo:coverage repo:workflows

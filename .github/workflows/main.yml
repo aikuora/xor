@@ -1,5 +1,6 @@
 # A pull request merges only when it is up to date with main, so its checks already ran on the
-# result. A push to main only saves the caches every pull request restores.
+# result. A push to main saves the caches every pull request restores, and runs the end-to-end
+# test, which costs too much for every pull request.
 name: main
 
 on:
@@ -35,3 +36,21 @@ jobs:
       # Compiles what the pull requests' checks and tests compile, so the cache holds it.
       - run: sh tools/cargo.sh clippy --workspace --all-targets --locked
       - run: sh tools/cargo.sh nextest run --workspace --locked --no-run
+
+  e2e:
+    name: end-to-end test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+          cache-base: main
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: pnpm install --frozen-lockfile
+      - run: moon run repo:e2e

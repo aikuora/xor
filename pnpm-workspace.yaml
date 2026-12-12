@@ -1,3 +1,8 @@
 # Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
 allowBuilds:
   puppeteer: true
+# Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
+# versions jco 1.43.0 and ComponentizeJS 0.25.0 ask for.
+overrides:
+  tar: 8.1.7
+  minimatch: 11.0.12

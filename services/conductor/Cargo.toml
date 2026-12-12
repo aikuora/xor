@@ -18,6 +18,7 @@ wire.workspace = true
 tokio = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
+internal-client.workspace = true
 schema = { path = "../../tools/schema" }
 testcontainers.workspace = true
 

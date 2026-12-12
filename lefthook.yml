@@ -4,10 +4,16 @@
 
 pre-commit:
   jobs:
-    # Formats the staged Rust files and stages the result, so a commit never fails only on format.
+    # Formats the staged Rust and TypeScript files and stages the result, so a commit never fails
+    # only on format.
     - name: format
       glob: '*.rs'
       run: rustfmt --edition 2024 {staged_files}
+      stage_fixed: true
+
+    - name: format-typescript
+      glob: '*.ts'
+      run: pnpm exec vp fmt {staged_files}
       stage_fixed: true
 
     # The checks the staged files affect; unchanged checks are skipped or replayed from moon's cache.
@@ -15,6 +21,7 @@ pre-commit:
       run: >-
         moon run repo:clippy repo:deny repo:filesize repo:reasons repo:lint-config
         repo:complexity repo:duplication repo:layers repo:links repo:diagrams repo:workflows
+        repo:ts-lint repo:typecheck
         --affected --status staged
 
     # Only the staged changes, with the secret redacted from the output.

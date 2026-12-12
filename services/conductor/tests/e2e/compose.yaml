@@ -1,0 +1,46 @@
+# The end-to-end fixture over the platform's compose.yaml: the notes API, the project's Grant for
+# `add_note`, the tool's component, and the `notes` connector with its key. The key comes from
+# `deploy/local/run.sh`, which makes one per worktree and keeps it in target/local/. Compose reads
+# every path from the first file's folder, the repository's root.
+
+services:
+  notes:
+    image: node:26.15.0-trixie-slim
+    command: ["node", "/app/server.ts"]
+    user: node
+    environment:
+      NOTES_API_KEY: ${XOR_NOTES_KEY:-}
+    volumes:
+      - ./services/conductor/tests/e2e/notes-api:/app:ro
+    ports:
+      - "127.0.0.1::8080"
+
+  seed:
+    image: postgres:18-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres # betterleaks:allow -- the password of a throwaway local database
+    volumes:
+      - ./services/conductor/tests/e2e/seed.sql:/seed/seed.sql:ro
+    depends_on:
+      conductor-migrate: { condition: service_completed_successfully }
+    restart: "no"
+
+  vault:
+    environment:
+      XOR_VAULT_CREDENTIALS: '{"notes": "${XOR_NOTES_KEY:-}"}'
+
+  egress:
+    environment:
+      XOR_EGRESS_CONNECTORS: '{"notes": "http://notes:8080"}'
+    depends_on: [notes]
+
+  sandbox:
+    environment:
+      XOR_SANDBOX_PROJECT_ID: 0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01
+    volumes:
+      - ./target/e2e/tools:/tools:ro
+    depends_on:
+      seed: { condition: service_completed_successfully }

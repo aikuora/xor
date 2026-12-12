@@ -73,7 +73,7 @@ jobs:
         run: moon ci repo:catalog repo:integration
 
   documents:
-    name: links and diagrams
+    name: links, diagrams and TypeScript
     runs-on: ubuntu-slim
     timeout-minutes: 20
     steps:
@@ -85,7 +85,7 @@ jobs:
           cache: false
       - run: proto install lychee && proto install node && proto install pnpm
       - run: pnpm install --frozen-lockfile
-      - run: moon ci repo:links repo:diagrams
+      - run: moon ci repo:links repo:diagrams repo:ts-format-check repo:ts-lint repo:typecheck
 
   workflows:
     name: workflow files
