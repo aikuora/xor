@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use protocol::is_uuid;
+
 /// A text that is not a UUID.
 #[derive(Debug, thiserror::Error)]
 #[error("`{0}` is not a UUID")]
@@ -49,14 +51,6 @@ identifier!(
     /// One request for approval of an exact effect.
     ApprovalId
 );
-
-fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            group.len() == length && group.chars().all(|digit| digit.is_ascii_hexdigit())
-        })
-}
 
 #[cfg(test)]
 mod tests {
