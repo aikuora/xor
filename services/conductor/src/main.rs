@@ -15,7 +15,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use tokio::net::TcpListener;
 
-use config::{ServeConfig, migration_database_url};
+use crate::config::{ServeConfig, migration_database_url};
 use database::StoreError;
 use platform::Platform;
 
@@ -68,8 +68,8 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
 async fn main() -> anyhow::Result<()> {
     let command = std::env::args().nth(1).unwrap_or_default();
     match command.as_str() {
-        "migrate" => migrate(&migration_database_url()?).await?,
-        "serve" => serve(ServeConfig::from_env()?).await?,
+        "migrate" => migrate(&migration_database_url(&::config::environment())?).await?,
+        "serve" => serve(ServeConfig::read(&::config::environment())?).await?,
         other => anyhow::bail!("unknown command `{other}`: use `migrate` or `serve`"),
     }
     Ok(())
