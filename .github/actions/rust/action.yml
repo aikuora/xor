@@ -1,5 +1,5 @@
-# GitHub's runners come with rustup; a runner without it, such as act's image, gets it here. The
-# toolchain itself is the one rust-toolchain.toml pins, which rustup installs on first use.
+# GitHub's runners come with rustup; a runner without it, such as act's image, gets it here, before
+# proto installs the Rust that `.prototools` pins through it.
 name: rust
 description: Puts rustup and cargo on the PATH.
 runs:

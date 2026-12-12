@@ -6,9 +6,10 @@ change.
 
 ## How to run it
 
-Install once per Mac, with Homebrew (`brew install`): proto, rustup, at least Colima 0.10.3 (on Lima
-2.3.1) and the docker CLI 29.10. Start Colima with `colima start --vm-type vz --disk 40`. Every
-command runs from the repository's root and works as written in a clean clone.
+Install proto, the C toolchain with git (on a Mac, `xcode-select --install`), and Docker: the docker
+CLI with a running engine and the Compose plugin, from any provider (Docker Desktop, OrbStack,
+Colima). The repository installs everything else, Rust included, and its tasks use the current
+Docker context. Every command runs from the repository's root and works as written in a clean clone.
 
 Install every pinned tool, the Node devtools and the git hooks:
 

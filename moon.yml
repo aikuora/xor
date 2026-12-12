@@ -139,8 +139,8 @@ tasks:
   # The architecture checks of every unit's migrations, and the catalog check's own fixture tests,
   # in PostgreSQL containers.
   catalog:
-    # testcontainers reads only DOCKER_HOST, not docker's current context, which on the Mac points
-    # at Colima; without it, it would wait on another engine's socket.
+    # testcontainers reads only DOCKER_HOST, not docker's current context, which can point at any
+    # provider's socket; without it, it would wait on the default socket.
     script: |
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
       target/tools/bin/checks catalog . && sh tools/cargo.sh nextest run -p checks --locked -E 'binary(~catalog)'

@@ -1,5 +1,5 @@
-# The git hooks. `moon run repo:setup` installs them. Each tool comes from proto's shims, or rustup
-# for rustfmt, so a hook runs the versions `.prototools` and `rust-toolchain.toml` pin.
+# The git hooks. `moon run repo:setup` installs them. Each tool comes from proto's shims, rustfmt
+# through the rustup proto installs, so a hook runs the versions `.prototools` and `rust-toolchain.toml` pin.
 
 pre-commit:
   jobs:

@@ -26,11 +26,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/rust
       - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           auto-install: true
           cache-base: main
-      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # One key for every job, so pull requests and nightly reuse what main saves.
@@ -59,9 +59,9 @@ jobs:
           catalog=$(jq -n --argjson affected "$affected" '($affected.tasks // {}) | has("repo:catalog")')
           echo "catalog=$catalog" >> "$GITHUB_OUTPUT"
       - if: steps.affected.outputs.catalog == 'true'
-        run: proto install
-      - if: steps.affected.outputs.catalog == 'true'
         uses: ./.github/actions/rust
+      - if: steps.affected.outputs.catalog == 'true'
+        run: proto install
       - if: steps.affected.outputs.catalog == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
