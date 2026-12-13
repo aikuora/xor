@@ -62,6 +62,8 @@ services:
 
   sandbox:
     build: { context: ., target: sandbox }
+    # An init process reaps the processes a killed build leaves to PID 1.
+    init: true
     environment:
       XOR_SANDBOX_CONDUCTOR_URL: http://conductor:8081
       XOR_SANDBOX_EGRESS_URL: http://egress:8080
