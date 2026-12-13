@@ -1,5 +1,6 @@
 //! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project and
-//! deploying the end-to-end project three times: first, unchanged, and with its host changed.
+//! deploying the end-to-end project three times: first, unchanged, and with its host changed; then
+//! each example in `examples/*/xor` as a project of its own, with the SDK of the same commit.
 //! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain and a few minutes.
 //! `xor`'s configuration folder is a scratch folder, and the operator credential `xor login` keeps
 //! in the keychain, under the stack's address, new each run, is removed when the test ends, even
@@ -77,8 +78,13 @@ impl Xor {
         Ok((output.status.success(), text))
     }
 
-    fn deploy(&self, address: &str, project: &str, host: Option<&str>) -> Result<String> {
-        let folder = root().join(PROJECT_FOLDER);
+    fn deploy(
+        &self,
+        folder: &Path,
+        address: &str,
+        project: &str,
+        host: Option<&str>,
+    ) -> Result<String> {
         let folder = folder
             .to_str()
             .context("the project's folder is not UTF-8")?;
@@ -127,14 +133,12 @@ async fn listening(address: &str) -> Result<()> {
     Ok(())
 }
 
-/// Signs in and creates a project from a folder of its own; the project's id.
-fn create_project(xor: &Xor, address: &str, credential: &str) -> Result<String> {
-    let (signed_in, text) = xor.run(&["login", "--operator", address], credential, None)?;
-    ensure!(signed_in && text.contains(address), "xor login: {text}");
+/// Creates a project from a folder of its own; the project's id.
+fn create_project(xor: &Xor, address: &str, name: &str) -> Result<String> {
     let create = [
         "projects",
         "create",
-        "notes",
+        name,
         "--oidc",
         "https://oidc.e2e.example",
     ];
@@ -155,19 +159,20 @@ fn create_project(xor: &Xor, address: &str, credential: &str) -> Result<String> 
 }
 
 fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
-    let first = xor.deploy(address, project, None)?;
+    let folder = root().join(PROJECT_FOLDER);
+    let first = xor.deploy(&folder, address, project, None)?;
     ensure!(
         first.contains("Version 1 runs. 3 changes wait for a tenant admin:")
             && first.contains("connector notes → api.notes.example (credential: bearer)")
             && first.contains("This project has 1 tenant admin"),
         "the first deploy: {first}"
     );
-    let unchanged = xor.deploy(address, project, None)?;
+    let unchanged = xor.deploy(&folder, address, project, None)?;
     ensure!(
         unchanged.contains("Version 2 runs. No change waits for a tenant admin."),
         "the unchanged deploy: {unchanged}"
     );
-    let moved = xor.deploy(address, project, Some("api2.notes.example"))?;
+    let moved = xor.deploy(&folder, address, project, Some("api2.notes.example"))?;
     ensure!(
         moved.contains("Version 3 runs. 1 change waits for a tenant admin:")
             && moved.contains("connector notes → api2.notes.example (credential: bearer)"),
@@ -176,8 +181,37 @@ fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
     Ok(())
 }
 
+/// The examples, each the `xor/` folder of `examples/<name>`, with their names.
+fn examples() -> Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root().join("examples"))? {
+        let entry = entry?;
+        let project = entry.path().join("xor");
+        if project.join("package.json").is_file() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            found.push((name, project));
+        }
+    }
+    found.sort();
+    ensure!(!found.is_empty(), "no example in examples/*/xor");
+    Ok(found)
+}
+
+/// Each example deploys as a project of its own, and its first version runs.
+fn every_example_deploys(xor: &Xor, address: &str) -> Result<()> {
+    for (name, folder) in examples()? {
+        let project = create_project(xor, address, &name)?;
+        let first = xor.deploy(&folder, address, &project, None)?;
+        ensure!(
+            first.contains("Version 1 runs.") && first.contains("wait for a tenant admin:"),
+            "the example {name}: {first}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
-async fn a_project_is_created_and_deployed_three_times() -> Result<()> {
+async fn projects_are_created_and_deployed() -> Result<()> {
     let (stack, printed) = Stack::up()?;
     let credential = operator_credential(&printed).context("no operator credential printed")?;
     let address = format!("http://127.0.0.1:{}", stack.port("platform")?);
@@ -190,12 +224,16 @@ async fn a_project_is_created_and_deployed_three_times() -> Result<()> {
         xor: &xor,
         address: &address,
     };
-    let project = create_project(&xor, &address, &format!("{credential}\n"))?;
+    let input = format!("{credential}\n");
+    let (signed_in, text) = xor.run(&["login", "--operator", &address], &input, None)?;
+    ensure!(signed_in && text.contains(&address), "xor login: {text}");
+    let project = create_project(&xor, &address, "notes")?;
     three_deploys(&xor, &address, &project)?;
     let active = stack.sql(&format!(
         "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
     ))?;
     ensure!(active == "3", "{active} versions are active, not 3");
+    every_example_deploys(&xor, &address)?;
     let (forgot, text) = xor.run(&["logout", "--operator", &address], "", None)?;
     ensure!(
         forgot && text.contains("Forgot the operator credential"),

@@ -1,0 +1,3 @@
+node_modules/
+# The project's id on each platform, which `xor projects create` writes, and the build.
+.xor/

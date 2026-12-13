@@ -1,0 +1,42 @@
+# examples
+
+Project codebases a builder copies to start a project, each showing one feature of Xor at its own
+level, and no two showing the same. They serve flow 2, deploying a project.
+
+| Example | The feature it shows |
+|---|---|
+| [starter](starter/xor) | A tool reads an external system with a credential it never sees: who the GitHub account is |
+| [notes](notes/xor) | A write whose value travels as a declared fact, the value an approval shows: adding a note |
+
+## How it works
+
+`examples/<name>/xor/` is the `xor/` folder a builder gets from that example: its `package.json`
+names its entry file as `main`, the Node range and pnpm version it runs with, and `@aikuora/xor`
+with Vite, which `xor deploy` runs, and its `description` says the feature the example shows.
+
+An example is never tagged, released or published. Its `package.json` carries its own `version`,
+raised when the example gains or loses something, and names only published versions of
+`@aikuora/xor`, so a copied example always installs. In this repository, `pnpm-workspace.yaml`
+overrides `@aikuora/xor` with `workspace:*`, so each example builds with the SDK of the same commit
+while its `package.json` keeps the published range.
+
+Before `@aikuora/xor` is published, a builder tries an example with the same kind of override in
+their own repository, pointing to this repository's SDK after `pnpm --filter @aikuora/xor run
+build`, without editing the copied files: a `pnpm-workspace.yaml` beside `xor/` with
+
+```yaml
+packages:
+  - "xor"
+overrides:
+  "@aikuora/xor": "link:<this repository>/sdk/typescript"
+```
+
+## Contracts
+
+Each example writes the project format, `contracts/external/project.schema.json`, through
+`@aikuora/xor`; it owns none.
+
+## Tests
+
+`moon run repo:typecheck` checks every example against the SDK of the same commit, and `moon run
+repo:e2e` deploys each one, as a project of its own, on the local stack (`cli/tests/e2e_deploy.rs`).

@@ -78,7 +78,8 @@ the configuration folder in a scratch folder; the keychain entries' names; the
 answer's text and `project.json`; the wire types against the documents' examples; the API adapters
 against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`
 runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` and three
-deploys of the end-to-end project (first, unchanged, host changed). It points `XDG_CONFIG_HOME` at
+deploys of the end-to-end project (first, unchanged, host changed), then one project and its first
+deploy per example in `examples/`. It points `XDG_CONFIG_HOME` at
 a scratch folder, and its `xor login` keeps a credential in the system's keychain under the stack's
 address, new each run, which `xor logout` removes when the test ends, even when it fails: the
 binary that made the entry, which the keychain never asks about.

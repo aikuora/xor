@@ -44,7 +44,7 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of the governed write and of a deploy, in Docker | `moon run repo:e2e` |
+| Run the end-to-end tests of the governed write and of deploys, the examples included, in Docker | `moon run repo:e2e` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
@@ -66,6 +66,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
 | [cli](cli/README.md) | `cli` | `xor`: signs in, creates projects and deploys them |
 | [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors and tools in TypeScript, and the build that bundles them |
+| [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
 
 `tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
 shared checks, with jsonschema.

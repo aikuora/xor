@@ -182,6 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@aikuora/xor': workspace:*
   tar: 8.1.7
   minimatch: 11.0.12
 
@@ -207,6 +208,32 @@ importers:
       vite-plus:
         specifier: 1.10.0
         version: 1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(typescript@7.0.2)
+
+  examples/notes/xor:
+    dependencies:
+      '@aikuora/xor':
+        specifier: workspace:*
+        version: link:../../../sdk/typescript
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      vite:
+        specifier: 8.4.2
+        version: 8.4.2(@types/node@26.6.12)
+
+  examples/starter/xor:
+    dependencies:
+      '@aikuora/xor':
+        specifier: workspace:*
+        version: link:../../../sdk/typescript
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      vite:
+        specifier: 8.4.2
+        version: 8.4.2(@types/node@26.6.12)
 
   sdk/typescript:
     devDependencies:

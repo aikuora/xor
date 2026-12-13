@@ -3,11 +3,15 @@ packages:
   - "services/sandbox/compiler"
   - "sdk/typescript"
   - "services/conductor/tests/e2e/add-note"
+  - "examples/*/xor"
 # Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
 allowBuilds:
   puppeteer: true
-# Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
-# versions jco 1.43.0 and ComponentizeJS 0.25.0 ask for.
 overrides:
+  # The examples name the published SDK, as a builder's copy does; here they use the SDK of the
+  # same commit, so the end-to-end tests deploy them with it.
+  "@aikuora/xor": "workspace:*"
+  # Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
+  # versions jco 1.43.0 and ComponentizeJS 0.25.0 ask for.
   tar: 8.1.7
   minimatch: 11.0.12
