@@ -8,8 +8,14 @@ use super::*;
 /// `call` is imported as `$call`; memory holds `{"format":1}` at 100 and `{"format":2}` at 120,
 /// each 12 bytes; a function returns its string through the area at 0.
 fn component(body: &str) -> Vec<u8> {
+    component_importing("", body)
+}
+
+/// The same component, also importing `imports`.
+fn component_importing(imports: &str, body: &str) -> Vec<u8> {
     let text = format!(
         r#"(component
+  {imports}
   (import "xor:tool/connector@0.2.0" (instance $connector
     (type $answer (record (field "status" u16) (field "body" string)))
     (export "answer" (type $a (eq $answer)))
@@ -86,14 +92,19 @@ async fn a_manifest_that_never_returns_is_stopped() {
     let [first, _] = reads("(loop $forever (br $forever)) unreachable").await;
     assert_eq!(
         first,
-        Err("the manifest ran past the build's limit on work".to_owned())
+        Err("the manifest ran past the build's time limit".to_owned())
     );
 }
 
 #[tokio::test]
 async fn a_manifest_that_exhausts_memory_is_stopped() {
-    let body = "(loop $grow (br_if $grow (i32.ne (memory.grow (i32.const 256)) (i32.const -1)))) \
-                unreachable";
+    // It grows until refused; past 512 MiB (8,192 pages) it answers, so only the limit stops it.
+    let body = format!(
+        "(loop $grow (br_if $grow (i32.ne (memory.grow (i32.const 256)) (i32.const -1)))) \
+         (if (result i32) (i32.gt_u (memory.size) (i32.const 8192)) (then {}) (else unreachable))",
+        answer(100)
+    );
+    let body = body.as_str();
     let [first, _] = reads(body).await;
     assert_eq!(first, Err("the component stopped with an error".to_owned()));
 }
@@ -106,6 +117,20 @@ async fn a_manifest_that_reaches_the_connector_is_stopped() {
     );
     let [first, _] = reads(&body).await;
     assert_eq!(first, Err(CONNECTOR_REACHED.to_owned()));
+}
+
+#[tokio::test]
+async fn a_component_that_imports_anything_else_is_refused() {
+    let environment = r#"(import "wasi:cli/environment@0.2.6" (instance
+    (export "get-arguments" (func (result (list string))))))"#;
+    let refused = ComponentReader::new()
+        .unwrap()
+        .read_twice(component_importing(environment, &answer(100)))
+        .await;
+    assert_eq!(
+        refused,
+        Err("the component stopped with an error".to_owned())
+    );
 }
 
 #[tokio::test]
