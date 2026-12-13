@@ -1,20 +1,31 @@
 # sandbox
 
-The isolated runner: it asks `conductor` for its project's next run, runs the tool's WebAssembly
-component in a fresh instance whose only way out is its run's one call through `egress`, and
-reports how the run ended. It accepts no connection. It serves flow 1, the governed write.
+The isolated runner: it asks `conductor` for its project's next run or build. A run's tool runs in
+the project's WebAssembly component, in a fresh instance whose only way out is its run's one call
+through `egress`. A build compiles a version's bundle into that component with no network and reads
+its manifest with nothing granted. It reports how each ended and accepts no connection. It serves
+flow 1, the governed write, and the deploy's build.
 
 ## How it works
 
 `sandbox` runs the work of one project, `XOR_SANDBOX_PROJECT_ID`. It asks `conductor`'s internal
 listener (`XOR_SANDBOX_CONDUCTOR_URL`) for work, waits `XOR_SANDBOX_POLL_MILLIS` (100 by default)
 when there is none, and sends a run's call to `egress` (`XOR_SANDBOX_EGRESS_URL`). A project's
-tools are one component, `<project>.wasm` in the folder `XOR_SANDBOX_TOOLS`. It refuses to start when any setting is
-missing or invalid.
+tools are one component, `<project>.wasm` in the folder `XOR_SANDBOX_TOOLS`. Builds compile with
+Node (`XOR_SANDBOX_NODE`), the script `XOR_SANDBOX_COMPILER` and the tool interface
+`XOR_SANDBOX_WIT`, which the image sets. It refuses to start when any setting is missing or invalid.
 
 ```mermaid
 flowchart LR
   loop["main: asks for work, waits when there is none"]
+  builds["builds: build_next"]
+  source["conductor adapter: builds and their verdicts"]
+  compiler["compiler adapter: Node and ComponentizeJS"]
+  reader["reader adapter: Wasmtime, nothing granted"]
+  loop --> builds
+  builds -- "next build, its verdict" --> source
+  builds -- "compile the bundle" --> compiler
+  builds -- "read the manifest twice" --> reader
   runs["runs: run_work"]
   conductor["conductor adapter: work and results"]
   component["component adapter: Wasmtime, no WASI"]
@@ -39,6 +50,20 @@ measures from asking for the tool to entering its export, compiling or taking it
 instantiating it. Interface: `run_work`, `Ports`, and the adapters `ConductorWork`,
 `ComponentRuntime` and `EgressGate`.
 
+**builds** owns nothing persistent either. Asking for the next build changes nothing in
+`conductor`, so a build whose process stopped before reporting is handed out again. The compiler
+runs `compiler/compile.mjs` with ComponentizeJS in a process of its own per build, in an empty
+folder that holds only the bundle, with an empty environment, and kills it past 120 seconds. The
+bundle's top-level code runs while it compiles, inside ComponentizeJS's WebAssembly sandbox, which
+has no sockets and sees only the generated sources; the folder and the environment leave it nothing
+else to read. The reader loads the component in a fresh Wasmtime store with no WASI and a
+connector import that stops the component, with 512 MiB of memory and 10,000,000,000 units of fuel
+for each read, and calls `manifest` twice in that one instance. The version is kept only when both
+reads answer the same text, of at most 262,144 bytes; otherwise it is refused with the reason,
+which is all that leaves the build. The image's user has a home only for the Wasmtime cache of
+ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `build_next`,
+`Ports`, and the adapters `ConductorBuilds`, `NodeCompiler` and `ComponentReader`.
+
 ## Contracts
 
 Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
@@ -49,9 +74,30 @@ Implements the host side of the [tool interface](../../contracts/external/tool.w
 ## Sensitive zones
 
 Code isolation, whose attack list is `security/code-isolation.md` in the system's direction
-repository. A tool has no time or memory limit yet.
+repository. A build has limits on time, memory and work; a run has no time or memory limit yet.
 
 ## Use cases
+
+```mermaid
+sequenceDiagram
+  participant M as main
+  participant B as build_next
+  participant C as ConductorBuilds
+  participant N as NodeCompiler
+  participant R as ComponentReader
+  M->>B: a round
+  B->>C: next build
+  C-->>B: the version and its bundle, or none
+  B->>N: compile the bundle
+  alt it does not compile in time
+    N-->>B: why
+  else compiled
+    N-->>B: the component
+    B->>R: read the manifest twice
+    R-->>B: two answers, or why it stopped
+  end
+  B->>C: the manifest, or why the version is refused
+```
 
 ```mermaid
 sequenceDiagram

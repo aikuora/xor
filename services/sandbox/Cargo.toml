@@ -13,12 +13,14 @@ serde.workspace = true
 serde_json.workspace = true
 config.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["fs", "process", "time"] }
 wasmtime.workspace = true
 protocol.workspace = true
 
 [dev-dependencies]
 utoipa.workspace = true
+# The build's tests write their attacking components in the WebAssembly text format.
+wasmtime = { workspace = true, features = ["wat"] }
 
 [lints]
 workspace = true

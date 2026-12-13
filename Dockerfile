@@ -30,6 +30,25 @@ FROM runtime AS egress
 COPY --from=build /out/egress /usr/local/bin/egress
 ENTRYPOINT ["egress"]
 
-FROM runtime AS sandbox
+# sandbox's builds compile a bundle with ComponentizeJS on Node: its dependencies come from the
+# lockfile, and only the compiler's own reach the image.
+FROM node:26.15.0-trixie-slim AS compiler
+WORKDIR /src
+RUN npm install --global --no-fund --no-audit pnpm@12.29.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY services/sandbox/compiler/package.json services/sandbox/compiler/
+RUN pnpm install --frozen-lockfile --prod --filter compiler
+COPY services/sandbox/compiler/compile.mjs services/sandbox/compiler/
+
+# The user has a home only for the Wasmtime cache of ComponentizeJS's own engine, which the code it
+# compiles cannot reach.
+FROM node:26.15.0-trixie-slim AS sandbox
+RUN useradd --system --uid 10001 --create-home xor
+COPY --from=compiler /src /opt/xor
+COPY contracts/external/tool.wit /opt/xor/tool.wit
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
+ENV XOR_SANDBOX_NODE=/usr/local/bin/node \
+    XOR_SANDBOX_COMPILER=/opt/xor/services/sandbox/compiler/compile.mjs \
+    XOR_SANDBOX_WIT=/opt/xor/tool.wit
+USER xor
 ENTRYPOINT ["sandbox"]

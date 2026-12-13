@@ -5,6 +5,11 @@
 //! it unchanged. Checking what the values mean is the receiving unit's job, helped by `is_uuid` for
 //! the format every id shares.
 
+mod builds;
+
+pub use builds::{
+    BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -201,6 +206,27 @@ mod tests {
         declares_its_examples::<Credential>();
         declares_its_examples::<Work>();
         declares_its_examples::<RunResult>();
+        declares_its_examples::<Build>();
+        declares_its_examples::<BuildResult>();
+        declares_its_examples::<ProjectsWithWork>();
+    }
+
+    #[test]
+    fn the_declared_limits_are_the_constants() {
+        let limit = |schema: utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+                     field: &str| {
+            serde_json::to_value(schema).unwrap()["properties"][field]["maxLength"].as_u64()
+        };
+        let as_u64 = |value: usize| u64::try_from(value).ok();
+        assert_eq!(limit(Build::schema(), "bundle"), as_u64(BUNDLE_MAX_BYTES));
+        assert_eq!(
+            limit(BuildResult::schema(), "manifest"),
+            as_u64(MANIFEST_MAX_BYTES)
+        );
+        assert_eq!(
+            limit(BuildResult::schema(), "refusal"),
+            as_u64(REFUSAL_MAX_CHARS)
+        );
     }
 
     #[test]
