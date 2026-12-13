@@ -59,7 +59,10 @@ export type Connector<N extends string, E extends Readonly<Record<string, Endpoi
   readonly [K in keyof E & string]: Endpoint<`${N}.${K}`, E[K]>;
 };
 
-/** Declares a connector. Nothing in it is read until the platform asks for the manifest. */
+/**
+ * Declares a connector. Only its endpoints' names are read now, since each needs its reference;
+ * the rest is read when the platform asks for the manifest.
+ */
 export function connector<
   const N extends string,
   const E extends Readonly<Record<string, EndpointDeclaration>>,
@@ -76,7 +79,24 @@ export function connector<
       connector: declaration,
     });
   }
-  // A record cannot carry the mapped type: each key is exactly a key of `declaration.endpoints`,
-  // holding the reference built from that key, whose id is the connector's name and that key.
-  return Object.freeze(references) as Connector<N, E>;
+  const frozen = Object.freeze(references);
+  if (!isConnectorOf(frozen, declaration)) {
+    throw `connector ${declaration.name} lost an endpoint while it was declared`;
+  }
+  return frozen;
+}
+
+/** Whether `references` holds, for each endpoint of `declaration`, the reference to it. */
+function isConnectorOf<N extends string, E extends Readonly<Record<string, EndpointDeclaration>>>(
+  references: Readonly<Record<string, Endpoint>>,
+  declaration: ConnectorDeclaration<N, E>,
+): references is Connector<N, E> & Readonly<Record<string, Endpoint>> {
+  return Object.keys(declaration.endpoints).every((name) => {
+    const reference = references[name];
+    return (
+      reference !== undefined &&
+      reference.id === `${declaration.name}.${name}` &&
+      reference.declaration === declaration.endpoints[name]
+    );
+  });
 }
