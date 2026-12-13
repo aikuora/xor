@@ -1,4 +1,5 @@
-// Takes no input, reads the account the credential belongs to, and returns its login.
+// Takes no input, reads the account the credential belongs to, and returns its login. GitHub
+// answers 401 until the tenant admin enters the credential in the console.
 import { tool } from "@aikuora/xor";
 import { z } from "zod/mini";
 
