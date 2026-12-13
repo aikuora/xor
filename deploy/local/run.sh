@@ -30,14 +30,14 @@ notes_key() {
   fi
 }
 
-# The end-to-end project's component, named after the project: its import types from the WIT, then
-# JavaScript, then a component.
+# The end-to-end project's component, named after the project: the SDK, the project's bundle with
+# the SDK's build, then a component.
 build_tool() {
-  pnpm exec jco guest-types contracts/external/tool.wit -n project -o target/e2e/types >/dev/null
-  pnpm exec tsc -p "$e2e/add-note/tsconfig.json"
+  pnpm --filter @aikuora/xor --silent run build >/dev/null
+  (cd "$e2e/add-note" && pnpm exec vite build --logLevel warn)
   mkdir -p target/e2e/tools
-  pnpm exec componentize-js target/e2e/add-note/add_note.js -w contracts/external/tool.wit -n project \
-    -d stdio random clocks http fetch-event -o "target/e2e/tools/$e2e_project.wasm" >/dev/null
+  pnpm exec componentize-js "$e2e/add-note/.xor/build/project.js" -w contracts/external/tool.wit \
+    -n project -d stdio random clocks http fetch-event -o "target/e2e/tools/$e2e_project.wasm" >/dev/null
 }
 
 # Removes unused Docker data once a week, noted in target/, so repeated builds do not fill the disk.

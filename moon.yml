@@ -65,15 +65,14 @@ tasks:
     command: 'pnpm exec vp lint --deny-warnings'
     inputs: ['**/*.ts', 'vite.config.ts', 'package.json']
 
-  # The tool's import types and the SDK's types are generated from the WIT and the project format
-  # before checking, so they cannot drift.
+  # The SDK is built first, its types generated from the WIT and the project format so they cannot
+  # drift, and the end-to-end project is checked against what it built.
   typecheck:
     script: |
-      pnpm exec jco guest-types contracts/external/tool.wit -n project -o target/e2e/types > /dev/null
-      pnpm --filter @aikuora/xor --silent run generate
+      pnpm --filter @aikuora/xor --silent run build
       pnpm exec tsc --noEmit -p tsconfig.json
-      pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
       pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
+      pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
     inputs:
       - '**/*.ts'
       - '**/tsconfig*.json'

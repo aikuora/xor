@@ -1,12 +1,13 @@
 {
   "compilerOptions": {
     "target": "es2024",
-    "module": "es2022",
+    "module": "esnext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "strict": true,
-    "types": [],
-    "outDir": "../../../../../target/e2e/add-note",
-    "rootDir": "."
+    "noEmit": true,
+    "types": ["node"]
   },
-  "files": ["add_note.ts", "../../../../../target/e2e/types/project.d.ts"]
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", ".xor"]
 }

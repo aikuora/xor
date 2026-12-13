@@ -1,0 +1,16 @@
+{
+  "name": "add-note",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The end-to-end test's project: the notes connector and the add_note tool, written with @aikuora/xor.",
+  "main": "index.ts",
+  "dependencies": {
+    "@aikuora/xor": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "vite": "8.4.2"
+  }
+}
