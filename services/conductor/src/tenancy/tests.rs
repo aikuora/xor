@@ -122,7 +122,7 @@ async fn a_project_of_another_operator_is_not_found_in_postgres() {
         .await
         .unwrap()
         .unwrap();
-    // A second operator, as a later goal will make them; inserted as the superuser.
+    // A second operator, which nothing creates yet; inserted as the superuser.
     let second = "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94";
     sqlx::query(
         "INSERT INTO operator_credential (secret_hash) VALUES (sha256(convert_to($1, 'UTF8')))",

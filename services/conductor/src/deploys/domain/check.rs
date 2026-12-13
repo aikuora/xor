@@ -1,6 +1,6 @@
 //! Reading a reported manifest into the project format: its format first, then every field, then
 //! the limits on names, counts and sizes, so a manifest cannot make the platform keep or show more
-//! than it should (attack 10 of code isolation).
+//! than it should.
 
 use serde_json::Value;
 

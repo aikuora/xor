@@ -93,7 +93,7 @@ fn line(change: &Change) -> String {
     }
 }
 
-/// The answer of `architecture/projects.md`: whether the version runs, each change that waits for
+/// What `xor deploy` prints: whether the version runs, each change that waits for
 /// a tenant admin, and a warning when the project has one tenant admin.
 pub fn answer(version: &Version) -> String {
     let number = version.number;
