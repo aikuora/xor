@@ -9,7 +9,9 @@ collaborators, through GitHub's interaction limits, renewed every 6 months.
 1. Branch from an updated `main`. A change enters `main` only through a pull request whose CI
    passed and that is up to date with `main`, by fast-forward: a maintainer pushes its exact
    commits to `main`, so they keep their author and signature. A branch that falls behind is
-   rebased on `main`, never brought up to date by merging `main` into it.
+   rebased on `main`, never brought up to date by merging `main` into it. Which checks run on a
+   pull request, on `main`, every night and on a release is in
+   [docs/checks.md](docs/checks.md#when-it-runs).
 2. Install the tools and the git hooks with the setup command of [README.md](README.md), and keep
    every check passing: `moon run repo:check`.
 3. Write each commit as a Conventional Commit of type build, chore, ci, docs, feat, fix, perf,
