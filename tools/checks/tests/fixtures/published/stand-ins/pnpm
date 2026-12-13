@@ -1,0 +1,19 @@
+#!/bin/sh
+# The registry as pnpm answers `view @aikuora/xor@<range> version --json`, with 0.1.0 and 0.2.0
+# published; any other command is refused, so the check is held to that one question.
+if [ "$#" -ne 4 ] || [ "$1" != view ] || [ "$3" != version ] || [ "$4" != --json ]; then
+  echo "stand-in pnpm: unexpected command: $*" >&2
+  exit 2
+fi
+case "$2" in
+  "@aikuora/xor@^0.1.0") echo '"0.1.0"' ;;
+  "@aikuora/xor@>=0.1.0") printf '[\n  "0.1.0",\n  "0.2.0"\n]\n' ;;
+  "@aikuora/xor@workspace:*")
+    echo '{"error":{"code":"ERR_PNPM_INVALID_PACKAGE_NAME","message":"This command only supports registry packages."}}'
+    exit 1
+    ;;
+  *)
+    echo "{\"error\":{\"code\":\"ERR_PNPM_PACKAGE_NOT_FOUND\",\"message\":\"No matching version found for $2\"}}"
+    exit 1
+    ;;
+esac

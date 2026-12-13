@@ -1,6 +1,7 @@
-//! The HTTP client a unit uses to call another `Xor` unit, and `egress` a connector's external
-//! system: one base URL the operator configures per client, and nothing else. It refuses any address outside that base, follows no redirect, uses
-//! no proxy, and refuses any answer over its size limit.
+//! The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system,
+//! and `cli` a platform or GitHub: one base URL per client, and nothing else. It refuses any
+//! address outside that base, follows no redirect, uses no proxy, and refuses any answer over its
+//! size limit.
 
 use std::time::Duration;
 
@@ -30,6 +31,9 @@ pub enum ClientError {
     InvalidAnswer(#[from] serde_json::Error),
     #[error("the exchange failed: {0}")]
     Exchange(#[from] reqwest::Error),
+    #[cfg(feature = "tls")]
+    #[error("TLS could not be set up: {0}")]
+    Tls(#[from] rustls::Error),
 }
 
 /// One request: its method, its path below the base URL, an optional bearer credential, and an
@@ -59,6 +63,29 @@ impl Answer {
     }
 }
 
+/// HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the
+/// system's certificate store, set on this client alone so no process-wide provider is installed.
+#[cfg(feature = "tls")]
+fn with_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, ClientError> {
+    use rustls_platform_verifier::BuilderVerifierExt;
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth();
+    Ok(builder.tls_backend_preconfigured(config))
+}
+
+/// Without `tls`, the client speaks plain HTTP only.
+#[cfg(not(feature = "tls"))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the `tls` build's"
+)]
+fn with_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, ClientError> {
+    Ok(builder)
+}
+
 #[derive(Debug, Clone)]
 pub struct Link {
     base: Url,
@@ -77,11 +104,13 @@ impl Link {
         if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
             return Err(ClientError::InvalidBase(base.to_owned()));
         }
-        let http = Client::builder()
-            .redirect(redirect::Policy::none())
-            .no_proxy()
-            .timeout(TIMEOUT)
-            .build()?;
+        let http = with_tls(
+            Client::builder()
+                .redirect(redirect::Policy::none())
+                .no_proxy()
+                .timeout(TIMEOUT),
+        )?
+        .build()?;
         Ok(Self {
             base: parsed,
             http,

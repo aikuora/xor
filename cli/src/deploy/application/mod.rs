@@ -39,7 +39,7 @@ pub enum DeployError {
     )]
     NoPnpm,
     #[error(
-        "pnpm install failed ({0}): pnpm refuses a Node or pnpm outside the versions package.json's engines and packageManager declare; its output is above"
+        "pnpm install failed ({0}): pnpm refuses a Node outside the range package.json's engines.node declares; its output is above"
     )]
     Install(BuildFailure),
     #[error("the build failed ({0}); its output is above")]

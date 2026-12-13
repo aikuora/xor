@@ -38,8 +38,8 @@ jobs:
           save-if: false
       - run: >-
           moon ci repo:format-check repo:clippy repo:deny repo:filesize repo:reasons
-          repo:lint-config repo:complexity repo:duplication repo:layers repo:osv repo:secrets
-          repo:test
+          repo:lint-config repo:complexity repo:duplication repo:layers repo:published repo:osv
+          repo:secrets repo:test
 
   # Containers cost the most, so the job asks moon first whether the change affects the
   # migrations' catalog or the units' tests in PostgreSQL, and sets up Rust only when it does.

@@ -64,7 +64,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
-| [cli](cli/README.md) | `cli` | `xor`: signs in, creates projects and deploys them |
+| [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects and deploys them |
 | [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors and tools in TypeScript, and the build that bundles them |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
 

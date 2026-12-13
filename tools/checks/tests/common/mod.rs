@@ -1,5 +1,6 @@
 //! Runs the `checks` binary over a temporary copy of a fixture repository root.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,10 @@ const SHARED_CONFIGURATION: [&str; 4] = [
 
 const MANIFEST: &str = "Cargo.toml";
 const WORKSPACE_LINTS_HEADER: &str = "[workspace.lints";
+
+// A check that asks a service over the network runs its client from the PATH; the programs in
+// this folder of a check's fixtures answer in the service's place, ahead of the real ones.
+const STAND_INS: &str = "stand-ins";
 
 const EXIT_PASSED: i32 = 0;
 const EXIT_VIOLATIONS: i32 = 1;
@@ -134,14 +139,32 @@ impl fmt::Display for CheckRun {
 
 fn run_check(check: &str, case: &str) -> Result<CheckRun> {
     let copy = FixtureCopy::create(check, case)?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_checks"));
     // Started from outside the fixture, since the binary must judge `<root>` from anywhere.
-    let output = Command::new(env!("CARGO_BIN_EXE_checks"))
+    command
         .arg(check)
         .arg(&copy.root)
-        .current_dir(std::env::temp_dir())
+        .current_dir(std::env::temp_dir());
+    let stand_ins = fixtures(check).join(STAND_INS);
+    if stand_ins.is_dir() {
+        command.env("PATH", path_with_first(&stand_ins)?);
+    }
+    let output = command
         .output()
         .with_context(|| format!("starting `checks {check}` on fixture `{case}`"))?;
     Ok(CheckRun::from_output(&output))
+}
+
+fn fixtures(check: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(check)
+}
+
+fn path_with_first(folder: &Path) -> Result<OsString> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path));
+    std::env::join_paths(folders).context("putting the stand-ins on the PATH")
 }
 
 fn repository_root() -> PathBuf {
@@ -154,10 +177,7 @@ struct FixtureCopy {
 
 impl FixtureCopy {
     fn create(check: &str, case: &str) -> Result<Self> {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(check)
-            .join(case);
+        let source = fixtures(check).join(case);
         ensure!(
             source.is_dir(),
             "fixture {} does not exist",

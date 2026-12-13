@@ -47,6 +47,17 @@ where
     command_output(Command::new(program).args(args).current_dir(folder), &name)
 }
 
+/// Runs `tool` as the `PATH` finds it, from the repository this crate belongs to, so proto's shim
+/// runs the version `.prototools` pins whatever root is judged. Unlike [`pinned`], a program put
+/// ahead on the `PATH` replaces it, as a stand-in for a service the tool asks over the network.
+pub fn run_on_path<I, S>(tool: &str, args: I) -> Result<Output, CheckError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run(Path::new(tool), args, Path::new(REPOSITORY))
+}
+
 /// The last lines of a failed tool's output, enough to see why it failed.
 pub fn failure_detail(output: &Output) -> String {
     const SHOWN_LINES: usize = 20;

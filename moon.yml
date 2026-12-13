@@ -132,6 +132,13 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', 'cli/**/*.rs', '@group(checks)']
 
+  # Every example's own version, and a range of `@aikuora/xor` that a published version satisfies,
+  # so a builder's copy installs; it asks the registry, so it needs the network.
+  published:
+    command: 'target/tools/bin/checks published .'
+    deps: ['~:build-checks']
+    inputs: ['examples/*/xor/package.json', '@group(checks)']
+
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL, named `..._in_postgres`, need containers and run apart. The
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
@@ -261,6 +268,7 @@ tasks:
       - '~:complexity'
       - '~:duplication'
       - '~:layers'
+      - '~:published'
       - '~:osv'
       - '~:secrets'
       - '~:links'

@@ -1,11 +1,16 @@
 # cli
 
-`xor`, the command line a builder signs in, creates projects and deploys them with. It serves
-flow 2, deploying a project, through the platform listener's operation and deploy APIs
-(`contracts/external/operation.openapi.json`, `contracts/external/deploy.openapi.json`).
+`xor`, the command line a builder starts a project from a template, signs in, creates projects and
+deploys them with. It serves flow 2, deploying a project, through the platform listener's operation
+and deploy APIs (`contracts/external/operation.openapi.json`,
+`contracts/external/deploy.openapi.json`), and GitHub's archive of `main` of `aikuora/xor` for the
+templates.
 
 | Command | What it does |
 |---|---|
+| `xor init [<folder>]` | Creates `xor/` in the current folder, or in the folder, which it makes if missing, from the default template, `starter`; refuses a folder that already has `xor/`; prints each file created and the next commands |
+| `xor init --template` (`-T`) | Lists the templates, one line each with its name and the feature its `package.json` `description` names, to pick one with the arrow keys at a terminal; elsewhere it only prints the list and writes nothing |
+| `xor init -T <name>` | Copies that template without asking |
 | `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, and makes that platform the one later commands use |
 | `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
 | `xor projects create <name> --oidc <issuer>...` | Creates the project, prints its id and its first tenant admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
@@ -20,6 +25,10 @@ builds it as `target/debug/xor`.
 ```mermaid
 flowchart LR
   main["main: arguments, one command"]
+  templates["templates: init"]
+  archive["archive adapter: link, flate2 and tar"]
+  choose["choose adapter: dialoguer"]
+  folder["folder adapter: files"]
   session["session: login, logout, session"]
   projects["projects: create, project_id"]
   deploy["deploy: deploy, answer"]
@@ -28,6 +37,10 @@ flowchart LR
   prompt["prompt adapter: stdin or dialoguer"]
   api["API adapters: link"]
   pnpm["pnpm adapter"]
+  main --> templates
+  templates --> archive
+  templates --> choose
+  templates --> folder
   main --> session
   main --> projects
   main --> deploy
@@ -39,6 +52,18 @@ flowchart LR
   deploy --> pnpm
   deploy -- "the project's id" --> projects
 ```
+
+**templates** copies an example of `examples/` on `main` of `aikuora/xor` into a new `xor/`. It
+refuses a folder whose `xor/` exists before downloading anything, and creates `xor/` so that one
+appearing meanwhile is still refused, removing it again if a file cannot be written. The archive
+adapter gets `https://codeload.github.com/aikuora/xor/tar.gz/refs/heads/main` once per command,
+refusing more than 32 MiB downloaded, 128 MiB unpacked or 5,000 entries, and reads it in memory:
+each `examples/<name>/xor/` with a `package.json` is a template, of which only regular files whose
+path holds plain names without control characters are kept, so nothing is ever written outside
+`xor/` and no path printed can draw on the terminal. `-T` asks only when
+standard input and standard error are a terminal, with dialoguer's list. Interface: `init`,
+`Pick`, `Outcome`, `TemplateName`, `created`, `list`, and the adapters `GitHubArchive`,
+`TerminalChoose` and `LocalFolder`.
 
 **session** keeps only secrets in the system's keychain: one entry per platform, of the service
 `xor:<host[:port]>` and the account `operator`, holding its operator credential, so each platform
@@ -57,7 +82,7 @@ once. Interface: `create`, `project_id`, `NewProject`, the `Files` port and the 
 
 **deploy** checks that the folder holds a `package.json`, finds the project's id, checks that pnpm
 is installed and runs `pnpm install --config.engine-strict=true`, so pnpm refuses a Node outside
-`engines.node` and fetches the pnpm of `packageManager`, then `pnpm exec vite build`; pnpm's output
+`engines.node`, then `pnpm exec vite build`, with the builder's own pnpm; pnpm's output
 is shown as it runs, and a failure adds one line saying what failed. It reads
 `.xor/build/project.js`, refuses one over 8 MiB, gets a deploy credential with the operator
 credential, uploads the bundle, and reads the version every second, up to 600 times, until it runs
@@ -73,7 +98,9 @@ It reads the operation and deploy APIs; it owns none.
 
 ## Tests
 
-`cargo nextest run -p cli`: the use cases with in-memory keychains, choices, files and platforms;
+`cargo nextest run -p cli`: the use cases with in-memory keychains, choices, files, platforms,
+templates and folders; the archive adapter against a stand-in serving archives built in the test
+(unsafe paths, links, limits, another answer); the folder adapter in a scratch folder;
 the configuration folder in a scratch folder; the keychain entries' names; the
 answer's text and `project.json`; the wire types against the documents' examples; the API adapters
 against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`

@@ -1,8 +1,8 @@
 # link
 
-The HTTP client a unit uses to call another `Xor` unit, and `egress` a connector's external system:
-each client reaches one base URL the operator configures, and nothing else. It serves flow 1, the
-governed write.
+The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system, and
+`cli` a platform or GitHub: each client reaches one base URL, which the operator configures for a
+unit, and nothing else. It serves flow 1, the governed write, and flow 2, deploying a project.
 
 ## How it works
 
@@ -16,6 +16,11 @@ flowchart LR
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
+It speaks plain HTTP unless built with its `tls` feature, which only `cli` turns on: then it speaks
+HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the operating
+system's certificate store, set on each client so nothing is installed for the whole process. A
+build of the whole workspace, as the tests are, unifies features, so the units' tests build with
+`tls` while their images do not.
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
 path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit

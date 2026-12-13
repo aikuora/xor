@@ -1,11 +1,13 @@
-//! `xor`, the command line a builder signs in, creates projects and deploys them with. Its modules
-//! are `session`, `projects` and `deploy`; this file reads the arguments and runs one command.
+//! `xor`, the command line a builder starts, signs in, creates and deploys projects with. Its
+//! modules are `templates`, `session`, `projects` and `deploy`; this file reads the arguments and
+//! runs one command.
 
 mod commands;
 mod deploy;
 mod platform;
 mod projects;
 mod session;
+mod templates;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -23,6 +25,20 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Creates `xor/` in the current folder, or in FOLDER, from a template on `main` of
+    /// `aikuora/xor`: the default one, or the one `--template` names or lets you pick.
+    Init {
+        folder: Option<PathBuf>,
+        /// The template to copy. Without a name, it lists the templates to pick one with the
+        /// arrow keys at a terminal, and elsewhere only prints them. The word after `-T` is a
+        /// template's name, so FOLDER goes before it.
+        #[arg(short = 'T', long, value_name = "NAME", num_args = 0..=1)]
+        #[expect(
+            clippy::option_option,
+            reason = "clap tells `-T` alone from `-T NAME` this way"
+        )]
+        template: Option<Option<String>>,
+    },
     /// Keeps a platform's operator credential in the system's keychain and makes it the platform
     /// later commands use. The credential comes from standard input, or a hidden prompt.
     Login {
@@ -73,6 +89,15 @@ enum ProjectsCommand {
 async fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let outcome = match arguments.command {
+        Command::Init { folder, template } => {
+            let folder = folder.unwrap_or_else(|| PathBuf::from("."));
+            let template = match &template {
+                None => commands::Requested::Default,
+                Some(None) => commands::Requested::Ask,
+                Some(Some(name)) => commands::Requested::Named(name),
+            };
+            commands::init(&folder, template).await
+        }
         Command::Login { operator } => commands::login(&operator),
         Command::Logout { operator } => commands::logout(&operator),
         Command::Projects {

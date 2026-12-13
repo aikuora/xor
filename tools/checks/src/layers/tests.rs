@@ -107,7 +107,7 @@ fn the_command_lines_modules_have_layers_too() {
 
 #[test]
 fn the_command_lines_io_is_out_of_a_domains_reach() {
-    let code = "use link::Link;\nuse keyring_core::Entry;\nuse dialoguer::Password;\nfn f() { std::io::stdin(); std::env::var(\"X\"); }\n";
+    let code = "use link::Link;\nuse keyring_core::Entry;\nuse dialoguer::Password;\nfn f() { std::io::stdin(); std::env::var(\"X\"); }\nuse flate2::read::GzDecoder;\nuse tar::Archive;\n";
     assert_eq!(
         rules("cli/src/runs/domain/mod.rs", code),
         [
@@ -116,6 +116,8 @@ fn the_command_lines_io_is_out_of_a_domains_reach() {
             "3: `domain` does I/O through `dialoguer::Password`",
             "4: `domain` does I/O through `std::io::stdin`",
             "4: `domain` does I/O through `std::env::var`",
+            "5: `domain` does I/O through `flate2::read::GzDecoder`",
+            "6: `domain` does I/O through `tar::Archive`",
         ]
     );
 }

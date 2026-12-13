@@ -1,6 +1,5 @@
 //! pnpm in the project's folder, its output shown to the builder as it runs. `pnpm install` gets
-//! `--config.engine-strict=true`, so pnpm refuses a Node outside the project's `engines.node`; it
-//! fetches the pnpm version of `packageManager` on its own.
+//! `--config.engine-strict=true`, so pnpm refuses a Node outside the project's `engines.node`.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
