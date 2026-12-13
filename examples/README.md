@@ -15,12 +15,13 @@ names its entry file as `main`, the Node range and pnpm version it runs with, an
 with Vite, which `xor deploy` runs, and its `description` says the feature the example shows.
 
 An example is never tagged, released or published. Its `package.json` carries its own `version`,
-raised when the example gains or loses something, and names only published versions of
-`@aikuora/xor`, so a copied example always installs. In this repository, `pnpm-workspace.yaml`
-overrides `@aikuora/xor` with `workspace:*`, so each example builds with the SDK of the same commit
-while its `package.json` keeps the published range.
+raised when the example gains or loses something, and names the range of `@aikuora/xor` it is
+written for, `^0.1.0`. No version of `@aikuora/xor` is published yet, so until one is, a copied
+example installs only with the override below. In this repository, `pnpm-workspace.yaml` overrides
+`@aikuora/xor` with `workspace:*`, so each example builds with the SDK of the same commit while its
+`package.json` keeps its range.
 
-Before `@aikuora/xor` is published, a builder tries an example with the same kind of override in
+Until `@aikuora/xor` is published, a builder tries an example with the same kind of override in
 their own repository, pointing to this repository's SDK after `pnpm --filter @aikuora/xor run
 build`, without editing the copied files: a `pnpm-workspace.yaml` beside `xor/` with
 
