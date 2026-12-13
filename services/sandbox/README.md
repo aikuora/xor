@@ -72,8 +72,9 @@ Interface: `supervise`, `Ports`, and the adapters `ConductorIndex` and `Processe
 
 **builds** owns nothing persistent either. Asking for the next build changes nothing in
 `conductor`, so a build whose process stopped before reporting is handed out again. The compiler
-runs `compiler/compile.mjs` with ComponentizeJS in a process of its own per build, in an empty
-folder that holds only the bundle, with an empty environment, and kills it past 120 seconds. The
+runs `compiler/compile.mjs` with ComponentizeJS in a process group of its own per build, in an
+empty folder that holds only the bundle, with an empty environment, and kills the whole group past
+120 seconds, the process ComponentizeJS starts to run the bundle included. The
 bundle's top-level code runs while it compiles, inside ComponentizeJS's WebAssembly sandbox, which
 has no sockets and sees only the generated sources; the folder and the environment leave it nothing
 else to read. The reader calls `manifest` twice, each time in a fresh Wasmtime store and
@@ -95,7 +96,7 @@ Implements the host side of the [tool interface](../../contracts/external/tool.w
 ## Sensitive zones
 
 Code isolation, whose attack list is `security/code-isolation.md` in the system's direction
-repository. A build has limits on time, memory and work; a run has no time or memory limit yet.
+repository. A build has limits on time and memory; a run has no time or memory limit yet.
 
 ## Use cases
 

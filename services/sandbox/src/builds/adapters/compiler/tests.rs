@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use super::*;
 
-/// A stand-in for `compile.mjs` that records what the compiler gives it, or sleeps when asked.
+/// A stand-in for `compile.mjs` that records what the compiler gives it, or, when asked, starts a
+/// process of its own that sleeps, as `ComponentizeJS` starts the one that runs the bundle, writes
+/// its id beside the script, and sleeps too.
 const SCRIPT: &str = r#"wit=$1; folder=$2
-if grep -q sleep "$folder/project.js"; then sleep 30; fi
+if grep -q sleep "$folder/project.js"; then sleep 30 & echo $! > "$0.pid"; sleep 30; fi
 seen=$(pwd; ls -A "$folder"; env)
 printf '%s\n' "$seen" > "$folder/project.wasm""#;
 
@@ -84,6 +86,19 @@ async fn a_build_past_its_limit_is_stopped() {
         .compile(&build("9f3a2e74-5b1c-4d8a-9c2f-3e4d5f6a7b82", "sleep"))
         .await;
     assert_eq!(refused, Err("it ran past 0 seconds".to_owned()));
+    let started = std::fs::read_to_string(format!("{}.pid", script.display())).unwrap();
+    let alive = || {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", started.trim()])
+            .status()
+            .unwrap()
+            .success()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while alive() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "the compiler's own process outlived the limit");
 }
 
 #[tokio::test]

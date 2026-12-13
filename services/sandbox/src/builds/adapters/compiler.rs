@@ -2,6 +2,8 @@
 //! each build, in an empty folder that holds only the bundle, with an empty environment and a time
 //! limit. The bundle's code runs while it compiles, inside `ComponentizeJS`'s own WebAssembly
 //! sandbox, which has no sockets; the folder and the environment leave it nothing else to read.
+//! The compiler runs in a process group of its own, and past the limit the whole group is killed:
+//! `ComponentizeJS` runs the bundle's code in a process Node starts, which outlives Node otherwise.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -41,13 +43,16 @@ impl NodeCompiler {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| "the compiler could not start".to_owned())?;
+        let mut group = Group(child.id());
         let output = tokio::time::timeout(self.limit, child.wait_with_output())
             .await
             .map_err(|_| format!("it ran past {} seconds", self.limit.as_secs()))?
             .map_err(|_| "the compiler stopped".to_owned())?;
+        group.0 = None;
         if !output.status.success() {
             let errors = String::from_utf8_lossy(&output.stderr);
             return Err(errors.trim().chars().take(REASON_MAX_CHARS).collect());
@@ -55,6 +60,24 @@ impl NodeCompiler {
         tokio::fs::read(folder.join(COMPONENT))
             .await
             .map_err(|_| "the compiler wrote no component".to_owned())
+    }
+}
+
+/// The compiler's process group, killed whole when dropped while it may still run.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(leader) = self.0 {
+            // std has no call to signal a group, and the image has no `kill` program: the shell's
+            // own `kill` sends it.
+            let _ = std::process::Command::new("/bin/sh")
+                .args(["-c", "kill -s KILL -- \"-$1\"", "sh", &leader.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 
