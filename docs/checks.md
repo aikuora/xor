@@ -16,7 +16,7 @@ what its row says.
 | `lint-config` | lint configuration below the root, or a crate that does not inherit the workspace's lints |
 | `complexity` | a function with a cyclomatic complexity over 10 (lizard) |
 | `duplication` | a duplicated block over 50 tokens (jscpd) |
-| `catalog` | a table of a unit's migrations without project or organization isolation, or a record that can be changed |
+| `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed, or a function with its owner's rights other than the erasure function and a work function that returns only project ids, read by a role that sees only the columns it names, and called only by the application role |
 | `layers` | in a unit's module, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
 | `osv` | a known vulnerability in a lockfile |
 | `secrets` | a secret anywhere in the history (betterleaks) |

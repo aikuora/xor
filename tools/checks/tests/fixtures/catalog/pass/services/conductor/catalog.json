@@ -10,5 +10,13 @@
   "entry_time_column": "recorded_at",
   "erasure_function": "erase_record_content",
   "project_setting": "xor.project_id",
-  "org_setting": "xor.org_id"
+  "org_setting": "xor.org_id",
+  "work_function": {
+    "name": "projects_with_work",
+    "owner": "xor_work",
+    "columns": [
+      "project_id",
+      "body"
+    ]
+  }
 }

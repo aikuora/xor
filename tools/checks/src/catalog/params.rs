@@ -29,6 +29,22 @@ pub struct Params {
     /// The settings the row-level security policies read the current project and organization from.
     pub project_setting: String,
     pub org_setting: String,
+    /// The function that tells which projects have work waiting, when the unit has one.
+    #[serde(default)]
+    pub work_function: Option<WorkFunction>,
+}
+
+/// A function that runs with its owner's rights across every project, so it must stay narrow:
+/// it returns only project ids, its owner reads only the columns it names, and only the
+/// application role calls it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkFunction {
+    pub name: String,
+    /// The role that owns it, through whose own policies it reads.
+    pub owner: String,
+    /// The only columns its owner may read, and only read.
+    pub columns: Vec<String>,
 }
 
 impl Params {
@@ -53,9 +69,15 @@ impl Params {
             .restricted_tables
             .iter()
             .flat_map(|(table, role)| [table, role]);
+        let work = self.work_function.iter().flat_map(|function| {
+            [&function.name, &function.owner]
+                .into_iter()
+                .chain(&function.columns)
+        });
         if let Some(name) = identifiers
             .into_iter()
             .chain(restricted)
+            .chain(work)
             .find(|name| !is_identifier(name))
         {
             return Err(format!("`{name}` is not a plain identifier"));
@@ -88,6 +110,7 @@ impl Params {
         ]
         .into_iter()
         .chain(self.restricted_tables.values())
+        .chain(self.work_function.iter().map(|function| &function.owner))
         .map(String::as_str)
         .collect();
         roles.sort_unstable();

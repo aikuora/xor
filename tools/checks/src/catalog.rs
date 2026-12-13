@@ -4,6 +4,7 @@
 //! read and the forbidden statements are tried.
 
 mod database;
+mod functions;
 mod inspect;
 mod params;
 mod probes;
@@ -62,6 +63,7 @@ async fn judge(unit: &Unit) -> Result<Vec<Violation>, CheckError> {
         .await?;
     let location = format!("services/{}/migrations", unit.name);
     let mut found = inspect::run(&database, &unit.params).await?;
+    found.extend(functions::run(&database, &unit.params).await?);
     found.extend(probes::run(&database, &unit.params).await?);
     Ok(found
         .into_iter()

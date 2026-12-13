@@ -1,0 +1,1 @@
+GRANT EXECUTE ON FUNCTION projects_with_work() TO PUBLIC;
