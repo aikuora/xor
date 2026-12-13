@@ -1,6 +1,6 @@
 //! Components written by hand in the WebAssembly text format, each with a `manifest` export that
 //! behaves as one attack on the build: it loops, exhausts memory, reaches the connector or keeps
-//! state to answer differently the second time.
+//! state that must not reach the second read.
 
 use super::*;
 

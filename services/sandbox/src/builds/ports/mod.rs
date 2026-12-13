@@ -30,8 +30,8 @@ pub trait Compiler: Send + Sync {
 
 /// Reads a component's manifest with nothing granted, within the build's limits.
 pub trait ManifestReader: Send + Sync {
-    /// Calls the component's `manifest` export twice in one fresh instance; each read gives the
-    /// manifest or why the component stopped, and loading fails with a reason.
+    /// Calls the component's `manifest` export twice, each time in a fresh store and instance; each
+    /// read gives the manifest or why the component stopped, and loading fails with a reason.
     fn read_twice(
         &self,
         component: Vec<u8>,
