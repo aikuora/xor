@@ -57,6 +57,10 @@ jobs:
           shared-key: rust
           save-if: false
       - run: pnpm install --frozen-lockfile
+      # Ubuntu 24.04 forbids unprivileged user namespaces through AppArmor, and Chrome's sandbox,
+      # which renders the diagrams repo:diagrams compiles, needs one. The runner is thrown away
+      # after the job, so lifting the restriction here touches nothing else.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # repo:check runs every check and every test in containers, the attack tests among them;
       # repo:e2e adds the end-to-end tests. moon skips a task marked runInCI: false, as repo:check
       # is so `moon ci` never runs everything, whenever CI is set, so this step unsets it.
