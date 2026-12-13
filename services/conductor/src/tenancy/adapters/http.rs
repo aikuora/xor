@@ -1,0 +1,155 @@
+//! The operation API: what an operator asks of the platform, with the credential `conductor
+//! install` made: projects, and the credentials that let a builder deploy one.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::http::{PlatformError, bearer, internal, platform_error};
+use crate::ids::ProjectId;
+use crate::platform::Platform;
+
+use super::super::application::{TenancyError, create_project, issue_deploy_credential};
+use super::super::domain::invitation_path;
+
+/// A project to make: its name and the identity providers it trusts to sign its people in.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = NewProject, examples(json!({"name": "acme-notes", "oidc": ["https://accounts.acme.example"]})))]
+pub struct NewProjectBody {
+    #[schema(min_length = 1, max_length = 64)]
+    pub name: String,
+    /// The OIDC issuers the project trusts, each an `https://` URL.
+    #[schema(min_items = 1, max_items = 8)]
+    pub oidc: Vec<String>,
+}
+
+/// A project just made, and the path of its first tenant admin's invitation, below the platform's
+/// address; the invitation is shown only now.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Project, examples(json!({
+    "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+    "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+})))]
+pub struct ProjectBody {
+    #[schema(format = "uuid")]
+    pub id: String,
+    pub invitation: String,
+}
+
+/// A credential that lets a builder deploy one project until it expires, shown only now.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DeployCredential, examples(json!({
+    "credential": "11111111-2222-4333-8444-555555555555",
+    "expires_at": "2026-12-12T23:00:00Z"
+})))]
+pub struct DeployCredentialBody {
+    pub credential: String,
+    #[schema(format = "date-time")]
+    pub expires_at: String,
+}
+
+pub fn router() -> OpenApiRouter<Platform> {
+    OpenApiRouter::new()
+        .routes(routes!(create_handler))
+        .routes(routes!(credential_handler))
+}
+
+fn refusal(error: &TenancyError) -> Response {
+    match error {
+        TenancyError::Unauthorized => {
+            platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential")
+        }
+        TenancyError::NotFound => platform_error(StatusCode::NOT_FOUND, "no such project"),
+        TenancyError::Invalid(reason) => platform_error(StatusCode::BAD_REQUEST, reason.clone()),
+        TenancyError::Store(_) => internal(),
+    }
+}
+
+/// Makes a project for the operator, with the invitation of its first tenant admin.
+#[utoipa::path(
+    post,
+    path = "/v1/projects",
+    operation_id = "createProject",
+    security(("operator" = [])),
+    request_body = NewProjectBody,
+    responses(
+        (status = 201, description = "Made.", body = ProjectBody),
+        (status = 400, description = "The name or an identity provider is not valid.", body = PlatformError),
+        (status = 401, description = "No valid operator credential.", body = PlatformError),
+    ),
+)]
+async fn create_handler(
+    State(platform): State<Platform>,
+    headers: HeaderMap,
+    Json(body): Json<NewProjectBody>,
+) -> Response {
+    let secret = bearer(&headers).unwrap_or_default();
+    match create_project(&platform.tenancy, secret, &body.name, &body.oidc).await {
+        Ok(created) => (
+            StatusCode::CREATED,
+            Json(ProjectBody {
+                id: created.project.to_string(),
+                invitation: invitation_path(&created.invitation_token),
+            }),
+        )
+            .into_response(),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// Makes a credential that lets a builder deploy the project for an hour.
+#[utoipa::path(
+    post,
+    path = "/v1/projects/{project}/deploy-credentials",
+    operation_id = "createDeployCredential",
+    security(("operator" = [])),
+    params(("project" = String, Path, format = "uuid")),
+    responses(
+        (status = 201, description = "Made; it expires in an hour.", body = DeployCredentialBody),
+        (status = 401, description = "No valid operator credential.", body = PlatformError),
+        (status = 404, description = "No such project of this operator.", body = PlatformError),
+    ),
+)]
+async fn credential_handler(
+    State(platform): State<Platform>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Response {
+    let secret = bearer(&headers).unwrap_or_default();
+    let Ok(project) = ProjectId::parse(&project) else {
+        return refusal(&TenancyError::NotFound);
+    };
+    match issue_deploy_credential(&platform.tenancy, secret, &project).await {
+        Ok(credential) => (
+            StatusCode::CREATED,
+            Json(DeployCredentialBody {
+                credential: credential.secret,
+                expires_at: credential.expires_at,
+            }),
+        )
+            .into_response(),
+        Err(error) => refusal(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::http::contract::round_trips;
+
+    use super::{DeployCredentialBody, NewProjectBody, ProjectBody};
+
+    const OPERATION: &str = "external/operation.openapi.json";
+
+    #[test]
+    fn its_bodies_match_the_operation_contract() {
+        round_trips::<NewProjectBody>(OPERATION, "NewProject");
+        round_trips::<ProjectBody>(OPERATION, "Project");
+        round_trips::<DeployCredentialBody>(OPERATION, "DeployCredential");
+    }
+}

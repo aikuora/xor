@@ -1,0 +1,227 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Operation API",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects, and the credentials that let a builder deploy one for an hour.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/projects": {
+      "post": {
+        "summary": "Makes a project for the operator, with the invitation of its first tenant admin.",
+        "operationId": "createProject",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name or an identity provider is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/deploy-credentials": {
+      "post": {
+        "summary": "Makes a credential that lets a builder deploy the project for an hour.",
+        "operationId": "createDeployCredential",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Made; it expires in an hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployCredential"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DeployCredential": {
+        "type": "object",
+        "description": "A credential that lets a builder deploy one project until it expires, shown only now.",
+        "required": [
+          "credential",
+          "expires_at"
+        ],
+        "properties": {
+          "credential": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "examples": [
+          {
+            "credential": "11111111-2222-4333-8444-555555555555",
+            "expires_at": "2026-12-12T23:00:00Z"
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "What went wrong, in the platform API's own words.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "error": "the approval was already answered"
+          }
+        ]
+      },
+      "NewProject": {
+        "type": "object",
+        "description": "A project to make: its name and the identity providers it trusts to sign its people in.",
+        "required": [
+          "name",
+          "oidc"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "oidc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The OIDC issuers the project trusts, each an `https://` URL.",
+            "maxItems": 8,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "acme-notes",
+            "oidc": [
+              "https://accounts.acme.example"
+            ]
+          }
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "description": "A project just made, and the path of its first tenant admin's invitation, below the platform's\naddress; the invitation is shown only now.",
+        "required": [
+          "id",
+          "invitation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitation": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "operator": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

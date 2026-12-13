@@ -2,7 +2,8 @@
 # The governed chain on this machine, in Docker: the platform's compose.yaml with the end-to-end
 # fixture's overlay, under a Compose project named after this worktree.
 #
-#   run.sh up       builds the tool, then builds and starts everything
+#   run.sh up       builds the tool, then builds and starts everything, and prints the operator's
+#                   credential the first time
 #   run.sh ports    prints `platform=<port>`, `notes=<port>` and `postgres=<port>`
 #   run.sh down     stops and removes everything, volumes included
 #
@@ -65,9 +66,11 @@ case "${1:-}" in
     build_tool
     prune
     compose up --build --detach --wait --wait-timeout 600
-    # The migrations and the seed have done their work; their stopped containers would only make
-    # the project look half up.
-    compose rm --force conductor-migrate seed >/dev/null
+    # The operator's credential, printed by the install only at first start.
+    compose logs --no-log-prefix conductor-install
+    # The migrations, the install and the seed have done their work; their stopped containers
+    # would only make the project look half up.
+    compose rm --force conductor-migrate conductor-install seed >/dev/null
     ;;
   ports)
     platform=$(port conductor 8080)

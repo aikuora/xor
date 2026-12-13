@@ -5,12 +5,14 @@ use sqlx::PgPool;
 use crate::governance::PgGovernance;
 use crate::record::PgRecord;
 use crate::runs::PgRuns;
+use crate::tenancy::PgTenancy;
 
 #[derive(Clone)]
 pub struct Platform {
     pub governance: PgGovernance,
     pub runs: PgRuns,
     pub record: PgRecord,
+    pub tenancy: PgTenancy,
 }
 
 impl Platform {
@@ -19,6 +21,7 @@ impl Platform {
             governance: PgGovernance::new(pool.clone()),
             runs: PgRuns::new(pool.clone()),
             record: PgRecord::new(pool.clone()),
+            tenancy: PgTenancy::new(pool.clone()),
         }
     }
 }

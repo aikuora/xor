@@ -49,6 +49,21 @@ impl Served {
         values: &[&str],
         body: Option<&Value>,
     ) -> Result<Answer, String> {
+        self.call_as(operation, values, None, body).await
+    }
+
+    /// Calls `operation` as `call` does, with `bearer` as its `Authorization: Bearer` credential.
+    ///
+    /// # Errors
+    ///
+    /// When the call fails, or its contract does not declare the answer.
+    pub async fn call_as(
+        &self,
+        operation: &Operation<'_>,
+        values: &[&str],
+        bearer: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<Answer, String> {
         let path = fill(operation.path, values);
         let body = body
             .map(serde_json::to_vec)
@@ -57,7 +72,7 @@ impl Served {
         let outgoing = Outgoing {
             method: operation.method,
             path: &path,
-            bearer: None,
+            bearer,
             body,
         };
         let answer = self

@@ -1,5 +1,5 @@
-# The platform on one machine: PostgreSQL with conductor's roles, conductor's migrations, and the
-# four units. `moon run local:up` starts it with the end-to-end fixture's overlay, under a Compose
+# The platform on one machine: PostgreSQL with conductor's roles, conductor's migrations and
+# install, and the four units. `moon run local:up` starts it with the end-to-end fixture's overlay, under a Compose
 # project named after the worktree, and Docker picks every published host port, so two worktrees
 # never collide. Only the platform listener and PostgreSQL are published, on 127.0.0.1 only.
 
@@ -27,13 +27,23 @@ services:
       postgres: { condition: service_healthy }
     restart: "no"
 
+  # Makes the operator's credential at first start and prints it, the only time it is shown.
+  conductor-install:
+    build: { context: ., target: conductor }
+    command: ["install"]
+    environment:
+      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+    depends_on:
+      conductor-migrate: { condition: service_completed_successfully }
+    restart: "no"
+
   conductor:
     build: { context: ., target: conductor }
     command: ["serve"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
     depends_on:
-      conductor-migrate: { condition: service_completed_successfully }
+      conductor-install: { condition: service_completed_successfully }
     ports:
       - "127.0.0.1::8080"
 

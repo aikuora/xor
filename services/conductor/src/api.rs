@@ -1,11 +1,39 @@
 //! The APIs conductor serves and the `OpenAPI` document of each, built from its routes' own
 //! declarations, so a document cannot differ from the code that answers it.
 
-use utoipa::OpenApi;
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{governance, record, runs};
+use crate::{governance, record, runs, tenancy};
+
+/// Declares the bearer credential a document's operations name in their `security`.
+struct Bearer(&'static str);
+
+/// The operator's credential, which `conductor install` made.
+const OPERATOR: Bearer = Bearer("operator");
+
+impl Modify for Bearer {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            self.0,
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Operation API",
+        version = "0.1.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects, and the credentials that let a builder deploy one for an hour."
+    ),
+    modifiers(&OPERATOR)
+)]
+struct OperationDocument;
 
 #[derive(OpenApi)]
 #[openapi(info(
@@ -36,6 +64,11 @@ pub fn platform() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(PlatformDocument::openapi())
         .merge(governance::platform_router())
         .merge(runs::platform_router())
+}
+
+/// The operation API, for operators: `contracts/external/operation.openapi.json`.
+pub fn operation() -> OpenApiRouter<Platform> {
+    OpenApiRouter::with_openapi(OperationDocument::openapi()).merge(tenancy::operation_router())
 }
 
 /// The work API, for `sandbox`: `contracts/internal/work.openapi.json`.

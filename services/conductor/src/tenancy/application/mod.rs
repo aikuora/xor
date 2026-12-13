@@ -1,0 +1,60 @@
+//! Tenancy's use cases: making the first operator, making a project, and giving a builder an hour
+//! to deploy it.
+
+use crate::database::StoreError;
+use crate::ids::{OperatorId, ProjectId};
+
+use super::domain::{DEPLOY_CREDENTIAL_SECONDS, NewProject};
+use super::ports::{Created, DeployCredential, TenancyStore};
+
+#[derive(Debug, thiserror::Error)]
+pub enum TenancyError {
+    #[error("no valid operator credential")]
+    Unauthorized,
+    #[error("no such project")]
+    NotFound,
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// The first operator's credential, made at first start and shown only then; `None` once it exists.
+pub async fn install(store: &impl TenancyStore) -> Result<Option<String>, StoreError> {
+    store.make_first_operator().await
+}
+
+async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId, TenancyError> {
+    store
+        .operator(secret)
+        .await?
+        .ok_or(TenancyError::Unauthorized)
+}
+
+/// Makes a project for the operator whose credential `secret` is.
+pub async fn create_project(
+    store: &impl TenancyStore,
+    secret: &str,
+    name: &str,
+    issuers: &[String],
+) -> Result<Created, TenancyError> {
+    let operator = operator(store, secret).await?;
+    let project = NewProject::parse(name, issuers).map_err(TenancyError::Invalid)?;
+    Ok(store.create_project(&operator, &project).await?)
+}
+
+/// A deploy credential of `project`, for the operator who made it; another operator's project is
+/// not found.
+pub async fn issue_deploy_credential(
+    store: &impl TenancyStore,
+    secret: &str,
+    project: &ProjectId,
+) -> Result<DeployCredential, TenancyError> {
+    let operator = operator(store, secret).await?;
+    if !store.made_by(project, &operator).await? {
+        return Err(TenancyError::NotFound);
+    }
+    Ok(store
+        .make_deploy_credential(project, DEPLOY_CREDENTIAL_SECONDS)
+        .await?)
+}

@@ -1,12 +1,16 @@
 # conductor
 
 The decider: it governs tool calls, hands each approved run to `sandbox` once, and records every
-external call before `egress` sends it. It serves flow 1, the governed write.
+external call before `egress` sends it. It also makes the operator's projects and the credentials
+that let a builder deploy one. It serves flow 1, the governed write, and the start of flow 2, the
+deploy.
 
 ## How it works
 
 `conductor migrate` runs the embedded migrations as the role that owns the tables. `conductor
-serve` serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by default) and
+install`, connected as the application role, makes the operator's credential at first start and
+prints it, the only time it is shown; Compose runs it after the migrations. `conductor serve`
+serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by default) and
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
 connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
 bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
@@ -22,6 +26,7 @@ flowchart LR
   governance -- "record the approval" --> record
   runs -- "record how a run ended" --> record
   record -- "is this the running run's call?" --> runs
+  tenancy["tenancy: operator, projects, deploy credentials"]
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
@@ -37,6 +42,12 @@ public interface; the `layers` check keeps it so.
   (its content, the call's body, kept apart) and per finished run. Entries are never updated or
   deleted, except by the retention role once a year old. Interface: `record_event` and the record
   route.
+- **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation` and
+  `deploy_credential`. Every credential and invitation is a random value from PostgreSQL's
+  `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
+  issuers it trusts and the invitation of its first tenant admin; a deploy credential lets a
+  builder deploy one project for an hour, and another operator's project is not found. Interface:
+  `install` and the operation routes.
 
 ```mermaid
 stateDiagram-v2
@@ -51,10 +62,12 @@ stateDiagram-v2
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and approvals), the
+[operation API](../../contracts/external/operation.openapi.json) (projects and deploy credentials,
+with the operator's credential as a bearer token), on the same listener, the
 [work](../../contracts/internal/work.openapi.json) API, the
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
-signed yet. The module `api` builds the first three documents from the routes' own declarations
+signed yet. The module `api` builds the first four documents from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
 answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
 store failure answers `500`, and axum itself answers a malformed, oversized or non-JSON body with
@@ -73,6 +86,10 @@ erDiagram
   RUN ||--o| APPROVAL : "waits on"
   RUN ||--o{ RECORD_ENTRY : "leaves"
   RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
+  OPERATOR_CREDENTIAL ||--o{ PROJECT : "makes"
+  PROJECT ||--|{ TRUSTED_PROVIDER : "trusts"
+  PROJECT ||--o{ INVITATION : "invites"
+  PROJECT ||--o{ DEPLOY_CREDENTIAL : "lets deploy"
 ```
 
 - **tool_grant:** a tool of a project, its endpoint, and `read` or `write`.
@@ -83,13 +100,22 @@ erDiagram
   change or delete either; it may only run `erase_record_content`, which deletes one entry's content
   for a privacy erasure, a function no code calls yet.
 
-Every table has `project_id` with forced row-level security; `catalog.json` names the roles the
-`catalog` check judges, and `database/roles.sql` creates them.
+- **operator_credential:** the hash of the operator's credential; no project can read it.
+- **project, trusted_provider, invitation, deploy_credential:** a project, the OIDC issuers it
+  trusts, the hash of its first tenant admin's invitation, and the hash of each deploy credential
+  with when it expires.
+
+Every table but `operator_credential` has `project_id` with forced row-level security;
+`operator_credential` is a restricted table that only `xor_conductor` reads, through its own
+policy. `catalog.json` names the roles the `catalog` check judges, and `database/roles.sql` creates
+them.
 
 ## Sensitive zones
 
-Approvals and the action record, whose attack lists are `security/approvals.md` and
-`security/action-record.md` in the system's direction repository. Identity, rejection and expiry,
+Approvals, the action record and organization isolation, whose attack lists are
+`security/approvals.md`, `security/action-record.md` and `security/organization-isolation.md` in
+the system's direction repository: a deploy credential is checked inside its project, so one of
+another project is not found. Identity, rejection and expiry,
 the hash chain and its seal are not built yet: the platform API takes requests and approvals without
 identity.
 

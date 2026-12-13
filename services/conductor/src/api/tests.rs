@@ -9,11 +9,12 @@ use crate::database::testing::{Database, PROJECT, database, run};
 use crate::platform::Platform;
 use crate::{internal_api, platform_api};
 
-use super::{platform, record, work};
+use super::{operation, platform, record, work};
 
 const PLATFORM: &str = "external/platform.openapi.json";
 const WORK: &str = "internal/work.openapi.json";
 const RECORD: &str = "internal/record.openapi.json";
+const OPERATION: &str = "external/operation.openapi.json";
 
 const REQUEST_TOOL_CALL: Operation = Operation {
     contract: PLATFORM,
@@ -51,7 +52,12 @@ const NOTHING: &str = "7a1c3e5f-0000-4000-8000-0000000000ff";
 
 #[test]
 fn its_documents_are_committed() {
-    for (file, routes) in [(PLATFORM, platform()), (WORK, work()), (RECORD, record())] {
+    for (file, routes) in [
+        (PLATFORM, platform()),
+        (OPERATION, operation()),
+        (WORK, work()),
+        (RECORD, record()),
+    ] {
         let document = routes.into_openapi().to_pretty_json().unwrap();
         committed(file, &document).unwrap();
     }

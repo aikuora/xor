@@ -2,7 +2,9 @@
   "migration_role": "xor_migrator",
   "application_role": "xor_conductor",
   "retention_role": "xor_retention",
-  "restricted_tables": {},
+  "restricted_tables": {
+    "operator_credential": "xor_conductor"
+  },
   "retention_period": "1 year",
   "entry_time_column": "recorded_at",
   "erasure_function": "erase_record_content",

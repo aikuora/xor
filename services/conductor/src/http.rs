@@ -1,8 +1,9 @@
-//! What every HTTP adapter of conductor shares: the error answers, the request of a run's call, and
-//! the limit on the size of any request body it reads.
+//! What every HTTP adapter of conductor shares: the error answers, the bearer credential, the
+//! request of a run's call, and the limit on the size of any request body it reads.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -68,6 +69,16 @@ pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, E
             path: request.path.clone(),
         },
     ))
+}
+
+/// The credential a request carries as `Authorization: Bearer <credential>`.
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|credential| !credential.is_empty())
 }
 
 /// A failure the caller cannot fix; its cause stays inside conductor.

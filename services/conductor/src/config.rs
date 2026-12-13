@@ -34,6 +34,13 @@ impl ServeConfig {
     }
 }
 
+/// The URL `conductor install` connects with, as the application role.
+pub fn application_database_url(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<String, SettingError> {
+    database_url(settings, DATABASE_URL)
+}
+
 /// The URL `conductor migrate` connects with, as the role that owns the tables.
 pub fn migration_database_url(
     settings: &Settings<impl Fn(&str) -> Option<String>>,

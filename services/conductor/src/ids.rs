@@ -1,4 +1,4 @@
-//! Identifiers of projects, runs and approvals: UUIDs in their textual form, checked where they
+//! Identifiers of projects, runs, approvals and operators: UUIDs in their textual form, checked where they
 //! enter, so the rest of the code never handles a malformed one.
 
 use std::fmt;
@@ -50,6 +50,10 @@ identifier!(
 identifier!(
     /// One request for approval of an exact effect.
     ApprovalId
+);
+identifier!(
+    /// Who operates the platform and makes its projects.
+    OperatorId
 );
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! The decider: it governs tool calls, hands out runs to `sandbox`, and records every call before
-//! `egress` sends it. `conductor migrate` runs the database migrations; `conductor serve` serves
-//! its APIs.
+//! `egress` sends it. `conductor migrate` runs the database migrations; `conductor install` makes
+//! the operator's credential at first start and prints it; `conductor serve` serves its APIs.
 
 mod api;
 mod config;
@@ -11,12 +11,15 @@ mod ids;
 mod platform;
 mod record;
 mod runs;
+mod tenancy;
+
+use std::io::Write;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use tokio::net::TcpListener;
 
-use crate::config::{ServeConfig, migration_database_url};
+use crate::config::{ServeConfig, application_database_url, migration_database_url};
 use database::StoreError;
 use platform::Platform;
 
@@ -24,8 +27,8 @@ use platform::Platform;
 enum ServeError {
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error("cannot listen: {0}")]
-    Listen(#[from] std::io::Error),
+    #[error("cannot listen or write: {0}")]
+    Io(#[from] std::io::Error),
     #[error("the migrations failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
@@ -37,9 +40,26 @@ async fn migrate(url: &str) -> Result<(), ServeError> {
     Ok(())
 }
 
+/// Makes the operator's credential at first start and writes it to standard output, the only time
+/// it is shown; later starts say it exists. This command's output is its whole purpose, so it
+/// writes to the stream it was given instead of printing from anywhere in conductor.
+async fn install(url: &str) -> Result<(), ServeError> {
+    let pool = database::connect(url).await?;
+    let text = match tenancy::install(&tenancy::PgTenancy::new(pool)).await? {
+        Some(secret) => format!(
+            "operator credential: {secret}\nIt is shown only now. Sign in with `xor login --operator <address>`.\n"
+        ),
+        None => {
+            "The operator credential was made at first start and is not shown again.\n".to_owned()
+        }
+    };
+    std::io::stdout().lock().write_all(text.as_bytes())?;
+    Ok(())
+}
+
 /// The platform API, for apps and people.
 fn platform_api(platform: Platform) -> Router {
-    let (routes, _) = api::platform().split_for_parts();
+    let (routes, _) = api::platform().merge(api::operation()).split_for_parts();
     routes
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
@@ -70,8 +90,9 @@ async fn main() -> anyhow::Result<()> {
     let command = std::env::args().nth(1).unwrap_or_default();
     match command.as_str() {
         "migrate" => migrate(&migration_database_url(&::config::environment())?).await?,
+        "install" => install(&application_database_url(&::config::environment())?).await?,
         "serve" => serve(ServeConfig::read(&::config::environment())?).await?,
-        other => anyhow::bail!("unknown command `{other}`: use `migrate` or `serve`"),
+        other => anyhow::bail!("unknown command `{other}`: use `migrate`, `install` or `serve`"),
     }
     Ok(())
 }

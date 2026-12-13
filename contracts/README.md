@@ -2,7 +2,8 @@
 
 The schemas of what crosses between Xor's units. They serve flow 1, the governed write: a tool
 call, its approval, the run handed to `sandbox`, the call recorded by `conductor` before `egress`
-sends it, and the credential `vault` gives `egress`.
+sends it, and the credential `vault` gives `egress`; and the start of flow 2, the deploy: projects
+and deploy credentials.
 
 ## How it works
 
@@ -35,6 +36,7 @@ OpenAPI 3.1, formats included.
 |---|---|---|---|
 | Tool interface: a project's component, its `manifest` and `run` exports, and its calls by endpoint name | [external/tool.wit](external/tool.wit) | `sandbox` | projects' components |
 | Platform API: tool calls and approvals | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
+| Operation API: projects and deploy credentials, with the operator's credential | [external/operation.openapi.json](external/operation.openapi.json) | `conductor` | operators |
 | Work | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
 | Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |
 | Record before sending | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
