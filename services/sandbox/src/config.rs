@@ -7,7 +7,6 @@ use ::config::{SettingError, Settings, invalid};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
-const PROJECT_ID: &str = "XOR_SANDBOX_PROJECT_ID";
 const TOOLS: &str = "XOR_SANDBOX_TOOLS";
 const POLL_MILLIS: &str = "XOR_SANDBOX_POLL_MILLIS";
 const NODE: &str = "XOR_SANDBOX_NODE";
@@ -20,8 +19,6 @@ pub struct Config {
     pub conductor_url: String,
     /// `egress`, where a run's call goes.
     pub egress_url: String,
-    /// The one project whose work this sandbox runs.
-    pub project_id: String,
     /// The folder of projects' components, each `<project>.wasm`.
     pub tools: PathBuf,
     /// How long to wait before asking again when there is no work.
@@ -38,17 +35,12 @@ impl Config {
     pub fn read(
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
-        let project_id = settings.required(PROJECT_ID)?;
-        if !protocol::is_uuid(&project_id) {
-            return Err(invalid(PROJECT_ID, "a UUID"));
-        }
         Ok(Self {
             node: existing(settings, NODE, Kind::File)?,
             compiler: existing(settings, COMPILER, Kind::File)?,
             wit: existing(settings, WIT, Kind::File)?,
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
-            project_id: project_id.to_ascii_lowercase(),
             tools: existing(settings, TOOLS, Kind::Folder)?,
             poll: poll(settings)?,
         })
@@ -100,7 +92,6 @@ mod tests {
         let mut pairs: BTreeMap<String, String> = [
             (CONDUCTOR_URL, "http://conductor:8081"),
             (EGRESS_URL, "http://egress:8080"),
-            (PROJECT_ID, "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"),
             (TOOLS, folder),
             (NODE, file),
             (COMPILER, file),
@@ -126,20 +117,11 @@ mod tests {
 
     #[test]
     fn a_missing_or_invalid_setting_is_refused() {
-        for name in [
-            CONDUCTOR_URL,
-            EGRESS_URL,
-            PROJECT_ID,
-            TOOLS,
-            NODE,
-            COMPILER,
-            WIT,
-        ] {
+        for name in [CONDUCTOR_URL, EGRESS_URL, TOOLS, NODE, COMPILER, WIT] {
             assert!(read(&[], Some(name)).is_err(), "{name}");
         }
         assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());
         assert!(read(&[(TOOLS, "/no/such/folder")], None).is_err());
         assert!(read(&[(WIT, "/no/such/file.wit")], None).is_err());
-        assert!(read(&[(PROJECT_ID, "0b0e7f4e-7c55")], None).is_err());
     }
 }

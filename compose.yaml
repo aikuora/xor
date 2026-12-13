@@ -65,6 +65,5 @@ services:
     environment:
       XOR_SANDBOX_CONDUCTOR_URL: http://conductor:8081
       XOR_SANDBOX_EGRESS_URL: http://egress:8080
-      XOR_SANDBOX_PROJECT_ID: ${XOR_SANDBOX_PROJECT_ID:-}
       XOR_SANDBOX_TOOLS: /tools
     depends_on: [conductor, egress]

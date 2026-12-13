@@ -38,8 +38,6 @@ services:
     depends_on: [notes]
 
   sandbox:
-    environment:
-      XOR_SANDBOX_PROJECT_ID: 0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01
     volumes:
       - ./target/e2e/tools:/tools:ro
     depends_on:

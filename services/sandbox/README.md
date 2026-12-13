@@ -1,6 +1,7 @@
 # sandbox
 
-The isolated runner: it asks `conductor` for its project's next run or build. A run's tool runs in
+The isolated runner: it starts one process per project with work, and each asks `conductor` for its
+project's next run or build. A run's tool runs in
 the project's WebAssembly component, in a fresh instance whose only way out is its run's one call
 through `egress`. A build compiles a version's bundle into that component with no network and reads
 its manifest with nothing granted. It reports how each ended and accepts no connection. It serves
@@ -8,16 +9,30 @@ flow 1, the governed write, and the deploy's build.
 
 ## How it works
 
-`sandbox` runs the work of one project, `XOR_SANDBOX_PROJECT_ID`. It asks `conductor`'s internal
-listener (`XOR_SANDBOX_CONDUCTOR_URL`) for work, waits `XOR_SANDBOX_POLL_MILLIS` (100 by default)
-when there is none, and sends a run's call to `egress` (`XOR_SANDBOX_EGRESS_URL`). A project's
+`sandbox`'s main process asks `conductor`'s internal listener (`XOR_SANDBOX_CONDUCTOR_URL`) which
+projects have work, every `XOR_SANDBOX_POLL_MILLIS` (100 by default), and starts one process per
+project with work and none running: `sandbox project <id>`, the same binary with the same settings,
+so no two projects' runs or builds share a process, its memory or its folder. A project process
+asks for its project's work, waits the same interval when there is none, exits once it has had none
+for 30 seconds, and sends a run's call to `egress` (`XOR_SANDBOX_EGRESS_URL`). A project's
 tools are one component, `<project>.wasm` in the folder `XOR_SANDBOX_TOOLS`. Builds compile with
 Node (`XOR_SANDBOX_NODE`), the script `XOR_SANDBOX_COMPILER` and the tool interface
 `XOR_SANDBOX_WIT`, which the image sets. It refuses to start when any setting is missing or invalid.
 
 ```mermaid
 flowchart LR
-  loop["main: asks for work, waits when there is none"]
+  main["main: one round per poll"]
+  supervisor["supervisor: supervise"]
+  index["conductor adapter: projects with work"]
+  processes["processes adapter: sandbox project id"]
+  main --> supervisor
+  supervisor -- "which projects have work" --> index
+  supervisor -- "one process per project" --> processes
+```
+
+```mermaid
+flowchart LR
+  loop["sandbox project id: asks for work, exits once idle"]
   builds["builds: build_next"]
   source["conductor adapter: builds and their verdicts"]
   compiler["compiler adapter: Node and ComponentizeJS"]
@@ -49,6 +64,11 @@ returns more than 65,536 characters fails its run, and its result is reported to
 measures from asking for the tool to entering its export, compiling or taking it from the cache and
 instantiating it. Interface: `run_work`, `Ports`, and the adapters `ConductorWork`,
 `ComponentRuntime` and `EgressGate`.
+
+**supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
+processes that exited, and starts one for each project with work whose process is not running; an
+id that is not a UUID starts nothing, since it becomes an argument. The processes die with it.
+Interface: `supervise`, `Ports`, and the adapters `ConductorIndex` and `Processes`.
 
 **builds** owns nothing persistent either. Asking for the next build changes nothing in
 `conductor`, so a build whose process stopped before reporting is handed out again. The compiler
