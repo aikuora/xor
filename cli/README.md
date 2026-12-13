@@ -59,7 +59,8 @@ appearing meanwhile is still refused, removing it again if a file cannot be writ
 adapter gets `https://codeload.github.com/aikuora/xor/tar.gz/refs/heads/main` once per command,
 refusing more than 32 MiB downloaded, 128 MiB unpacked or 5,000 entries, and reads it in memory:
 each `examples/<name>/xor/` with a `package.json` is a template, of which only regular files whose
-path holds plain names are kept, so nothing is ever written outside `xor/`. `-T` asks only when
+path holds plain names without control characters are kept, so nothing is ever written outside
+`xor/` and no path printed can draw on the terminal. `-T` asks only when
 standard input and standard error are a terminal, with dialoguer's list. Interface: `init`,
 `Pick`, `Outcome`, `TemplateName`, `created`, `list`, and the adapters `GitHubArchive`,
 `TerminalChoose` and `LocalFolder`.

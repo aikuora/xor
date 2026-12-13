@@ -17,18 +17,20 @@ pub const BASE: &str = "https://codeload.github.com";
 /// The archive of `main`, a gzipped tar whose single top folder holds the repository.
 const ARCHIVE: &str = "/aikuora/xor/tar.gz/refs/heads/main";
 /// The largest archive downloaded; it is about 350 KB.
-pub const DOWNLOAD_MAX_BYTES: usize = 32 * 1024 * 1024;
+const DOWNLOAD_MAX_BYTES: usize = 32 * 1024 * 1024;
 const OK: u16 = 200;
 
 /// How much of an archive is read before it is refused.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
+    pub downloaded_bytes: usize,
     pub unpacked_bytes: u64,
     pub entries: usize,
 }
 
 /// The limits of GitHub's archive.
 const LIMITS: Limits = Limits {
+    downloaded_bytes: DOWNLOAD_MAX_BYTES,
     unpacked_bytes: 128 * 1024 * 1024,
     entries: 5_000,
 };
@@ -43,14 +45,15 @@ pub struct GitHubArchive {
 }
 
 impl GitHubArchive {
-    /// Templates from the archive `link` reaches, `link` being based at [`BASE`] outside tests.
+    /// Templates from the archive `link` reaches, `link` being based at [`BASE`] outside tests,
+    /// downloading at most 32 MiB.
     pub fn new(link: Link) -> Self {
         Self::with_limits(link, LIMITS)
     }
 
     fn with_limits(link: Link, limits: Limits) -> Self {
         Self {
-            link,
+            link: link.with_answer_limit(limits.downloaded_bytes),
             limits,
             contents: OnceCell::new(),
         }
@@ -110,10 +113,10 @@ fn description(files: &[TemplateFile]) -> String {
 }
 
 /// The template and the path below its `xor/` of an archive's entry, when it is one:
-/// `<top>/examples/<name>/xor/<path>`.
+/// `<top>/examples/<name>/xor/<path>`, never an absolute path.
 fn place(entry: &str) -> Option<(TemplateName, FilePath)> {
     let mut names = entry.splitn(5, '/');
-    let _top = names.next()?;
+    names.next().filter(|top| !top.is_empty())?;
     if names.next()? != "examples" {
         return None;
     }

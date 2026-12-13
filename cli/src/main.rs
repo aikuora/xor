@@ -30,7 +30,8 @@ enum Command {
     Init {
         folder: Option<PathBuf>,
         /// The template to copy. Without a name, it lists the templates to pick one with the
-        /// arrow keys at a terminal, and elsewhere only prints them.
+        /// arrow keys at a terminal, and elsewhere only prints them. The word after `-T` is a
+        /// template's name, so FOLDER goes before it.
         #[arg(short = 'T', long, value_name = "NAME", num_args = 0..=1)]
         #[expect(
             clippy::option_option,
@@ -91,9 +92,9 @@ async fn main() -> ExitCode {
         Command::Init { folder, template } => {
             let folder = folder.unwrap_or_else(|| PathBuf::from("."));
             let template = match &template {
-                None => commands::Template::Default,
-                Some(None) => commands::Template::Ask,
-                Some(Some(name)) => commands::Template::Named(name),
+                None => commands::Requested::Default,
+                Some(None) => commands::Requested::Ask,
+                Some(Some(name)) => commands::Requested::Named(name),
             };
             commands::init(&folder, template).await
         }

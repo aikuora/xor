@@ -63,11 +63,16 @@ pub struct FilePath(Vec<String>);
 
 impl FilePath {
     /// The path of `text`, separated by `/`, or `None` when it is empty, absolute, or holds `.`,
-    /// `..`, an empty name, or a character that means a path elsewhere on some system.
+    /// `..`, an empty name, a character that means a path elsewhere on some system, or a control
+    /// character, since `xor init` prints each path and an archive must not draw on the terminal.
     pub fn parse(text: &str) -> Option<Self> {
         let names: Vec<String> = text.split('/').map(str::to_owned).collect();
         let plain = |name: &String| {
-            !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', ':', '\0'])
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['\\', ':'])
+                && !name.chars().any(char::is_control)
         };
         names.iter().all(plain).then_some(Self(names))
     }
@@ -143,7 +148,7 @@ pub fn created(folder: &Path, template: &TemplateName, files: &[FilePath]) -> St
     }
     text.push_str("Next:\n");
     if folder != Path::new(".") {
-        let _ = writeln!(text, "  cd {}", folder.display());
+        let _ = writeln!(text, "  cd {}", shell_word(&folder.display().to_string()));
     }
     text.push_str(
         "  pnpm --dir xor install\n  \
@@ -152,6 +157,21 @@ pub fn created(folder: &Path, template: &TemplateName, files: &[FilePath]) -> St
          xor deploy\n",
     );
     text
+}
+
+/// `text` as one word a shell reads as it is: unchanged when no shell gives its characters a
+/// meaning, otherwise between single quotes, so a copied `cd` works with any folder.
+fn shell_word(text: &str) -> String {
+    const PLAIN: &str = "._/-+@%=,:";
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || PLAIN.contains(character));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
 }
 
 #[cfg(test)]

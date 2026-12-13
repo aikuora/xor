@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
-# Only the hidden prompt for the operator credential.
+# The hidden prompt for the operator credential, and the list `xor init --template` picks from.
 dialoguer = { version = "0.12.1", default-features = false, features = ["password"] }
 # Reading GitHub's archive of the templates in memory, only in `templates`' archive adapter.
 flate2 = "1.1.11"

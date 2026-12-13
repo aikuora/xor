@@ -6,7 +6,7 @@ mod application;
 mod domain;
 mod ports;
 
-pub use adapters::archive::{BASE, DOWNLOAD_MAX_BYTES, GitHubArchive};
+pub use adapters::archive::{BASE, GitHubArchive};
 pub use adapters::choose::TerminalChoose;
 pub use adapters::folder::LocalFolder;
 pub use application::{Outcome, Pick, Ports, init};

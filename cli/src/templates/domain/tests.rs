@@ -49,6 +49,8 @@ fn a_file_path_holds_only_plain_names() {
         "C:/Windows",
         "tools\\..\\outside",
         "nul\0byte",
+        "tools/\u{1b}[2J.ts",
+        "tools/line\nbreak.ts",
     ] {
         assert_eq!(FilePath::parse(unsafe_path), None, "{unsafe_path}");
     }
@@ -92,4 +94,15 @@ fn the_answer_names_each_file_and_the_next_commands() {
         elsewhere.starts_with("Created acme/xor from the notes template:\n  acme/xor/index.ts\n")
     );
     assert!(elsewhere.contains("Next:\n  cd acme\n  pnpm --dir xor install\n"));
+}
+
+#[test]
+fn the_next_cd_quotes_a_folder_a_shell_would_split() {
+    let name = TemplateName::parse("notes").unwrap();
+    let spaced = created(Path::new("my app"), &name, &[]);
+    assert!(spaced.contains("  cd 'my app'\n"), "{spaced}");
+    let quoted = created(Path::new("it's"), &name, &[]);
+    assert!(quoted.contains(r"  cd 'it'\''s'"), "{quoted}");
+    let nested = created(Path::new("../apps/acme-1"), &name, &[]);
+    assert!(nested.contains("  cd ../apps/acme-1\n"), "{nested}");
 }

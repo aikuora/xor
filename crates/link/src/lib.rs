@@ -1,6 +1,7 @@
-//! The HTTP client a unit uses to call another `Xor` unit, and `egress` a connector's external
-//! system: one base URL the operator configures per client, and nothing else. It refuses any address outside that base, follows no redirect, uses
-//! no proxy, and refuses any answer over its size limit.
+//! The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system,
+//! and `cli` a platform or GitHub: one base URL per client, and nothing else. It refuses any
+//! address outside that base, follows no redirect, uses no proxy, and refuses any answer over its
+//! size limit.
 
 use std::time::Duration;
 

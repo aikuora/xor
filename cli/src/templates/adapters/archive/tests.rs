@@ -64,6 +64,11 @@ fn github_like() -> Vec<u8> {
         ),
         file("xor-main/examples/notes/xor/../../../escape.ts", b"outside"),
         file("xor-main/examples/notes/xor//index.ts", b"empty name"),
+        file("/examples/notes/xor/absolute.ts", b"absolute"),
+        file(
+            "xor-main/examples/notes/xor/tools/\u{1b}[2J.ts",
+            b"draws on the terminal",
+        ),
         file("xor-main/examples/Bad/xor/package.json", b"{}"),
         file(
             "xor-main/examples/nomanifest/xor/index.ts",
@@ -145,10 +150,15 @@ async fn an_answer_other_than_the_archive_is_an_error() {
 
 #[tokio::test]
 async fn an_archive_over_the_download_limit_is_refused() {
-    let link = stand_in(StatusCode::OK, github_like())
+    let limits = Limits {
+        downloaded_bytes: 64,
+        ..LIMITS
+    };
+    let link = stand_in(StatusCode::OK, github_like()).await;
+    let failed = GitHubArchive::with_limits(link, limits)
+        .list()
         .await
-        .with_answer_limit(64);
-    let failed = GitHubArchive::new(link).list().await.unwrap_err();
+        .unwrap_err();
     assert!(
         failed
             .0
@@ -164,6 +174,7 @@ fn an_archive_that_unpacks_past_its_limit_is_refused() {
     let limits = Limits {
         unpacked_bytes: 32 * 1024,
         entries: 10,
+        ..LIMITS
     };
     let failed = read(&packed, limits).unwrap_err();
     assert!(failed.0.contains("past its limit"), "{failed}");
@@ -174,6 +185,7 @@ fn an_archive_with_too_many_entries_is_refused() {
     let limits = Limits {
         unpacked_bytes: 1024 * 1024,
         entries: 3,
+        ..LIMITS
     };
     let failed = read(&github_like(), limits).unwrap_err();
     assert_eq!(failed.0, "the templates' archive holds more than 3 entries");

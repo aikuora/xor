@@ -31,22 +31,21 @@ impl Done {
 }
 
 /// The template `xor init` was asked for, its name not yet checked.
-pub enum Template<'a> {
+pub enum Requested<'a> {
     Default,
     Ask,
     Named(&'a str),
 }
 
 /// Copies the template into `folder`'s new `xor/`, or lists the templates.
-pub async fn init(folder: &Path, template: Template<'_>) -> anyhow::Result<Done> {
+pub async fn init(folder: &Path, template: Requested<'_>) -> anyhow::Result<Done> {
     let pick = match template {
-        Template::Default => Pick::Default,
-        Template::Ask => Pick::Ask,
-        Template::Named(name) => Pick::Named(TemplateName::parse(name)?),
+        Requested::Default => Pick::Default,
+        Requested::Ask => Pick::Ask,
+        Requested::Named(name) => Pick::Named(TemplateName::parse(name)?),
     };
-    let link = Link::new(templates::BASE)?.with_answer_limit(templates::DOWNLOAD_MAX_BYTES);
     let ports = templates::Ports {
-        templates: GitHubArchive::new(link),
+        templates: GitHubArchive::new(Link::new(templates::BASE)?),
         choose: TerminalChoose,
         folder: LocalFolder,
     };
