@@ -68,7 +68,7 @@ tasks:
   # The tool's import types are generated from the WIT before checking, so they cannot drift.
   typecheck:
     script: |
-      pnpm exec jco guest-types contracts/external/tool.wit -n tool -o target/e2e/types > /dev/null
+      pnpm exec jco guest-types contracts/external/tool.wit -n project -o target/e2e/types > /dev/null
       pnpm exec tsc --noEmit -p tsconfig.json
       pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
     inputs: ['**/*.ts', '**/tsconfig.json', 'contracts/external/tool.wit', 'package.json']

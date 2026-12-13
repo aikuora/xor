@@ -18,7 +18,7 @@ struct PlatformDocument;
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Work",
-    version = "0.1.0",
+    version = "0.2.0",
     description = "sandbox asks conductor for the next run of its project, and returns its result."
 ))]
 struct WorkDocument;
@@ -26,7 +26,7 @@ struct WorkDocument;
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Record before sending",
-    version = "0.1.0",
+    version = "0.2.0",
     description = "conductor records a run's call before egress sends it; egress sends only after this answers 201."
 ))]
 struct RecordDocument;

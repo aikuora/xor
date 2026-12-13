@@ -1,11 +1,12 @@
-//! What a tool's component imports: `xor:tool/connector`, which lets it make only its run's call.
+//! What a project's component imports: `xor:tool/connector`, which lets it make only its run's
+//! call.
 
-use super::super::domain::{Request, allows};
+use super::super::domain::{Request, allows, body_of};
 use super::super::ports::Egress;
 
 wasmtime::component::bindgen!({
     path: "../../contracts/external/tool.wit",
-    world: "tool",
+    world: "project",
     imports: { default: async },
     exports: { default: async },
 });
@@ -19,10 +20,11 @@ pub struct RunHost<E> {
 }
 
 impl<E: Egress> Host for RunHost<E> {
-    async fn call(&mut self, method: String, path: String, body: String) -> Result<Answer, String> {
-        if !allows(&self.request, &method, &path) {
-            return Err(format!("{method} {path} is not this run's call"));
+    async fn call(&mut self, endpoint: String, request: String) -> Result<Answer, String> {
+        if !allows(&self.request, &endpoint) {
+            return Err(format!("{endpoint} is not this run's call"));
         }
+        let body = body_of(&request)?;
         let answer = self.egress.send(&self.request, body).await?;
         Ok(Answer {
             status: answer.status,

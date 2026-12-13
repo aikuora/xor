@@ -12,7 +12,7 @@ use crate::calls::{self, EgressPorts};
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Signed request",
-    version = "0.1.0",
+    version = "0.2.0",
     description = "The request for one exact call, issued by conductor with a run's work, carried by sandbox to egress and by egress to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request."
 ))]
 struct SignedRequestDocument;

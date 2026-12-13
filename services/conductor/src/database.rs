@@ -91,8 +91,8 @@ pub mod testing {
     /// A run of `project` in `state`, calling `POST /notes` on `notes`, inserted as the superuser.
     pub async fn run(database: &Database, project: &str, state: &str) -> RunId {
         let id: String = sqlx::query_scalar(
-            "INSERT INTO run (project_id, tool, input, connector, method, path, state)
-             VALUES ($1::uuid, 'add_note', '{}', 'notes', 'POST', '/notes', $2) RETURNING id::text",
+            "INSERT INTO run (project_id, tool, input, connector, endpoint, method, path, state)
+             VALUES ($1::uuid, 'add_note', '{}', 'notes', 'create', 'POST', '/notes', $2) RETURNING id::text",
         )
         .bind(project)
         .bind(state)

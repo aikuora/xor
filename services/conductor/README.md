@@ -28,7 +28,7 @@ Each module has `domain`, `application`, `ports` and `adapters` folders, and its
 public interface; the `layers` check keeps it so.
 
 - **governance** owns `tool_grant` and `approval`. A Grant names a tool's one endpoint (connector,
-  method, path) and whether it reads or writes; a write waits for the approval of its exact effect
+  the endpoint's name, method, path) and whether it reads or writes; a write waits for the approval of its exact effect
   (the tool and its input), which is answered once. Interface: `decide`, `open_approval`, and the
   route that approves.
 - **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue` and

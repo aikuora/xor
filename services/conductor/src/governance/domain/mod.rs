@@ -55,6 +55,8 @@ impl Method {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub connector: String,
+    /// The endpoint's name within its connector, by which a tool calls it.
+    pub name: String,
     pub method: Method,
     pub path: String,
 }

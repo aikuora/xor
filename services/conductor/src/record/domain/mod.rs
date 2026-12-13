@@ -36,6 +36,7 @@ mod tests {
     fn endpoint(path: &str) -> Endpoint {
         Endpoint {
             connector: "notes".to_owned(),
+            name: "create".to_owned(),
             method: Method::Post,
             path: path.to_owned(),
         }

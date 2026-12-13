@@ -19,7 +19,7 @@ pub struct Config {
     pub egress_url: String,
     /// The one project whose work this sandbox runs.
     pub project_id: String,
-    /// The folder of `<tool>.wasm` components.
+    /// The folder of projects' components, each `<project>.wasm`.
     pub tools: PathBuf,
     /// How long to wait before asking again when there is no work.
     pub poll: Duration,

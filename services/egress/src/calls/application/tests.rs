@@ -56,6 +56,7 @@ fn call() -> Call {
             project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
             run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
             connector: "notes".to_owned(),
+            endpoint: "create".to_owned(),
             method: "POST".to_owned(),
             path: "/notes".to_owned(),
         },

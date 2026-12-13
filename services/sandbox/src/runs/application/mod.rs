@@ -1,6 +1,6 @@
 //! Running one run: take it, run its tool, report how it ended.
 
-use super::domain::{Finished, is_tool_name};
+use super::domain::Finished;
 use super::ports::{Egress, PortError, ToolRuntime, WorkSource};
 
 /// The ports running work needs, apart so the use case takes them as one.
@@ -19,13 +19,9 @@ pub async fn run_work<W: WorkSource, T: ToolRuntime, E: Egress>(
     let Some(work) = ports.work.next().await? else {
         return Ok(false);
     };
-    let finished = if is_tool_name(&work.tool) {
-        match ports.runtime.run(&work, ports.egress.clone()).await {
-            Ok(run) => Finished::from(run),
-            Err(failure) => failed(&failure.0),
-        }
-    } else {
-        failed("no such tool")
+    let finished = match ports.runtime.run(&work, ports.egress.clone()).await {
+        Ok(run) => Finished::from(run),
+        Err(failure) => failed(&failure.0),
     };
     ports.work.report(&work.run_id, finished).await?;
     Ok(true)

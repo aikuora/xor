@@ -95,6 +95,7 @@ fn notes_call(run: &str) -> Value {
             "project_id": PROJECT,
             "run_id": run,
             "connector": "notes",
+            "endpoint": "create",
             "method": "POST",
             "path": "/notes"
         },
@@ -159,8 +160,8 @@ async fn work_and_record_refusals_are_declared() {
 /// A Grant of the notes connector's one endpoint to `tool`, which reads or writes.
 async fn grant(database: &Database, tool: &str, effect: &str) {
     sqlx::query(
-        "INSERT INTO tool_grant (project_id, tool, connector, method, path, effect)
-         VALUES ($1::uuid, $2, 'notes', 'POST', '/notes', $3)",
+        "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect)
+         VALUES ($1::uuid, $2, 'notes', 'create', 'POST', '/notes', $3)",
     )
     .bind(PROJECT)
     .bind(tool)

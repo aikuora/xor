@@ -25,15 +25,22 @@ fn unknown(what: &str) -> StoreError {
     StoreError::Unknown(what.to_owned())
 }
 
-fn grant(row: &PgRow) -> Result<Grant, StoreError> {
+/// The endpoint a row names in its `connector`, `endpoint`, `method` and `path` columns, as both a
+/// Grant and a run store it.
+pub fn endpoint(row: &PgRow) -> Result<Endpoint, StoreError> {
     let method: String = row.try_get("method")?;
+    Ok(Endpoint {
+        connector: row.try_get("connector")?,
+        name: row.try_get("endpoint")?,
+        method: Method::parse(&method).ok_or_else(|| unknown(&method))?,
+        path: row.try_get("path")?,
+    })
+}
+
+fn grant(row: &PgRow) -> Result<Grant, StoreError> {
     let effect: String = row.try_get("effect")?;
     Ok(Grant {
-        endpoint: Endpoint {
-            connector: row.try_get("connector")?,
-            method: Method::parse(&method).ok_or_else(|| unknown(&method))?,
-            path: row.try_get("path")?,
-        },
+        endpoint: endpoint(row)?,
         effect: Effect::parse(&effect).ok_or_else(|| unknown(&effect))?,
     })
 }
@@ -46,7 +53,7 @@ impl GovernanceStore for PgGovernance {
     ) -> Result<Option<Grant>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let row = sqlx::query(
-            "SELECT connector, method, path, effect FROM tool_grant
+            "SELECT connector, endpoint, method, path, effect FROM tool_grant
              WHERE project_id = $1::uuid AND tool = $2",
         )
         .bind(project.as_str())

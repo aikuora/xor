@@ -1,6 +1,7 @@
-package xor:tool@0.1.0;
+package xor:tool@0.2.0;
 
-/// What a tool reaches outside itself: only the one exact call its run was authorized for.
+/// What a project's tools reach outside the component: only the one exact call a run was
+/// authorized for, named by its connector's endpoint.
 interface connector {
   /// The external system's answer, with any credential already struck from it.
   record answer {
@@ -8,14 +9,21 @@ interface connector {
     body: string,
   }
 
-  /// Sends the run's authorized call with `body` as its JSON text, and returns the answer. Fails
-  /// with a reason when the call is not the run's own, or when it could not be recorded or sent.
-  call: func(method: string, path: string, body: string) -> result<answer, string>;
+  /// Sends the run's authorized call to `endpoint`, `<connector>.<endpoint>`, with `request` as
+  /// JSON text: `{"path"?: {...}, "query"?: {...}, "body"?: ...}`, the call's facts by where each
+  /// travels. Returns the answer, or fails with a reason when the call is not the run's own, or
+  /// when it could not be recorded or sent.
+  call: func(endpoint: string, request: string) -> result<answer, string>;
 }
 
-/// A tool: it takes its input as JSON text and returns its output as JSON text.
-world tool {
+/// A project: one component holding every tool it deploys.
+world project {
   import connector;
 
-  export run: func(input: string) -> result<string, string>;
+  /// The project's manifest as JSON text, in the project format (`project.schema.json`). The
+  /// platform reads it at build with nothing granted, twice, and refuses any difference.
+  export manifest: func() -> string;
+
+  /// Runs the tool named `tool` with its input as JSON text, and returns its output as JSON text.
+  export run: func(tool: string, input: string) -> result<string, string>;
 }

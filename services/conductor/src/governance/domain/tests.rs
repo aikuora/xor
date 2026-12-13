@@ -4,6 +4,7 @@ fn grant(effect: Effect) -> Grant {
     Grant {
         endpoint: Endpoint {
             connector: "notes".to_owned(),
+            name: "create".to_owned(),
             method: Method::Post,
             path: "/notes".to_owned(),
         },

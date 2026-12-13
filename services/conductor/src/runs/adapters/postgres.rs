@@ -5,7 +5,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::database::{StoreError, in_project};
-use crate::governance::{Endpoint, Method, ToolName};
+use crate::governance::{Endpoint, ToolName, endpoint_of_row as endpoint};
 use crate::ids::{ProjectId, RunId};
 
 use super::super::domain::{RunState, ToolCallView, Work};
@@ -26,15 +26,6 @@ fn unknown(what: &str) -> StoreError {
     StoreError::Unknown(what.chars().take(64).collect())
 }
 
-fn endpoint(row: &PgRow) -> Result<Endpoint, StoreError> {
-    let method: String = row.try_get("method")?;
-    Ok(Endpoint {
-        connector: row.try_get("connector")?,
-        method: Method::parse(&method).ok_or_else(|| unknown(&method))?,
-        path: row.try_get("path")?,
-    })
-}
-
 fn work(row: &PgRow) -> Result<Work, StoreError> {
     let run: String = row.try_get("id")?;
     let tool: String = row.try_get("tool")?;
@@ -52,13 +43,14 @@ impl RunStore for PgRuns {
     async fn create(&self, project: &ProjectId, run: NewRun<'_>) -> Result<RunId, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let id: String = sqlx::query_scalar(
-            "INSERT INTO run (project_id, tool, input, connector, method, path, state)
-             VALUES ($1::uuid, $2, $3::jsonb, $4, $5, $6, $7) RETURNING id::text",
+            "INSERT INTO run (project_id, tool, input, connector, endpoint, method, path, state)
+             VALUES ($1::uuid, $2, $3::jsonb, $4, $5, $6, $7, $8) RETURNING id::text",
         )
         .bind(project.as_str())
         .bind(run.tool.as_str())
         .bind(run.input.to_string())
         .bind(&run.endpoint.connector)
+        .bind(&run.endpoint.name)
         .bind(run.endpoint.method.as_str())
         .bind(&run.endpoint.path)
         .bind(run.state.as_str())
@@ -98,7 +90,7 @@ impl RunStore for PgRuns {
                  SELECT project_id, id FROM run
                  WHERE project_id = $1::uuid AND state = 'queued'
                  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-             RETURNING id::text AS id, tool, input::text AS input, connector, method, path",
+             RETURNING id::text AS id, tool, input::text AS input, connector, endpoint, method, path",
         )
         .bind(project.as_str())
         .fetch_optional(&mut *transaction)
@@ -161,7 +153,7 @@ impl RunStore for PgRuns {
     ) -> Result<Option<Endpoint>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let row = sqlx::query(
-            "SELECT connector, method, path FROM run
+            "SELECT connector, endpoint, method, path FROM run
              WHERE project_id = $1::uuid AND id = $2::uuid AND state = 'running'",
         )
         .bind(project.as_str())

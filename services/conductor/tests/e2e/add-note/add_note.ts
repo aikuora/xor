@@ -1,8 +1,8 @@
-// The `add_note` tool of the end-to-end test: it takes `{"text": ...}`, asks the notes API to
-// create that note through its run's one call, and returns the API's answer as its output.
+// The end-to-end test's project, with one tool, `add_note`: it takes `{"text": ...}`, asks the notes
+// API to create that note through its run's one call, and returns the API's answer as its output.
 // A failure is thrown as a string, which ComponentizeJS turns into the export's `err`.
 
-import { call } from "xor:tool/connector@0.1.0";
+import { call } from "xor:tool/connector@0.2.0";
 
 const CREATED = 201;
 
@@ -23,11 +23,38 @@ function textOf(input: string): string {
   return text;
 }
 
-export function run(input: string): string {
-  const body = JSON.stringify({ text: textOf(input) });
+const MANIFEST = JSON.stringify({
+  format: 1,
+  connectors: [
+    {
+      name: "notes",
+      host: "api.notes.example",
+      credential: { kind: "bearer" },
+      endpoints: {
+        create: {
+          method: "POST",
+          path: "/notes",
+          effect: "write",
+          facts: { text: { in: "body" } },
+        },
+      },
+    },
+  ],
+  tools: [{ name: "add_note", description: "Adds a note", uses: ["notes.create"] }],
+});
+
+export function manifest(): string {
+  return MANIFEST;
+}
+
+export function run(tool: string, input: string): string {
+  if (tool !== "add_note") {
+    throw `the project has no tool ${tool}`;
+  }
+  const request = JSON.stringify({ body: { text: textOf(input) } });
   let answer;
   try {
-    answer = call("POST", "/notes", body);
+    answer = call("notes.create", request);
   } catch (error) {
     const payload: unknown =
       typeof error === "object" && error !== null && "payload" in error ? error.payload : undefined;

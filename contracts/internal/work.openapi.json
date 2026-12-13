@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
@@ -141,12 +141,19 @@
           "project_id",
           "run_id",
           "connector",
+          "endpoint",
           "method",
           "path"
         ],
         "properties": {
           "connector": {
             "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The endpoint's name within its connector, by which the tool calls it.",
             "maxLength": 64,
             "minLength": 1
           },
@@ -178,6 +185,7 @@
         "examples": [
           {
             "connector": "notes",
+            "endpoint": "create",
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
@@ -259,6 +267,7 @@
             },
             "request": {
               "connector": "notes",
+              "endpoint": "create",
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",

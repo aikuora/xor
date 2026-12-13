@@ -33,7 +33,7 @@ OpenAPI 3.1, formats included.
 
 | Contract | Schema | Provider | Consumers |
 |---|---|---|---|
-| Tool interface | [external/tool.wit](external/tool.wit) | `sandbox` | tools |
+| Tool interface: a project's component, its `manifest` and `run` exports, and its calls by endpoint name | [external/tool.wit](external/tool.wit) | `sandbox` | projects' components |
 | Platform API: tool calls and approvals | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
 | Work | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
 | Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |

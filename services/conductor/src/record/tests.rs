@@ -14,6 +14,7 @@ const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";
 fn notes(path: &str) -> Endpoint {
     Endpoint {
         connector: "notes".to_owned(),
+        name: "create".to_owned(),
         method: Method::Post,
         path: path.to_owned(),
     }

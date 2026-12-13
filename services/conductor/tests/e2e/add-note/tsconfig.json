@@ -8,5 +8,5 @@
     "outDir": "../../../../../target/e2e/add-note",
     "rootDir": "."
   },
-  "files": ["add_note.ts", "../../../../../target/e2e/types/tool.d.ts"]
+  "files": ["add_note.ts", "../../../../../target/e2e/types/project.d.ts"]
 }

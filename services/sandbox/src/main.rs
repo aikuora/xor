@@ -13,7 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::read(&::config::environment())?;
     let ports = runs::Ports {
         work: ConductorWork::new(&config.conductor_url, &config.project_id)?,
-        runtime: ComponentRuntime::new(config.tools)?,
+        runtime: ComponentRuntime::new(config.tools.join(format!("{}.wasm", config.project_id)))?,
         egress: EgressGate::new(&config.egress_url)?,
     };
     loop {

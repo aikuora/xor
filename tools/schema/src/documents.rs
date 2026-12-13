@@ -112,7 +112,8 @@ mod tests {
         let path = contracts().join("internal/record.openapi.json");
         let written = fs::read_to_string(&path).unwrap();
         same(&path, &written).unwrap();
-        let refused = same(&path, &written.replace("0.1.0", "0.1.1")).unwrap_err();
+        // Any edit, here a renamed key, so the test does not depend on the document's version.
+        let refused = same(&path, &written.replacen("\"info\"", "\"information\"", 1)).unwrap_err();
         assert!(refused.contains("moon run repo:contracts"), "{refused}");
         assert!(same(&path, &format!("{written}\n")).is_err());
     }

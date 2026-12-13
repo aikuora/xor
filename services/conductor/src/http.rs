@@ -50,6 +50,7 @@ pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> protoco
         project_id: project.to_string(),
         run_id: run.to_string(),
         connector: endpoint.connector.clone(),
+        endpoint: endpoint.name.clone(),
         method: endpoint.method.as_str().to_owned(),
         path: endpoint.path.clone(),
     }
@@ -62,6 +63,7 @@ pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, E
         RunId::parse(&request.run_id).ok()?,
         Endpoint {
             connector: request.connector.clone(),
+            name: request.endpoint.clone(),
             method: Method::parse(&request.method)?,
             path: request.path.clone(),
         },

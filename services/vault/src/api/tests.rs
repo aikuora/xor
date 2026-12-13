@@ -31,6 +31,7 @@ fn asking(connector: &str) -> serde_json::Value {
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
         "connector": connector,
+        "endpoint": "create",
         "method": "POST",
         "path": "/notes"
     }})

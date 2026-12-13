@@ -14,6 +14,7 @@ root=$(pwd)
 project=${XOR_LOCAL_PROJECT:-xor-$(printf '%s' "$root" | cksum | cut -d' ' -f1)}
 state=target/local
 e2e=services/conductor/tests/e2e
+e2e_project=0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01
 
 compose() {
   XOR_NOTES_KEY=$(cat "$state/notes-key" 2>/dev/null || true) \
@@ -28,13 +29,14 @@ notes_key() {
   fi
 }
 
-# The add_note tool: its import types from the WIT, then JavaScript, then a component.
+# The end-to-end project's component, named after the project: its import types from the WIT, then
+# JavaScript, then a component.
 build_tool() {
-  pnpm exec jco guest-types contracts/external/tool.wit -n tool -o target/e2e/types >/dev/null
+  pnpm exec jco guest-types contracts/external/tool.wit -n project -o target/e2e/types >/dev/null
   pnpm exec tsc -p "$e2e/add-note/tsconfig.json"
   mkdir -p target/e2e/tools
-  pnpm exec componentize-js target/e2e/add-note/add_note.js -w contracts/external/tool.wit -n tool \
-    -d stdio random clocks http fetch-event -o target/e2e/tools/add_note.wasm >/dev/null
+  pnpm exec componentize-js target/e2e/add-note/add_note.js -w contracts/external/tool.wit -n project \
+    -d stdio random clocks http fetch-event -o "target/e2e/tools/$e2e_project.wasm" >/dev/null
 }
 
 # Removes unused Docker data once a week, noted in target/, so repeated builds do not fill the disk.

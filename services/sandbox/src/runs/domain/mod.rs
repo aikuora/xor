@@ -2,10 +2,34 @@
 
 /// The request for the run's one exact call, as `conductor` issued it; it travels unchanged.
 pub use protocol::Request;
+use serde_json::{Map, Value};
 
-/// Whether the tool's call is the one `request` allows: same method, same path.
-pub fn allows(request: &Request, method: &str, path: &str) -> bool {
-    request.method == method && request.path == path
+/// Whether the tool's call is the one `request` allows: the same endpoint, named
+/// `<connector>.<endpoint>`.
+pub fn allows(request: &Request, endpoint: &str) -> bool {
+    endpoint.split_once('.') == Some((request.connector.as_str(), request.endpoint.as_str()))
+}
+
+/// The body a tool's call sends, from its request: `{"path"?, "query"?, "body"?}` as JSON text,
+/// the call's facts by where each travels. The body goes as JSON text, or empty when there is none.
+/// Facts in the path or the query are refused, since the run's path is fixed and nothing rebuilds a
+/// call from its facts yet.
+pub fn body_of(request: &str) -> Result<String, String> {
+    let Ok(Value::Object(request)) = serde_json::from_str::<Value>(request) else {
+        return Err("the call's request is not a JSON object".to_owned());
+    };
+    let mut body = None;
+    for (travel, facts) in request {
+        match travel.as_str() {
+            "body" => body = Some(facts),
+            "path" | "query" if facts.as_object().is_some_and(Map::is_empty) => {}
+            "path" | "query" => {
+                return Err("facts in the path or the query cannot be sent yet".to_owned());
+            }
+            _ => return Err(format!("the call's request has no place named {travel}")),
+        }
+    }
+    Ok(body.map_or_else(String::new, |body| body.to_string()))
 }
 
 /// One run to execute.
@@ -61,15 +85,6 @@ impl From<ToolRun> for Finished {
             startup_micros: run.startup_micros,
         }
     }
-}
-
-/// Whether `tool` can name a component file: lowercase letters, digits and `_` only, so it never
-/// reaches outside the tools' folder.
-pub fn is_tool_name(tool: &str) -> bool {
-    !tool.is_empty()
-        && tool
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 #[cfg(test)]

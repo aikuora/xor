@@ -9,7 +9,7 @@ use crate::credentials::{self, ConfiguredCredentials};
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Credential",
-    version = "0.1.0",
+    version = "0.2.0",
     description = "vault opens the one credential a request's connector needs, for egress."
 ))]
 struct CredentialDocument;
