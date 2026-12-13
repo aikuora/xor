@@ -11,4 +11,4 @@ mod tests;
 
 pub use adapters::http::router as operation_router;
 pub use adapters::postgres::PgTenancy;
-pub use application::install;
+pub use application::{deploy_allowed, install, tenant_admins};

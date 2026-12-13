@@ -51,7 +51,7 @@ fn read(path: &Path) -> anyhow::Result<Value> {
 
 #[test]
 fn the_contracts_exist() {
-    assert_eq!(documents().unwrap().len(), 6);
+    assert_eq!(documents().unwrap().len(), 7);
 }
 
 #[test]

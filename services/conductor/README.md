@@ -2,8 +2,9 @@
 
 The decider: it governs tool calls, hands each approved run to `sandbox` once, and records every
 external call before `egress` sends it. It also makes the operator's projects and the credentials
-that let a builder deploy one. It serves flow 1, the governed write, and the start of flow 2, the
-deploy.
+that let a builder deploy one, keeps each version a builder deploys with the manifest its build
+read, and answers what waits for a tenant admin. It serves flow 1, the governed write, and the start
+of flow 2, the deploy.
 
 ## How it works
 
@@ -27,6 +28,8 @@ flowchart LR
   runs -- "record how a run ended" --> record
   record -- "is this the running run's call?" --> runs
   tenancy["tenancy: operator, projects, deploy credentials"]
+  deploys["deploys: versions, builds, what waits"]
+  deploys -- "may this credential deploy? how many tenant admins?" --> tenancy
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
@@ -47,7 +50,19 @@ public interface; the `layers` check keeps it so.
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
   issuers it trusts and the invitation of its first tenant admin; a deploy credential lets a
   builder deploy one project for an hour, and another operator's project is not found. Interface:
-  `install` and the operation routes.
+  `install`, `deploy_allowed`, `tenant_admins` and the operation routes.
+- **deploys** owns `version`. An upload with a deploy credential of the project adds a version that
+  starts building, numbered one past the last; a credential of another project is not found, since
+  it is looked up inside the path's project. `sandbox` takes the oldest building version, and
+  taking it changes nothing, so a build whose process stopped is handed out again. The manifest it
+  reports is read into the project format: an unknown format or field refuses the version, naming
+  it, and so do names, hosts, paths or references outside the format's rules or counts over their
+  limits. A kept manifest, with its text's hash, is compared with the project's newest active
+  version for the changes that wait for a tenant admin: a connector that is new or whose host or
+  credential kind changed, an endpoint that is new or whose method, path, effect or facts changed,
+  and a tool that is new or uses an endpoint it did not use before; what is removed waits for no
+  one. A version is `active` once kept; the newest active one is the project's. Interface: the
+  deploy routes, and the work routes for builds and for the projects with work.
 
 ```mermaid
 stateDiagram-v2
@@ -63,11 +78,14 @@ stateDiagram-v2
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and approvals), the
 [operation API](../../contracts/external/operation.openapi.json) (projects and deploy credentials,
-with the operator's credential as a bearer token), on the same listener, the
+with the operator's credential as a bearer token) and the
+[deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
+the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, the
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
-signed yet. The module `api` builds the first four documents from the routes' own declarations
+signed yet. The module `api` builds the first five documents, and the project format's schema from the
+`deploys` domain's types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
 answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
 store failure answers `500`, and axum itself answers a malformed, oversized or non-JSON body with
@@ -90,6 +108,7 @@ erDiagram
   PROJECT ||--|{ TRUSTED_PROVIDER : "trusts"
   PROJECT ||--o{ INVITATION : "invites"
   PROJECT ||--o{ DEPLOY_CREDENTIAL : "lets deploy"
+  PROJECT ||--o{ VERSION : "deploys"
 ```
 
 - **tool_grant:** a tool of a project, its endpoint, and `read` or `write`.
@@ -105,10 +124,18 @@ erDiagram
   trusts, the hash of its first tenant admin's invitation, and the hash of each deploy credential
   with when it expires.
 
+- **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
+  manifest its build read with that text's `sha256()`, or the refusal, and the changes that wait.
+
+`projects_with_work()` answers which projects have a queued run or a building version, so `sandbox`
+starts a process for each. It reads across every project, so it runs with the rights of
+`xor_work`, a role that may log in nowhere and reads only `project_id` and `state` of the rows with
+work through policies of its own; only `xor_conductor` may call it, and it answers only ids.
+
 Every table but `operator_credential` has `project_id` with forced row-level security;
 `operator_credential` is a restricted table that only `xor_conductor` reads, through its own
-policy. `catalog.json` names the roles the `catalog` check judges, and `database/roles.sql` creates
-them.
+policy. `catalog.json` names the roles and the work function the `catalog` check judges, and
+`database/roles.sql` creates the roles.
 
 ## Sensitive zones
 

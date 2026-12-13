@@ -2,8 +2,8 @@
 
 The schemas of what crosses between Xor's units. They serve flow 1, the governed write: a tool
 call, its approval, the run handed to `sandbox`, the call recorded by `conductor` before `egress`
-sends it, and the credential `vault` gives `egress`; and the start of flow 2, the deploy: projects
-and deploy credentials.
+sends it, and the credential `vault` gives `egress`; and the start of flow 2, the deploy: projects,
+deploy credentials, versions, their builds and the project format.
 
 ## How it works
 
@@ -17,7 +17,9 @@ Every `.openapi.json` file is generated from the code of the unit that provides 
 hand: its module `api` builds the document with utoipa and utoipa-axum from the routes' own
 declarations and the wire types' schemas, its version included, and writes it with
 `moon run repo:contracts`. Each document holds every schema it uses, each with `examples`, and
-points into no other file. `tool.wit` is written by hand: it is the tool interface's own source, and
+points into no other file. `project.schema.json` is generated the same way, from `conductor`'s
+`deploys` domain types with schemars, with its own `x-version`, whose major is the manifest's
+`format`. `tool.wit` is written by hand: it is the tool interface's own source, and
 both sides' bindings are generated from it.
 
 | Test | What fails it |
@@ -37,7 +39,9 @@ OpenAPI 3.1, formats included.
 | Tool interface: a project's component, its `manifest` and `run` exports, and its calls by endpoint name | [external/tool.wit](external/tool.wit) | `sandbox` | projects' components |
 | Platform API: tool calls and approvals | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
 | Operation API: projects and deploy credentials, with the operator's credential | [external/operation.openapi.json](external/operation.openapi.json) | `conductor` | operators |
-| Work | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
+| Deploy API: versions and what waits for a tenant admin, with a deploy credential | [external/deploy.openapi.json](external/deploy.openapi.json) | `conductor` | builders |
+| Project format: the manifest a project's build reads | [external/project.schema.json](external/project.schema.json) | `conductor` | projects, through the SDK |
+| Work: which projects have work, and each project's runs and builds | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
 | Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |
 | Record before sending | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
 | Credential | [internal/credential.openapi.json](internal/credential.openapi.json) | `vault` | `egress` |

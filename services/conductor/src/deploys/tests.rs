@@ -1,0 +1,334 @@
+//! Deploys against conductor's own migrations in PostgreSQL 18, through the deploy and work APIs as
+//! `conductor serve` serves them, so every answer is one the contracts declare.
+
+use schema::{Operation, Served};
+use serde_json::{Value, json};
+
+use crate::database::testing::{Database, database};
+use crate::platform::Platform;
+use crate::tenancy::{PgTenancy, install};
+use crate::{internal_api, platform_api};
+
+const DEPLOY: &str = "external/deploy.openapi.json";
+const WORK: &str = "internal/work.openapi.json";
+const UPLOAD: Operation = Operation {
+    contract: DEPLOY,
+    method: "POST",
+    path: "/v1/projects/{project}/versions",
+};
+const READ: Operation = Operation {
+    contract: DEPLOY,
+    method: "GET",
+    path: "/v1/projects/{project}/versions/{version}",
+};
+const PROJECTS: Operation = Operation {
+    contract: WORK,
+    method: "GET",
+    path: "/internal/v1/work/projects",
+};
+const NEXT: Operation = Operation {
+    contract: WORK,
+    method: "GET",
+    path: "/internal/v1/projects/{project_id}/builds/next",
+};
+const FINISH: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/builds/{version_id}",
+};
+
+/// A project made through the operation API, and a deploy credential of it.
+struct Deployer {
+    platform: Served,
+    internal: Served,
+    project: String,
+    credential: String,
+}
+
+async fn operation(
+    platform: &Served,
+    operator: &str,
+    path: &str,
+    values: &[&str],
+    body: Option<&Value>,
+) -> Value {
+    let operation = Operation {
+        contract: "external/operation.openapi.json",
+        method: "POST",
+        path,
+    };
+    platform
+        .call_as(&operation, values, Some(operator), body)
+        .await
+        .unwrap()
+        .json()
+        .unwrap()
+}
+
+async fn deployer(database: &Database) -> Deployer {
+    let operator = install(&PgTenancy::new(database.app.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    let platform = Served::start(platform_api(Platform::new(&database.app)))
+        .await
+        .unwrap();
+    let internal = Served::start(internal_api(Platform::new(&database.app)))
+        .await
+        .unwrap();
+    let new = json!({"name": "acme-notes", "oidc": ["https://accounts.acme.example"]});
+    let made = operation(&platform, &operator, "/v1/projects", &[], Some(&new)).await;
+    let project = made["id"].as_str().unwrap().to_owned();
+    let path = "/v1/projects/{project}/deploy-credentials";
+    let credential = operation(&platform, &operator, path, &[&project], None).await["credential"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    Deployer {
+        platform,
+        internal,
+        project,
+        credential,
+    }
+}
+
+fn notes(host: &str) -> String {
+    json!({
+        "format": 1,
+        "connectors": [{"name": "notes", "host": host, "credential": {"kind": "bearer"},
+            "endpoints": {"create": {"method": "POST", "path": "/notes", "effect": "write",
+                "facts": {"text": {"in": "body"}}}}}],
+        "tools": [{"name": "add_note", "description": "Adds a note.", "uses": ["notes.create"]}]
+    })
+    .to_string()
+}
+
+impl Deployer {
+    async fn upload(&self, bundle: &str, credential: &str) -> (u16, Value) {
+        let body = json!({"bundle": bundle});
+        let answer = self
+            .platform
+            .call_as(&UPLOAD, &[&self.project], Some(credential), Some(&body))
+            .await
+            .unwrap();
+        (answer.status, answer.json().unwrap_or(Value::Null))
+    }
+
+    async fn read(&self, version: &str) -> (u16, Value) {
+        let answer = self
+            .platform
+            .call_as(
+                &READ,
+                &[&self.project, version],
+                Some(&self.credential),
+                None,
+            )
+            .await
+            .unwrap();
+        (answer.status, answer.json().unwrap_or(Value::Null))
+    }
+
+    /// Takes the next build and reports `result` for it; the status of the report.
+    async fn build(&self, result: &Value) -> u16 {
+        let next: Value = self
+            .internal
+            .call(&NEXT, &[&self.project], None)
+            .await
+            .unwrap()
+            .json()
+            .unwrap();
+        let version = next["version_id"].as_str().unwrap();
+        self.internal
+            .call(&FINISH, &[&self.project, version], Some(result))
+            .await
+            .unwrap()
+            .status
+    }
+
+    /// Deploys a version whose build reports `manifest`; the version as the deploy API answers it.
+    async fn deploy(&self, manifest: &str) -> Value {
+        let (status, accepted) = self.upload("export {};", &self.credential).await;
+        assert_eq!(status, 202);
+        assert_eq!(self.build(&json!({"manifest": manifest})).await, 204);
+        self.read(&accepted["version"].to_string()).await.1
+    }
+}
+
+#[tokio::test]
+async fn deploy_answers_are_declared_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    let (status, accepted) = deployer.upload("export {};", &deployer.credential).await;
+    assert_eq!((status, accepted["version"].as_u64()), (202, Some(1)));
+    let (status, building) = deployer.read("1").await;
+    assert_eq!(
+        (status, building["state"].as_str()),
+        (200, Some("building"))
+    );
+    assert_eq!(building["tenant_admins"], 1);
+    assert_eq!(deployer.read("2").await.0, 404);
+    let other = "3c9e1f70-2b4d-4e8a-a1c5-7d6f0e2b9a83";
+    assert_eq!(deployer.upload("export {};", other).await.0, 401);
+    let big = "x".repeat(protocol::BUNDLE_MAX_BYTES + 1);
+    assert_eq!(deployer.upload(&big, &deployer.credential).await.0, 413);
+    let large = "x".repeat(200 * 1024);
+    assert_eq!(
+        deployer.upload(&large, &deployer.credential).await.0,
+        202,
+        "a bundle over the API's usual body limit"
+    );
+    sqlx::query("UPDATE deploy_credential SET expires_at = now() - interval '1 second'")
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        deployer.upload("export {};", &deployer.credential).await.0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn a_credential_of_another_project_is_not_found_in_postgres() {
+    let database = database().await;
+    let first = deployer(&database).await;
+    let new = json!({"name": "other", "oidc": ["https://accounts.acme.example"]});
+    // A second project of the same operator, with a credential of its own: neither opens the other.
+    let second = deployer_of_second(&database, &first, &new).await;
+    let answer = first
+        .platform
+        .call_as(
+            &UPLOAD,
+            &[&second],
+            Some(&first.credential),
+            Some(&json!({"bundle": "x"})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 401);
+}
+
+async fn deployer_of_second(database: &Database, first: &Deployer, new: &Value) -> String {
+    // The operator's credential is shown once, so the second project is made as the superuser.
+    let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(&database.admin)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO project (project_id, operator_id, name) SELECT $1::uuid, operator_id, $2 FROM project WHERE project_id = $3::uuid")
+        .bind(&id)
+        .bind(new["name"].as_str().unwrap())
+        .bind(&first.project)
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn builds_keep_what_waits_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    let first = deployer.deploy(&notes("api.notes.example")).await;
+    assert_eq!(first["state"], "active");
+    assert_eq!(first["changes"].as_array().unwrap().len(), 3);
+    let unchanged = deployer.deploy(&notes("api.notes.example")).await;
+    assert_eq!(
+        (unchanged["state"].as_str(), unchanged["changes"].clone()),
+        (Some("active"), json!([]))
+    );
+    let moved = deployer.deploy(&notes("api2.notes.example")).await;
+    assert_eq!(
+        moved["changes"],
+        json!([{"kind": "connector", "name": "notes", "host": "api2.notes.example", "credential": "bearer"}])
+    );
+    let mut unknown: Value = serde_json::from_str(&notes("api.notes.example")).unwrap();
+    unknown["top_surprise"] = json!(true);
+    let refused = deployer.deploy(&unknown.to_string()).await;
+    assert_eq!(refused["state"], "refused");
+    assert!(
+        refused["refusal"]
+            .as_str()
+            .unwrap()
+            .contains("top_surprise"),
+        "{refused}"
+    );
+    let (_, accepted) = deployer.upload("export {};", &deployer.credential).await;
+    assert_eq!(
+        deployer
+            .build(&json!({"refusal": "the manifest answered differently on a second read"}))
+            .await,
+        204
+    );
+    let (_, read) = deployer.read(&accepted["version"].to_string()).await;
+    assert_eq!(
+        read["refusal"],
+        "the manifest answered differently on a second read"
+    );
+}
+
+impl Deployer {
+    /// The answer of a work operation, its status and its body.
+    async fn work(
+        &self,
+        operation: &Operation<'_>,
+        values: &[&str],
+        body: Option<&Value>,
+    ) -> (u16, Value) {
+        let answer = self.internal.call(operation, values, body).await.unwrap();
+        (answer.status, answer.json().unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn only_projects_with_work_are_named_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    assert_eq!(
+        deployer.work(&PROJECTS, &[], None).await,
+        (200, json!({"projects": []}))
+    );
+    deployer.upload("export {};", &deployer.credential).await;
+    let some = json!({"projects": [deployer.project]});
+    assert_eq!(deployer.work(&PROJECTS, &[], None).await, (200, some));
+    assert_eq!(deployer.build(&json!({"refusal": "no"})).await, 204);
+    assert_eq!(
+        deployer.work(&PROJECTS, &[], None).await,
+        (200, json!({"projects": []}))
+    );
+}
+
+#[tokio::test]
+async fn build_answers_are_declared_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    let project = deployer.project.as_str();
+    assert_eq!(deployer.work(&NEXT, &[project], None).await.0, 204);
+    deployer.upload("export {};", &deployer.credential).await;
+    let (_, next) = deployer.work(&NEXT, &[project], None).await;
+    let version = next["version_id"].as_str().unwrap();
+    let (_, again) = deployer.work(&NEXT, &[project], None).await;
+    assert_eq!(again["version_id"], version, "asking changes nothing");
+    let both = json!({"manifest": "{}", "refusal": "no"});
+    assert_eq!(
+        deployer
+            .work(&FINISH, &[project, version], Some(&both))
+            .await
+            .0,
+        400
+    );
+    let refusal = json!({"refusal": "no"});
+    assert_eq!(
+        deployer
+            .work(&FINISH, &[project, version], Some(&refusal))
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        deployer
+            .work(&FINISH, &[project, version], Some(&refusal))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(deployer.work(&NEXT, &["nope"], None).await.0, 404);
+}

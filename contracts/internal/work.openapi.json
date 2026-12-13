@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor for the next run of its project, and returns its result.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, and returns how each ended.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -10,6 +10,109 @@
     "version": "0.2.0"
   },
   "paths": {
+    "/internal/v1/projects/{project_id}/builds/next": {
+      "get": {
+        "summary": "The project's oldest version still building. Asking changes nothing, so a build whose process\nstopped before answering is handed out again.",
+        "operationId": "nextBuild",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version and its bundle.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Build"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No version is building."
+          },
+          "404": {
+            "description": "The project id is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/builds/{version_id}": {
+      "post": {
+        "summary": "How a version's build ended: the manifest `sandbox` read twice alike, which conductor then reads\ninto the project format, or why the build refused the version.",
+        "operationId": "finishBuild",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Kept."
+          },
+          "400": {
+            "description": "Not exactly one of a manifest and a refusal, or one over its limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such version is building.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
       "post": {
         "summary": "Stores a running run's result.",
@@ -112,10 +215,82 @@
           }
         }
       }
+    },
+    "/internal/v1/work/projects": {
+      "get": {
+        "summary": "The projects with a queued run or a building version, so `sandbox` starts a process for each.",
+        "operationId": "projectsWithWork",
+        "responses": {
+          "200": {
+            "description": "Their ids; none when nothing waits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectsWithWork"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Build": {
+        "type": "object",
+        "description": "One version to build: its bundle, one ES module with every dependency inlined.",
+        "required": [
+          "version_id",
+          "bundle"
+        ],
+        "properties": {
+          "bundle": {
+            "type": "string",
+            "maxLength": 8388608
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bundle": "export function manifest() { return \"{}\"; }",
+            "version_id": "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60"
+          }
+        ]
+      },
+      "BuildResult": {
+        "type": "object",
+        "description": "How a build ended: the manifest read twice and alike, or why the version is refused. Exactly\none of the two is present.",
+        "properties": {
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 262144
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "manifest": "{\"format\":1,\"connectors\":[],\"tools\":[]}"
+          },
+          {
+            "refusal": "the manifest answered differently on a second read"
+          }
+        ]
+      },
       "Error": {
         "type": "object",
         "description": "The error body of every internal contract.",
@@ -131,6 +306,29 @@
         "examples": [
           {
             "error": "not recorded"
+          }
+        ]
+      },
+      "ProjectsWithWork": {
+        "type": "object",
+        "description": "The projects with work waiting, so `sandbox` knows which to start a process for.",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "projects": [
+              "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"
+            ]
           }
         ]
       },

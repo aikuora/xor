@@ -1,4 +1,4 @@
-//! Identifiers of projects, runs, approvals and operators: UUIDs in their textual form, checked where they
+//! Identifiers of projects, runs, approvals, operators and versions: UUIDs in their textual form, checked where they
 //! enter, so the rest of the code never handles a malformed one.
 
 use std::fmt;
@@ -54,6 +54,10 @@ identifier!(
 identifier!(
     /// Who operates the platform and makes its projects.
     OperatorId
+);
+identifier!(
+    /// One version a builder deployed.
+    VersionId
 );
 
 #[cfg(test)]

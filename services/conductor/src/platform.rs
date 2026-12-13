@@ -2,6 +2,7 @@
 
 use sqlx::PgPool;
 
+use crate::deploys::PgDeploys;
 use crate::governance::PgGovernance;
 use crate::record::PgRecord;
 use crate::runs::PgRuns;
@@ -13,6 +14,7 @@ pub struct Platform {
     pub runs: PgRuns,
     pub record: PgRecord,
     pub tenancy: PgTenancy,
+    pub deploys: PgDeploys,
 }
 
 impl Platform {
@@ -22,6 +24,7 @@ impl Platform {
             runs: PgRuns::new(pool.clone()),
             record: PgRecord::new(pool.clone()),
             tenancy: PgTenancy::new(pool.clone()),
+            deploys: PgDeploys::new(pool.clone()),
         }
     }
 }

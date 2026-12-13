@@ -1,0 +1,165 @@
+//! Deploys' store in PostgreSQL: each version inside its project's row-level security, and the work
+//! function, the one query that reads across projects, which only answers their ids.
+
+use sqlx::{PgPool, Row};
+
+use crate::database::{StoreError, in_project};
+use crate::ids::{ProjectId, VersionId};
+
+use super::super::domain::{Change, VersionState};
+use super::super::ports::{Build, DeploysStore, Finished, StoredVersion};
+
+/// The uuid no project has.
+const NIL: &str = "00000000-0000-0000-0000-000000000000";
+/// Serializes the numbering of a project's versions, so two uploads never take the same number.
+const NUMBERING_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.version'), hashtext($1))";
+
+fn unknown(what: &str) -> StoreError {
+    StoreError::Unknown(what.chars().take(64).collect())
+}
+
+fn number(value: i32) -> Result<u32, StoreError> {
+    u32::try_from(value).map_err(|_| unknown(&value.to_string()))
+}
+
+#[derive(Clone)]
+pub struct PgDeploys {
+    pool: PgPool,
+}
+
+impl PgDeploys {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+impl DeploysStore for PgDeploys {
+    async fn add_version(&self, project: &ProjectId, bundle: &str) -> Result<u32, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        sqlx::query(NUMBERING_LOCK)
+            .bind(project.as_str())
+            .execute(&mut *transaction)
+            .await?;
+        let added: i32 = sqlx::query_scalar(
+            "INSERT INTO version (project_id, number, state, bundle)
+             SELECT $1::uuid, coalesce(max(number), 0) + 1, 'building', $2 FROM version
+             RETURNING number",
+        )
+        .bind(project.as_str())
+        .bind(bundle)
+        .fetch_one(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        number(added)
+    }
+
+    async fn version(
+        &self,
+        project: &ProjectId,
+        number: u32,
+    ) -> Result<Option<StoredVersion>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let Some(row) = sqlx::query(
+            "SELECT state, refusal, changes::text AS changes FROM version WHERE number = $1",
+        )
+        .bind(i64::from(number))
+        .fetch_optional(&mut *transaction)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let state: String = row.try_get("state")?;
+        let changes: Option<String> = row.try_get("changes")?;
+        let changes: Vec<Change> = match changes {
+            Some(text) => {
+                serde_json::from_str(&text).map_err(|error| unknown(&error.to_string()))?
+            }
+            None => Vec::new(),
+        };
+        Ok(Some(StoredVersion {
+            state: VersionState::parse(&state).ok_or_else(|| unknown(&state))?,
+            refusal: row.try_get("refusal")?,
+            changes,
+        }))
+    }
+
+    async fn next_build(&self, project: &ProjectId) -> Result<Option<Build>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let row = sqlx::query(
+            "SELECT id::text AS id, bundle FROM version WHERE state = 'building' ORDER BY number LIMIT 1",
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        row.map(|row| {
+            let id: String = row.try_get("id")?;
+            Ok(Build {
+                version: VersionId::parse(&id).map_err(|error| unknown(&error.0))?,
+                bundle: row.try_get("bundle")?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn previous_manifest(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+    ) -> Result<Option<Option<String>>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT (SELECT p.manifest FROM version p
+                     WHERE p.state = 'active' AND p.number < v.number ORDER BY p.number DESC LIMIT 1)
+             FROM version v WHERE v.id = $1::uuid AND v.state = 'building'",
+        )
+        .bind(version.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?)
+    }
+
+    async fn finish(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+        finished: &Finished,
+    ) -> Result<bool, StoreError> {
+        let (state, manifest, refusal, changes) = match finished {
+            Finished::Active { manifest, changes } => (
+                VersionState::Active,
+                Some(manifest.as_str()),
+                None,
+                Some(serde_json::to_string(changes).map_err(|error| unknown(&error.to_string()))?),
+            ),
+            Finished::Refused(reason) => (VersionState::Refused, None, Some(reason.as_str()), None),
+        };
+        let mut transaction = in_project(&self.pool, project).await?;
+        let updated = sqlx::query(
+            "UPDATE version SET state = $2, manifest = $3::text, refusal = $4::text,
+                    manifest_hash = sha256(convert_to($3::text, 'UTF8')), changes = $5::jsonb
+             WHERE id = $1::uuid AND state = 'building'",
+        )
+        .bind(version.as_str())
+        .bind(state.as_str())
+        .bind(manifest)
+        .bind(refusal)
+        .bind(changes)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn projects_with_work(&self) -> Result<Vec<ProjectId>, StoreError> {
+        // A pooled connection keeps the project setting an earlier transaction made, as an empty
+        // text once that transaction ended, which the projects' isolation policies cannot read as
+        // a uuid. The nil uuid makes them match no row, so only the work role's policies apply.
+        let nil = ProjectId::parse(NIL).map_err(|error| unknown(&error.0))?;
+        let mut transaction = in_project(&self.pool, &nil).await?;
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id::text FROM projects_with_work() AS id ORDER BY 1")
+                .fetch_all(&mut *transaction)
+                .await?;
+        ids.iter()
+            .map(|id| ProjectId::parse(id).map_err(|error| unknown(&error.0)))
+            .collect()
+    }
+}

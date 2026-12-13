@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project manifest",
+  "description": "What a project declares: every connector its tools call, and every tool.",
+  "type": "object",
+  "properties": {
+    "connectors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Connector"
+      }
+    },
+    "format": {
+      "description": "The project format the manifest is written in; this version reads format 1.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Tool"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "connectors": [
+        {
+          "credential": {
+            "kind": "bearer"
+          },
+          "endpoints": {
+            "create": {
+              "effect": "write",
+              "facts": {
+                "text": {
+                  "in": "body"
+                }
+              },
+              "method": "POST",
+              "path": "/notes"
+            }
+          },
+          "host": "api.notes.example",
+          "name": "notes"
+        }
+      ],
+      "format": 1,
+      "tools": [
+        {
+          "description": "Adds a note.",
+          "name": "add_note",
+          "uses": [
+            "notes.create"
+          ]
+        }
+      ]
+    }
+  ],
+  "required": [
+    "format",
+    "connectors",
+    "tools"
+  ],
+  "x-version": "1.0.0",
+  "$defs": {
+    "Connector": {
+      "description": "Where tools may call, and the kind of credential the tenant admin enters for it.",
+      "type": "object",
+      "properties": {
+        "credential": {
+          "$ref": "#/$defs/Credential"
+        },
+        "endpoints": {
+          "description": "Each endpoint by its name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Endpoint"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "host": {
+          "description": "The host the connector calls, over HTTPS.",
+          "type": "string",
+          "maxLength": 253,
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "host",
+        "credential",
+        "endpoints"
+      ]
+    },
+    "Credential": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/CredentialKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "CredentialKind": {
+      "type": "string",
+      "enum": [
+        "bearer"
+      ]
+    },
+    "Effect": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "Endpoint": {
+      "description": "One call a connector allows.",
+      "type": "object",
+      "properties": {
+        "effect": {
+          "description": "The builder's proposal; the tenant admin decides.",
+          "$ref": "#/$defs/Effect"
+        },
+        "facts": {
+          "description": "Each fact by its name: a value approvals show, and where it travels.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Fact"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "method": {
+          "$ref": "#/$defs/Method"
+        },
+        "path": {
+          "description": "The path below the host, starting with `/`.",
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path",
+        "effect",
+        "facts"
+      ]
+    },
+    "Fact": {
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "Where the fact travels in the call.",
+          "$ref": "#/$defs/Travel"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "in"
+      ]
+    },
+    "Method": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "Tool": {
+      "description": "What the AI can call.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "uses": {
+          "description": "The endpoints it may call, each `<connector>.<endpoint>`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "uses"
+      ]
+    },
+    "Travel": {
+      "type": "string",
+      "enum": [
+        "path",
+        "query",
+        "body"
+      ]
+    }
+  }
+}

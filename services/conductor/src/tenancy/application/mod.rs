@@ -1,5 +1,5 @@
-//! Tenancy's use cases: making the first operator, making a project, and giving a builder an hour
-//! to deploy it.
+//! Tenancy's use cases: making the first operator, making a project, giving a builder an hour to
+//! deploy it, and checking that credential.
 
 use crate::database::StoreError;
 use crate::ids::{OperatorId, ProjectId};
@@ -57,4 +57,21 @@ pub async fn issue_deploy_credential(
     Ok(store
         .make_deploy_credential(project, DEPLOY_CREDENTIAL_SECONDS)
         .await?)
+}
+
+/// Whether `secret` lets its bearer deploy `project` now.
+pub async fn deploy_allowed(
+    store: &impl TenancyStore,
+    project: &ProjectId,
+    secret: &str,
+) -> Result<bool, StoreError> {
+    store.deploy_credential_valid(project, secret).await
+}
+
+/// How many tenant admins `project` has, counting each invited one.
+pub async fn tenant_admins(
+    store: &impl TenancyStore,
+    project: &ProjectId,
+) -> Result<u32, StoreError> {
+    store.tenant_admins(project).await
 }

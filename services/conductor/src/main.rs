@@ -5,6 +5,7 @@
 mod api;
 mod config;
 mod database;
+mod deploys;
 mod governance;
 mod http;
 mod ids;
@@ -59,7 +60,10 @@ async fn install(url: &str) -> Result<(), ServeError> {
 
 /// The platform API, for apps and people.
 fn platform_api(platform: Platform) -> Router {
-    let (routes, _) = api::platform().merge(api::operation()).split_for_parts();
+    let (routes, _) = api::platform()
+        .merge(api::operation())
+        .merge(api::deploy())
+        .split_for_parts();
     routes
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)

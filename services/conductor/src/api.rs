@@ -6,13 +6,15 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{governance, record, runs, tenancy};
+use crate::{deploys, governance, record, runs, tenancy};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
 
 /// The operator's credential, which `conductor install` made.
 const OPERATOR: Bearer = Bearer("operator");
+/// A credential that lets a builder deploy one project for an hour.
+const DEPLOY: Bearer = Bearer("deploy");
 
 impl Modify for Bearer {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
@@ -36,6 +38,17 @@ impl Modify for Bearer {
 struct OperationDocument;
 
 #[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Deploy API",
+        version = "0.1.0",
+        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a tenant admin."
+    ),
+    modifiers(&DEPLOY)
+)]
+struct DeployDocument;
+
+#[derive(OpenApi)]
 #[openapi(info(
     title = "Platform API",
     version = "0.1.0",
@@ -47,7 +60,7 @@ struct PlatformDocument;
 #[openapi(info(
     title = "Work",
     version = "0.2.0",
-    description = "sandbox asks conductor for the next run of its project, and returns its result."
+    description = "sandbox asks conductor which projects have work, then for a project's next run or build, and returns how each ended."
 ))]
 struct WorkDocument;
 
@@ -71,9 +84,16 @@ pub fn operation() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(OperationDocument::openapi()).merge(tenancy::operation_router())
 }
 
+/// The deploy API, for builders: `contracts/external/deploy.openapi.json`.
+pub fn deploy() -> OpenApiRouter<Platform> {
+    OpenApiRouter::with_openapi(DeployDocument::openapi()).merge(deploys::deploy_router())
+}
+
 /// The work API, for `sandbox`: `contracts/internal/work.openapi.json`.
 pub fn work() -> OpenApiRouter<Platform> {
-    OpenApiRouter::with_openapi(WorkDocument::openapi()).merge(runs::internal_router())
+    OpenApiRouter::with_openapi(WorkDocument::openapi())
+        .merge(runs::internal_router())
+        .merge(deploys::internal_router())
 }
 
 /// The record-before-sending API, for `egress`: `contracts/internal/record.openapi.json`.

@@ -1,0 +1,402 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Deploy API",
+    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a tenant admin.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/projects/{project}/versions": {
+      "post": {
+        "summary": "Adds a version from its bundle; it starts building.",
+        "operationId": "uploadVersion",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Added; it builds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid deploy credential for this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The bundle is larger than 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "deploy": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/versions/{version}": {
+      "get": {
+        "summary": "A version, how its build went, and what waits for a tenant admin.",
+        "operationId": "readVersion",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid deploy credential for this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "deploy": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Change": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A connector that is new, or whose host or credential kind changed.",
+            "required": [
+              "name",
+              "host",
+              "credential",
+              "kind"
+            ],
+            "properties": {
+              "credential": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "connector"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An endpoint that is new, or whose method, path, effect or facts changed; each fact with\nwhere it travels (`path`, `query` or `body`).",
+            "required": [
+              "connector",
+              "name",
+              "method",
+              "path",
+              "effect",
+              "facts",
+              "kind"
+            ],
+            "properties": {
+              "connector": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string"
+              },
+              "facts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "endpoint"
+                ]
+              },
+              "method": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A tool that is new, or uses an endpoint it did not use before.",
+            "required": [
+              "name",
+              "uses",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tool"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "uses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "description": "One change that waits for a tenant admin: a connector, an endpoint or a tool, as the version\ndeclares it.",
+        "examples": [
+          {
+            "credential": "bearer",
+            "host": "api.notes.example",
+            "kind": "connector",
+            "name": "notes"
+          },
+          {
+            "connector": "notes",
+            "effect": "write",
+            "facts": {
+              "text": "body"
+            },
+            "kind": "endpoint",
+            "method": "POST",
+            "name": "create",
+            "path": "/notes"
+          },
+          {
+            "kind": "tool",
+            "name": "add_note",
+            "uses": [
+              "notes.create"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "description": "What went wrong, in the platform API's own words.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "error": "the approval was already answered"
+          }
+        ]
+      },
+      "NewVersion": {
+        "type": "object",
+        "description": "A version's bundle: one ES module with every dependency inlined, as the SDK's build writes it.",
+        "required": [
+          "bundle"
+        ],
+        "properties": {
+          "bundle": {
+            "type": "string",
+            "maxLength": 8388608,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bundle": "export function manifest() { return \"{}\"; }"
+          }
+        ]
+      },
+      "Version": {
+        "type": "object",
+        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\ntenant admin, and how many tenant admins the project has, its invited first one included.",
+        "required": [
+          "version",
+          "state",
+          "changes",
+          "tenant_admins"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "building",
+              "active",
+              "refused"
+            ]
+          },
+          "tenant_admins": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "changes": [
+              {
+                "kind": "tool",
+                "name": "add_note",
+                "uses": [
+                  "notes.create"
+                ]
+              }
+            ],
+            "state": "active",
+            "tenant_admins": 1,
+            "version": 1
+          },
+          {
+            "changes": [],
+            "refusal": "the manifest answered differently on a second read",
+            "state": "refused",
+            "tenant_admins": 1,
+            "version": 2
+          }
+        ]
+      },
+      "VersionAccepted": {
+        "type": "object",
+        "description": "The version just added, which starts building.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "version": 1
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "deploy": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

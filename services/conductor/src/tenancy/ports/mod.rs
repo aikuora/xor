@@ -54,4 +54,18 @@ pub trait TenancyStore: Sync {
         project: &ProjectId,
         seconds: i32,
     ) -> impl Future<Output = Result<DeployCredential, StoreError>> + Send;
+
+    /// Whether `secret` is a deploy credential of `project` that has not expired; one of another
+    /// project is not found, since the query runs inside `project`.
+    fn deploy_credential_valid(
+        &self,
+        project: &ProjectId,
+        secret: &str,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// How many tenant admins `project` has, counting each invited one.
+    fn tenant_admins(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
 }

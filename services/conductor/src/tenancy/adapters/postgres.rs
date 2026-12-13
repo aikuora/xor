@@ -146,4 +146,28 @@ impl TenancyStore for PgTenancy {
         transaction.commit().await?;
         Ok(DeployCredential { secret, expires_at })
     }
+
+    async fn deploy_credential_valid(
+        &self,
+        project: &ProjectId,
+        secret: &str,
+    ) -> Result<bool, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM deploy_credential
+                            WHERE secret_hash = sha256(convert_to($1, 'UTF8')) AND expires_at > now())",
+        )
+        .bind(secret)
+        .fetch_one(&mut *transaction)
+        .await?)
+    }
+
+    async fn tenant_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM invitation WHERE role = 'tenant_admin'")
+                .fetch_one(&mut *transaction)
+                .await?;
+        u32::try_from(count).map_err(|_| unknown(&count.to_string()))
+    }
 }

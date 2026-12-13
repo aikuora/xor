@@ -1,0 +1,17 @@
+//! The ports of deploys to the other modules of conductor, through their public interfaces.
+
+use crate::database::StoreError;
+use crate::ids::ProjectId;
+use crate::tenancy::{PgTenancy, deploy_allowed, tenant_admins};
+
+use super::super::ports::DeployAccess;
+
+impl DeployAccess for PgTenancy {
+    async fn allowed(&self, project: &ProjectId, secret: &str) -> Result<bool, StoreError> {
+        deploy_allowed(self, project, secret).await
+    }
+
+    async fn tenant_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
+        tenant_admins(self, project).await
+    }
+}
