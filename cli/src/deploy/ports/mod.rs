@@ -16,7 +16,7 @@ pub struct BuildFailure(pub String);
 pub trait Builder {
     async fn available(&self) -> bool;
 
-    /// `pnpm install`, which enforces the Node range and the pnpm version the project declares.
+    /// `pnpm install`, which enforces the Node range the project declares.
     async fn install(&self, folder: &Path) -> Result<(), BuildFailure>;
 
     /// The project's build, which writes the bundle.

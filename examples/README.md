@@ -13,9 +13,10 @@ They serve flow 2, deploying a project.
 ## How it works
 
 `examples/<name>/xor/` is the `xor/` folder a builder gets from that example: its `package.json`
-names its entry file as `main`, the Node range and pnpm version it runs with, and `@aikuora/xor`
-with Vite, which `xor deploy` runs, and its `description` says the feature the example shows, the
-line `xor init --template` lists it with.
+names its entry file as `main`, the Node range it runs with, and `@aikuora/xor` with Vite, which
+`xor deploy` runs, and its `description` says the feature the example shows, the line `xor init
+--template` lists it with. An example pins no pnpm version (`packageManager`), so a builder
+installs it with the pnpm they have: pnpm 10 cannot switch to a pinned pnpm 12.
 
 An example is never tagged, released or published. Its `package.json` carries its own `version`,
 raised when the example gains or loses something, and names the range of `@aikuora/xor` it is

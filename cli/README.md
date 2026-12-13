@@ -82,7 +82,7 @@ once. Interface: `create`, `project_id`, `NewProject`, the `Files` port and the 
 
 **deploy** checks that the folder holds a `package.json`, finds the project's id, checks that pnpm
 is installed and runs `pnpm install --config.engine-strict=true`, so pnpm refuses a Node outside
-`engines.node` and fetches the pnpm of `packageManager`, then `pnpm exec vite build`; pnpm's output
+`engines.node`, then `pnpm exec vite build`, with the builder's own pnpm; pnpm's output
 is shown as it runs, and a failure adds one line saying what failed. It reads
 `.xor/build/project.js`, refuses one over 8 MiB, gets a deploy credential with the operator
 credential, uploads the bundle, and reads the version every second, up to 600 times, until it runs
