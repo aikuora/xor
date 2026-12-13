@@ -72,14 +72,18 @@ jobs:
       - if: steps.affected.outputs.catalog == 'true'
         run: moon ci repo:catalog repo:integration
 
+  # Rendering diagrams starts Chrome, which needs libraries ubuntu-slim lacks (libatk among them)
+  # and, on Ubuntu 24.04, an unprivileged user namespace for its sandbox, which AppArmor blocks
+  # unless lifted; the runner is thrown away after the job, as in release.yml.
   documents:
     name: links, diagrams and TypeScript
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           cache: false
