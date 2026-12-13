@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "services/*", "tools/*"]
+members = ["cli", "crates/*", "services/*", "tools/*"]
 # The fixtures are minimal repositories the checks' tests copy and judge, not members.
 exclude = ["tools/checks/tests/fixtures"]
 
