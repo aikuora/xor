@@ -1,6 +1,7 @@
 # The repository's devtools at the root, and the Node packages of its units.
 packages:
   - "services/sandbox/compiler"
+  - "sdk/typescript"
 # Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
 allowBuilds:
   puppeteer: true

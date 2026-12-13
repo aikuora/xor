@@ -45,6 +45,7 @@ moon run repo:format
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
 | Run the end-to-end test of the governed write, in Docker | `moon run repo:e2e` |
+| Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto
@@ -63,6 +64,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
+| [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors and tools in TypeScript, and the build that bundles them |
 
 `tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
 shared checks, with jsonschema.

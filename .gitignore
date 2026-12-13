@@ -33,3 +33,6 @@ $RECYCLE.BIN/
 /target/
 .moon/cache/
 node_modules/
+# The SDK's build and the types it generates from the contracts
+/sdk/typescript/dist/
+/sdk/typescript/src/generated/

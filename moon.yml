@@ -65,13 +65,32 @@ tasks:
     command: 'pnpm exec vp lint --deny-warnings'
     inputs: ['**/*.ts', 'vite.config.ts', 'package.json']
 
-  # The tool's import types are generated from the WIT before checking, so they cannot drift.
+  # The tool's import types and the SDK's types are generated from the WIT and the project format
+  # before checking, so they cannot drift.
   typecheck:
     script: |
       pnpm exec jco guest-types contracts/external/tool.wit -n project -o target/e2e/types > /dev/null
+      pnpm --filter @aikuora/xor --silent run generate
       pnpm exec tsc --noEmit -p tsconfig.json
       pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
-    inputs: ['**/*.ts', '**/tsconfig.json', 'contracts/external/tool.wit', 'package.json']
+      pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
+    inputs:
+      - '**/*.ts'
+      - '**/tsconfig*.json'
+      - 'contracts/external/tool.wit'
+      - 'contracts/external/project.schema.json'
+      - '**/package.json'
+
+  # The SDK's tests, with Vitest through Vite+, on the types generated as `typecheck` makes them.
+  sdk-test:
+    script: |
+      pnpm --filter @aikuora/xor --silent run generate
+      pnpm exec vp test run --root sdk/typescript
+    inputs:
+      - 'sdk/typescript/**/*'
+      - 'contracts/external/tool.wit'
+      - 'contracts/external/project.schema.json'
+      - 'pnpm-lock.yaml'
 
   clippy:
     command: 'sh tools/cargo.sh clippy --workspace --all-targets --locked -- -D warnings'
@@ -228,6 +247,7 @@ tasks:
       - '~:ts-format-check'
       - '~:ts-lint'
       - '~:typecheck'
+      - '~:sdk-test'
       - '~:clippy'
       - '~:deny'
       - '~:filesize'
