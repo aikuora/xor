@@ -8,10 +8,9 @@ collaborators, through GitHub's interaction limits, renewed every 6 months.
 
 1. Branch from an updated `main`. A change enters `main` only through a pull request whose CI
    passed and that is up to date with `main`, squashed into one commit: its subject is the pull
-   request's title, written like a commit subject (point 3) in at most 66 characters, since
-   GitHub appends the pull request's number, and its body lists the branch's commits. Which checks
-   run on a pull request, on `main`, every night and on a release is in
-   [docs/checks.md](docs/checks.md#when-it-runs).
+   request's title (point 5), followed by GitHub with the pull request's number, and its body lists
+   the branch's commits. Which checks run on a pull request, on `main`, every night and on a
+   release is in [docs/checks.md](docs/checks.md#when-it-runs).
 2. Install the tools and the git hooks with the setup command of [README.md](README.md), and keep
    every check passing: `moon run repo:check`.
 3. Write each commit as a Conventional Commit of type build, chore, ci, docs, feat, fix, perf,
@@ -21,8 +20,9 @@ collaborators, through GitHub's interaction limits, renewed every 6 months.
 4. Sign off every commit of an outside contribution with the Developer Certificate of Origin
    (<https://developercertificate.org>): `git commit -s`. The sign-off line is the one place where a
    commit names its author, because the certificate requires it.
-5. Open the pull request with a Conventional Commit title of at most 72 characters, and fill every
-   section of its template.
+5. Open the pull request with a Conventional Commit title of at most 66 characters, whose type is
+   the highest among its commits, with `!` if any breaks compatibility, and fill every section of
+   its template.
 
 A pull request from a fork is code no one has reviewed: its CI runs without secrets, GitHub asks a
 maintainer to allow the first run of each new contributor, and a maintainer merges it by hand, or
