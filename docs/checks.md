@@ -18,6 +18,7 @@ what its row says.
 | `duplication` | a duplicated block over 50 tokens (jscpd) |
 | `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed, or a function with its owner's rights other than the erasure function and a work function that returns only project ids, read by a role that sees only the columns it names, and called only by the application role |
 | `layers` | in a module of a unit or of `cli`, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
+| `published` | an example in `examples/` without a version of its own, or whose range of `@aikuora/xor` no published version satisfies, as the registry answers |
 | `osv` | a known vulnerability in a lockfile |
 | `secrets` | a secret anywhere in the history (betterleaks) |
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |

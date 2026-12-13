@@ -10,6 +10,7 @@ mod error;
 mod filesize;
 mod layers;
 mod lint_config;
+mod published;
 mod reasons;
 mod report;
 mod sources;
@@ -22,7 +23,7 @@ use std::process::ExitCode;
 use error::CheckError;
 use violation::Violation;
 
-const USAGE: &str = "usage: checks <filesize|reasons|lint-config|complexity|duplication|clippy|deny|catalog|layers> <root>";
+const USAGE: &str = "usage: checks <filesize|reasons|lint-config|complexity|duplication|clippy|deny|catalog|layers|published> <root>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,19 +44,27 @@ fn main() -> ExitCode {
     }
 }
 
+type Check = fn(&Path) -> Result<Vec<Violation>, CheckError>;
+
+const CHECKS: [(&str, Check); 10] = [
+    (filesize::RULE, filesize::run),
+    (reasons::RULE, reasons::run),
+    (lint_config::RULE, lint_config::run),
+    (complexity::RULE, complexity::run),
+    (duplication::RULE, duplication::run),
+    (clippy::RULE, clippy::run),
+    (deny::RULE, deny::run),
+    (catalog::RULE, catalog::run),
+    (layers::RULE, layers::run),
+    (published::RULE, published::run),
+];
+
 fn run(check: &str, root: &Path) -> Result<Vec<Violation>, CheckError> {
-    match check {
-        filesize::RULE => filesize::run(root),
-        reasons::RULE => reasons::run(root),
-        lint_config::RULE => lint_config::run(root),
-        complexity::RULE => complexity::run(root),
-        duplication::RULE => duplication::run(root),
-        clippy::RULE => clippy::run(root),
-        deny::RULE => deny::run(root),
-        catalog::RULE => catalog::run(root),
-        layers::RULE => layers::run(root),
-        other => Err(CheckError::UnknownCheck(other.to_owned())),
-    }
+    let (_, judge) = CHECKS
+        .iter()
+        .find(|(name, _)| *name == check)
+        .ok_or_else(|| CheckError::UnknownCheck(check.to_owned()))?;
+    judge(root)
 }
 
 #[expect(
