@@ -50,8 +50,9 @@ jobs:
           save-if: false
       - run: pnpm install --frozen-lockfile
       # repo:check runs every check and every test in containers, the attack tests among them;
-      # repo:e2e adds the end-to-end tests.
-      - run: moon run --force repo:check repo:e2e
+      # repo:e2e adds the end-to-end tests. moon skips a task marked runInCI: false, as repo:check
+      # is so `moon ci` never runs everything, whenever CI is set, so this step unsets it.
+      - run: env -u CI moon run --force repo:check repo:e2e
 
   sdk:
     name: publish @aikuora/xor
