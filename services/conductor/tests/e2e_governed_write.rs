@@ -2,92 +2,18 @@
 //! project of their own, driven only through the platform API, the notes API and PostgreSQL.
 //! `moon run repo:e2e` runs it; it needs Docker, the Node devtools and a few minutes to build.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[path = "../../../deploy/local/stack.rs"]
+mod stack;
+
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use link::{Link, Outgoing};
 use serde_json::{Value, json};
+use stack::{Stack, root};
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const WAIT: Duration = Duration::from_secs(120);
-
-/// The repository's root.
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The stack of this test, removed when dropped, whatever the outcome.
-struct Stack {
-    name: String,
-}
-
-impl Stack {
-    fn up() -> Result<Self> {
-        let stack = Self {
-            name: format!("xor-e2e-{}", std::process::id()),
-        };
-        stack.local("up")?;
-        Ok(stack)
-    }
-
-    fn local(&self, command: &str) -> Result<String> {
-        let output = Command::new("sh")
-            .arg("deploy/local/run.sh")
-            .arg(command)
-            .env("XOR_LOCAL_PROJECT", &self.name)
-            .current_dir(root())
-            .output()?;
-        let text = String::from_utf8_lossy(&output.stdout).into_owned();
-        let errors = String::from_utf8_lossy(&output.stderr);
-        ensure!(
-            output.status.success(),
-            "run.sh {command} failed: {text}{errors}"
-        );
-        Ok(text)
-    }
-
-    fn port(&self, name: &str) -> Result<u16> {
-        let ports = self.local("ports")?;
-        let line = ports
-            .lines()
-            .find_map(|line| line.strip_prefix(&format!("{name}=")))
-            .context("local:ports did not print the port")?;
-        Ok(line.trim().parse()?)
-    }
-
-    /// Runs SQL as PostgreSQL's superuser, which bypasses row-level security.
-    fn sql(&self, statement: &str) -> Result<String> {
-        let output = Command::new("docker")
-            .args(["exec", &format!("{}-postgres-1", self.name)])
-            .args([
-                "psql",
-                "-U",
-                "postgres",
-                "-X",
-                "-A",
-                "-t",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-c",
-            ])
-            .arg(statement)
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "psql failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }
-}
-
-impl Drop for Stack {
-    fn drop(&mut self) {
-        let _ = self.local("down");
-    }
-}
 
 struct Apis {
     platform: Link,
@@ -269,7 +195,7 @@ async fn refused_record(stack: &Stack, apis: &Apis) -> Result<()> {
 
 #[tokio::test]
 async fn a_write_waits_for_approval_and_leaves_only_once_recorded() -> Result<()> {
-    let stack = Stack::up()?;
+    let (stack, _printed) = Stack::up()?;
     let apis = apis(&stack).await?;
     approved_write(&stack, &apis).await?;
     refused_record(&stack, &apis).await
