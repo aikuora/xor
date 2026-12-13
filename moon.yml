@@ -218,12 +218,13 @@ tasks:
       sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres)'
     inputs: ['@group(rust)', 'services/*/migrations/**/*', 'services/*/database/**/*']
 
-  # The governed write end to end, in Docker under a Compose project of its own: the platform, the
-  # notes API and the add_note tool, built first.
+  # The governed write and a deploy end to end, each in Docker under a Compose project of its own:
+  # the platform, the notes API and the add_note tool, built first. They run one after the other,
+  # since both build the same tool; the deploy's `xor login` uses the system's keychain.
   e2e:
     script: |
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
-      sh tools/cargo.sh nextest run -p conductor --locked -E 'binary(~e2e)'
+      sh tools/cargo.sh nextest run -p conductor -p cli --locked --test-threads 1 -E 'binary(~e2e)'
     inputs:
       - '@group(rust)'
       - '**/*.ts'
@@ -231,6 +232,8 @@ tasks:
       - 'services/*/migrations/**/*'
       - 'services/*/database/**/*'
       - 'services/conductor/tests/e2e/**/*'
+      - 'sdk/typescript/**/*'
+      - 'cli/**/*'
       - 'compose.yaml'
       - 'Dockerfile'
       - '.dockerignore'

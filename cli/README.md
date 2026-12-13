@@ -70,4 +70,7 @@ It reads the operation and deploy APIs; it owns none.
 
 `cargo nextest run -p cli`: the use cases with in-memory keychains, files and platforms; the
 answer's text and `project.json`; the wire types against the documents' examples; the API adapters
-against a stand-in platform; and the pnpm adapter with a stand-in program.
+against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`
+runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` and three
+deploys of the end-to-end project (first, unchanged, host changed). Its `xor login` keeps the
+stack's address in the system's keychain and makes it the current platform.

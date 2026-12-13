@@ -44,7 +44,7 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
-| Run the end-to-end test of the governed write, in Docker | `moon run repo:e2e` |
+| Run the end-to-end tests of the governed write and of a deploy, in Docker | `moon run repo:e2e` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
