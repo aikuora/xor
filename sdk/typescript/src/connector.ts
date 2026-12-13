@@ -86,17 +86,15 @@ export function connector<
   return frozen;
 }
 
-/** Whether `references` holds, for each endpoint of `declaration`, the reference to it. */
+/**
+ * Whether `references` holds, under each endpoint's name of `declaration`, a reference of that
+ * connector; it reads nothing of the declaration but its endpoints' names.
+ */
 function isConnectorOf<N extends string, E extends Readonly<Record<string, EndpointDeclaration>>>(
   references: Readonly<Record<string, Endpoint>>,
   declaration: ConnectorDeclaration<N, E>,
 ): references is Connector<N, E> & Readonly<Record<string, Endpoint>> {
-  return Object.keys(declaration.endpoints).every((name) => {
-    const reference = references[name];
-    return (
-      reference !== undefined &&
-      reference.id === `${declaration.name}.${name}` &&
-      reference.declaration === declaration.endpoints[name]
-    );
-  });
+  return Object.keys(declaration.endpoints).every(
+    (name) => Object.hasOwn(references, name) && references[name]?.connector === declaration,
+  );
 }
