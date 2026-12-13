@@ -7,7 +7,6 @@ use super::super::ports::{PortError, WorkSource};
 
 const HANDED_OUT: u16 = 200;
 const NOTHING_QUEUED: u16 = 204;
-const STORED: u16 = 204;
 
 pub struct ConductorWork {
     client: Link,
@@ -60,14 +59,9 @@ impl WorkSource for ConductorWork {
             output: finished.output,
             startup_micros: finished.startup_micros,
         };
-        let answer = self
-            .client
-            .post_json(&path, &result)
+        crate::conductor::store(&self.client, &path, &result)
             .await
-            .map_err(|error| unavailable(&error))?;
-        (answer.status == STORED)
-            .then_some(())
-            .ok_or_else(|| unavailable(&format!("conductor answered {}", answer.status)))
+            .map_err(PortError)
     }
 }
 

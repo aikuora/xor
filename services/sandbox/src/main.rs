@@ -2,6 +2,7 @@
 //! WebAssembly component, lets it reach only its run's one call through `egress`, and reports the
 //! result. It accepts no connection.
 
+mod conductor;
 mod config;
 mod runs;
 
