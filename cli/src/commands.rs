@@ -8,6 +8,9 @@ use link::Link;
 use crate::deploy::{self, PlatformApi, Pnpm, Sleep};
 use crate::projects::{self, LocalFiles, NewProject, OperationApi};
 use crate::session::{self, ConfigFolder, Session, SystemKeychain, TerminalPrompt};
+use crate::templates::{
+    self, GitHubArchive, LocalFolder, Outcome, Pick, TemplateName, TerminalChoose,
+};
 
 /// The pause between reads of a version that builds.
 const POLL: Duration = Duration::from_secs(1);
@@ -25,6 +28,33 @@ impl Done {
             success: true,
         }
     }
+}
+
+/// The template `xor init` was asked for, its name not yet checked.
+pub enum Template<'a> {
+    Default,
+    Ask,
+    Named(&'a str),
+}
+
+/// Copies the template into `folder`'s new `xor/`, or lists the templates.
+pub async fn init(folder: &Path, template: Template<'_>) -> anyhow::Result<Done> {
+    let pick = match template {
+        Template::Default => Pick::Default,
+        Template::Ask => Pick::Ask,
+        Template::Named(name) => Pick::Named(TemplateName::parse(name)?),
+    };
+    let link = Link::new(templates::BASE)?.with_answer_limit(templates::DOWNLOAD_MAX_BYTES);
+    let ports = templates::Ports {
+        templates: GitHubArchive::new(link),
+        choose: TerminalChoose,
+        folder: LocalFolder,
+    };
+    let text = match templates::init(&ports, folder, &pick).await? {
+        Outcome::Created { template, files } => templates::created(folder, &template, &files),
+        Outcome::Listed(found) => templates::list(&found),
+    };
+    Ok(Done::success(text))
 }
 
 pub fn login(address: &str) -> anyhow::Result<Done> {

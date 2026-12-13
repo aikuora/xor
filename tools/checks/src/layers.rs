@@ -19,7 +19,7 @@ pub const RULE: &str = "layers";
 const LAYERS: [&str; 4] = ["domain", "application", "ports", "adapters"];
 
 /// What `domain` may not use: crates and standard modules that do I/O or read the clock.
-const IO: [&str; 15] = [
+const IO: [&str; 17] = [
     "tokio",
     "sqlx",
     "axum",
@@ -28,6 +28,8 @@ const IO: [&str; 15] = [
     "link",
     "keyring_core",
     "dialoguer",
+    "flate2",
+    "tar",
     "std::fs",
     "std::net",
     "std::time",

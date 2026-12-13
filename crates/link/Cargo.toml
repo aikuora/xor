@@ -6,8 +6,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# HTTPS, for the command line that reaches platforms and GitHub; units reach each other and egress
+# reaches its connectors without it until they need it.
+tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier"]
+
 [dependencies]
 reqwest.workspace = true
+# Only with `tls`: rustls on the ring provider, verified against the system's certificate store.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-platform-verifier = { version = "0.7.1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
