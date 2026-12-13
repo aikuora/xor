@@ -1,0 +1,36 @@
+# A pull request enters main squashed, so its title becomes the commit subject that release-please
+# reads. This checks that subject, title and ` (#N)` as GitHub writes it, with the commit-msg hook's
+# own rules in committed.toml. It runs directly, not through moon, since its input is the event's
+# title and not a file of the repository; it runs again when the title is edited.
+name: pull request title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: pull request title
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache: false
+      - run: proto install committed
+      # The title comes through the environment, never into the script, since anyone who opens a
+      # pull request writes it.
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          printf '%s (#%s)\n' "$TITLE" "$NUMBER" > "$RUNNER_TEMP/subject"
+          committed --config committed.toml --commit-file "$RUNNER_TEMP/subject"
