@@ -47,12 +47,11 @@ impl NodeCompiler {
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| "the compiler could not start".to_owned())?;
-        let mut group = Group(child.id());
+        let _group = Group(child.id());
         let output = tokio::time::timeout(self.limit, child.wait_with_output())
             .await
             .map_err(|_| format!("it ran past {} seconds", self.limit.as_secs()))?
             .map_err(|_| "the compiler stopped".to_owned())?;
-        group.0 = None;
         if !output.status.success() {
             let errors = String::from_utf8_lossy(&output.stderr);
             return Err(errors.trim().chars().take(REASON_MAX_CHARS).collect());
@@ -63,7 +62,8 @@ impl NodeCompiler {
     }
 }
 
-/// The compiler's process group, killed whole when dropped while it may still run.
+/// The compiler's process group, killed whole when dropped, whether the limit passed or Node
+/// exited, since a process Node started may outlive it.
 struct Group(Option<u32>);
 
 impl Drop for Group {
@@ -71,12 +71,13 @@ impl Drop for Group {
         if let Some(leader) = self.0 {
             // std has no call to signal a group, and the image has no `kill` program: the shell's
             // own `kill` sends it.
-            let _ = std::process::Command::new("/bin/sh")
+            // Started without waiting, so no runtime thread waits on it; tokio reaps it.
+            let _ = Command::new("/bin/sh")
                 .args(["-c", "kill -s KILL -- \"-$1\"", "sh", &leader.to_string()])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status();
+                .spawn();
         }
     }
 }
