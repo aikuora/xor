@@ -76,4 +76,5 @@ shared checks, with jsonschema.
 | Document | What it answers |
 |---|---|
 | [docs/checks.md](docs/checks.md) | What does each check reject, and how do the hooks run them? |
+| [docs/releases.md](docs/releases.md) | How is the TypeScript SDK released? |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How do I propose a change? |

@@ -1,0 +1,86 @@
+# A maintainer starts a release by hand, from a tag release-please created when its pull request
+# merged; nothing starts it on its own. It runs the whole suite, and only if every check and test
+# passes does it publish the TypeScript SDK, the one component released so far, when that commit
+# carries its tag. A failure publishes nothing, and its draft Release stays a draft.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXTEST_PROFILE: ci
+
+jobs:
+  suite:
+    name: every check and test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      sdk-tag: ${{ steps.tags.outputs.sdk }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every tag, so the run finds each component tagged on the commit it releases.
+          fetch-depth: 0
+      # A commit with no release tag has nothing to publish, so the run stops before the suite.
+      - id: tags
+        run: |
+          sdk=$(git tag --points-at HEAD --list 'sdk-typescript-v*')
+          if [ -z "$sdk" ]; then
+            echo "::error::$GITHUB_SHA carries no sdk-typescript-v* tag; start the release from one"
+            exit 1
+          fi
+          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+          cache-base: main
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: pnpm install --frozen-lockfile
+      # repo:check runs every check and every test in containers, the attack tests among them;
+      # repo:e2e adds the end-to-end tests.
+      - run: moon run --force repo:check repo:e2e
+
+  sdk:
+    name: publish @aikuora/xor
+    needs: suite
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      # Publishes the tag's draft Release.
+      contents: write
+      # npm's trusted publishing: npm trusts this workflow's OIDC token, so no npm token exists,
+      # and it signs the package's provenance with it.
+      id-token: write
+    env:
+      TAG: ${{ needs.suite.outputs.sdk-tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: what is published is built only from the lockfile and the tagged commit.
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          cache: false
+      - run: proto install node && proto install npm && proto install pnpm
+      - run: pnpm install --frozen-lockfile --filter @aikuora/xor
+      # The version published is the one release-please tagged, or nothing is.
+      - run: test "sdk-typescript-v$(node -p "require('./sdk/typescript/package.json').version")" = "$TAG"
+      # prepublishOnly builds dist/ first.
+      - run: npm publish --access public --provenance
+        working-directory: sdk/typescript
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+        env:
+          GH_TOKEN: ${{ github.token }}

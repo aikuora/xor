@@ -6,6 +6,9 @@ moon = "2.6.9"
 # The same Rust as rust-toolchain.toml: proto installs rustup and the toolchain with it.
 rust = "1.100.1"
 node = "26.15.0"
+# Pinned because proto installs npm apart from Node: the release needs 11.5.1 or later for npm's
+# trusted publishing, and 11.15.0 or later for staged publishing.
+npm = "11.21.3"
 pnpm = "12.29.0"
 uv = "0.13.14"
 # renovate: datasource=github-releases depName=nextest-rs/nextest extractVersion=^cargo-nextest-(?<version>.+)$
