@@ -29,17 +29,6 @@ impl Config {
     pub fn read(
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
-        let poll = match settings.required(POLL_MILLIS) {
-            Err(_) => DEFAULT_POLL,
-            Ok(text) => Duration::from_millis(
-                text.parse()
-                    .map_err(|_| invalid(POLL_MILLIS, "a number of milliseconds"))?,
-            ),
-        };
-        let tools = PathBuf::from(settings.required(TOOLS)?);
-        if !tools.is_dir() {
-            return Err(invalid(TOOLS, "a folder of components"));
-        }
         let project_id = settings.required(PROJECT_ID)?;
         if !protocol::is_uuid(&project_id) {
             return Err(invalid(PROJECT_ID, "a UUID"));
@@ -48,10 +37,29 @@ impl Config {
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
             project_id: project_id.to_ascii_lowercase(),
-            tools,
-            poll,
+            tools: tools(settings)?,
+            poll: poll(settings)?,
         })
     }
+}
+
+/// How long to wait when there is no work: `DEFAULT_POLL` when the setting is missing.
+fn poll(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Duration, SettingError> {
+    match settings.required(POLL_MILLIS) {
+        Err(_) => Ok(DEFAULT_POLL),
+        Ok(text) => text
+            .parse()
+            .map(Duration::from_millis)
+            .map_err(|_| invalid(POLL_MILLIS, "a number of milliseconds")),
+    }
+}
+
+/// The folder of projects' components, which must exist.
+fn tools(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<PathBuf, SettingError> {
+    let path = PathBuf::from(settings.required(TOOLS)?);
+    path.is_dir()
+        .then_some(path)
+        .ok_or_else(|| invalid(TOOLS, "a folder of components"))
 }
 
 #[cfg(test)]
