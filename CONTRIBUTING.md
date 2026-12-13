@@ -20,9 +20,10 @@ collaborators, through GitHub's interaction limits, renewed every 6 months.
 4. Sign off every commit of an outside contribution with the Developer Certificate of Origin
    (<https://developercertificate.org>): `git commit -s`. The sign-off line is the one place where a
    commit names its author, because the certificate requires it.
-5. Open the pull request with a Conventional Commit title of at most 66 characters, whose type is
-   the highest among its commits, with `!` if any breaks compatibility, and fill every section of
-   its template.
+5. Open the pull request with a Conventional Commit title whose type is the highest among its
+   commits, with `!` if any breaks compatibility, short enough that with the ` (#N)` GitHub appends
+   it fits in 72 characters (about 66), and fill every section of its template. The CI checks the
+   title with `committed.toml`.
 
 A pull request from a fork is code no one has reviewed: its CI runs without secrets, GitHub asks a
 maintainer to allow the first run of each new contributor, and a maintainer merges it by hand, or
