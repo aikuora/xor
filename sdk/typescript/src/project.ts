@@ -13,9 +13,13 @@ export interface Project {
   readonly tools: readonly Tool[];
 }
 
-/** Declares a project. */
+/** Declares a project. Its tools are read when the platform asks for the manifest or a run. */
 export function project(declaration: Project): Project {
-  return Object.freeze({ tools: declaration.tools });
+  return Object.freeze({
+    get tools() {
+      return declaration.tools;
+    },
+  });
 }
 
 /** The manifest the platform keeps with each version: every connector a tool uses, and every tool. */
