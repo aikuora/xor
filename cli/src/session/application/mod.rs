@@ -1,7 +1,7 @@
-//! Signing in to a platform, and finding the session a command runs with.
+//! Signing in to a platform and out of it, and finding the session a command runs with.
 
 use super::domain::{Address, Credential, Refusal};
-use super::ports::{Keychain, PortError, Prompt};
+use super::ports::{Choice, Keychain, PortError, Prompt};
 
 /// The platform a command talks to and the operator credential kept for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum SessionError {
     NotSignedIn(Address),
     #[error("the keychain failed: {0}")]
     Keychain(PortError),
+    #[error("the configuration folder failed: {0}")]
+    Choice(PortError),
     #[error("the credential could not be read: {0}")]
     Prompt(PortError),
 }
@@ -28,6 +30,7 @@ pub enum SessionError {
 /// makes the platform the one later commands use.
 pub fn login(
     keychain: &impl Keychain,
+    choice: &impl Choice,
     prompt: &impl Prompt,
     address: &str,
 ) -> Result<Address, SessionError> {
@@ -37,26 +40,37 @@ pub fn login(
         .map_err(SessionError::Prompt)?;
     let credential = Credential::parse(&text)?;
     keychain
-        .keep(address.as_str(), credential.expose())
+        .keep(&address, credential.expose())
         .map_err(SessionError::Keychain)?;
-    keychain
+    choice
         .choose(address.as_str())
-        .map_err(SessionError::Keychain)?;
+        .map_err(SessionError::Choice)?;
     Ok(address)
 }
 
+/// Removes the operator credential of `address` from the keychain; whether one was kept.
+pub fn logout(keychain: &impl Keychain, address: &str) -> Result<(Address, bool), SessionError> {
+    let address = Address::parse(address)?;
+    let forgotten = keychain.forget(&address).map_err(SessionError::Keychain)?;
+    Ok((address, forgotten))
+}
+
 /// The session of `platform`, or of the current platform when none is given.
-pub fn session(keychain: &impl Keychain, platform: Option<&str>) -> Result<Session, SessionError> {
+pub fn session(
+    keychain: &impl Keychain,
+    choice: &impl Choice,
+    platform: Option<&str>,
+) -> Result<Session, SessionError> {
     let chosen = match platform {
         Some(address) => address.to_owned(),
-        None => keychain
+        None => choice
             .current()
-            .map_err(SessionError::Keychain)?
+            .map_err(SessionError::Choice)?
             .ok_or(SessionError::NoPlatform)?,
     };
     let address = Address::parse(&chosen)?;
     let kept = keychain
-        .credential(address.as_str())
+        .credential(&address)
         .map_err(SessionError::Keychain)?
         .ok_or_else(|| SessionError::NotSignedIn(address.clone()))?;
     let credential = Credential::parse(&kept)?;

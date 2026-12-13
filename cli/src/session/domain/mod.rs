@@ -46,6 +46,11 @@ impl Address {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The host and maybe the port, without the scheme.
+    pub fn host(&self) -> &str {
+        self.0.split_once("://").map_or(&self.0, |(_, host)| host)
+    }
 }
 
 impl fmt::Display for Address {
@@ -92,6 +97,7 @@ mod tests {
     fn an_address_is_kept_in_one_spelling() {
         let address = Address::parse(" HTTP://127.0.0.1:8080/ ").unwrap();
         assert_eq!(address.as_str(), "http://127.0.0.1:8080");
+        assert_eq!(address.host(), "127.0.0.1:8080");
         assert_eq!(
             Address::parse("https://xor.acme.example")
                 .unwrap()

@@ -6,7 +6,8 @@ flow 2, deploying a project, through the platform listener's operation and deplo
 
 | Command | What it does |
 |---|---|
-| `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, which later commands use |
+| `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, and makes that platform the one later commands use |
+| `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
 | `xor projects create <name> --oidc <issuer>...` | Creates the project, prints its id and its first tenant admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
 | `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a tenant admin |
 
@@ -19,10 +20,11 @@ builds it as `target/debug/xor`.
 ```mermaid
 flowchart LR
   main["main: arguments, one command"]
-  session["session: login, session"]
+  session["session: login, logout, session"]
   projects["projects: create, project_id"]
   deploy["deploy: deploy, answer"]
   keychain["keychain adapter: keyring-core"]
+  config["config adapter: a file"]
   prompt["prompt adapter: stdin or dialoguer"]
   api["API adapters: link"]
   pnpm["pnpm adapter"]
@@ -30,6 +32,7 @@ flowchart LR
   main --> projects
   main --> deploy
   session --> keychain
+  session --> config
   session --> prompt
   projects --> api
   deploy --> api
@@ -37,12 +40,14 @@ flowchart LR
   deploy -- "the project's id" --> projects
 ```
 
-**session** keeps one keychain entry of the service `xor` per platform address, holding its
-operator credential, and one more naming the current platform. An address is `http` or `https`, a
-host and maybe a port, lowercase, so one platform is always kept under one name. Interface:
-`login`, `session`, `Session`, `Address`, `Credential`, and the adapters `SystemKeychain`
-(keyring-core with the macOS Keychain, Linux keyutils or the Windows Credential Manager) and
-`TerminalPrompt`.
+**session** keeps only secrets in the system's keychain: one entry per platform, of the service
+`xor:<host[:port]>` and the account `operator`, holding its operator credential, so each platform
+shows under its own name. The current platform's address, no secret, is the file `platform` in
+`xor`'s configuration folder: `$XDG_CONFIG_HOME/xor`, else `%APPDATA%\xor` on Windows, else
+`~/.config/xor`. An address is `http` or `https`, a host and maybe a port, lowercase, so one
+platform is always kept under one name. Interface: `login`, `logout`, `session`, `Session`,
+`Address`, `Credential`, and the adapters `SystemKeychain` (keyring-core with the macOS Keychain,
+Linux keyutils or the Windows Credential Manager), `ConfigFolder` and `TerminalPrompt`.
 
 **projects** owns `xor/.xor/project.json`, `{"projects": {"<address>": "<id>"}}`: creating a
 project adds its id for that platform and keeps the others'. When the platform made the project but
@@ -68,9 +73,12 @@ It reads the operation and deploy APIs; it owns none.
 
 ## Tests
 
-`cargo nextest run -p cli`: the use cases with in-memory keychains, files and platforms; the
+`cargo nextest run -p cli`: the use cases with in-memory keychains, choices, files and platforms;
+the configuration folder in a scratch folder; the keychain entries' names; the
 answer's text and `project.json`; the wire types against the documents' examples; the API adapters
 against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`
 runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` and three
-deploys of the end-to-end project (first, unchanged, host changed). Its `xor login` keeps the
-stack's address in the system's keychain and makes it the current platform.
+deploys of the end-to-end project (first, unchanged, host changed). It points `XDG_CONFIG_HOME` at
+a scratch folder, and its `xor login` keeps a credential in the system's keychain under the stack's
+address, new each run, which `xor logout` removes when the test ends, even when it fails: the
+binary that made the entry, which the keychain never asks about.

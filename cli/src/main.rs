@@ -30,6 +30,12 @@ enum Command {
         #[arg(long, value_name = "ADDRESS")]
         operator: String,
     },
+    /// Removes a platform's operator credential from the system's keychain.
+    Logout {
+        /// The platform's address, as given to `xor login`.
+        #[arg(long, value_name = "ADDRESS")]
+        operator: String,
+    },
     /// The projects of a platform.
     Projects {
         #[command(subcommand)]
@@ -68,6 +74,7 @@ async fn main() -> ExitCode {
     let arguments = Arguments::parse();
     let outcome = match arguments.command {
         Command::Login { operator } => commands::login(&operator),
+        Command::Logout { operator } => commands::logout(&operator),
         Command::Projects {
             command:
                 ProjectsCommand::Create {

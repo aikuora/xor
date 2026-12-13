@@ -7,7 +7,7 @@ use link::Link;
 
 use crate::deploy::{self, PlatformApi, Pnpm, Sleep};
 use crate::projects::{self, LocalFiles, NewProject, OperationApi};
-use crate::session::{self, Session, SystemKeychain, TerminalPrompt};
+use crate::session::{self, ConfigFolder, Session, SystemKeychain, TerminalPrompt};
 
 /// The pause between reads of a version that builds.
 const POLL: Duration = Duration::from_secs(1);
@@ -29,15 +29,27 @@ impl Done {
 
 pub fn login(address: &str) -> anyhow::Result<Done> {
     let keychain = SystemKeychain::new()?;
-    let address = session::login(&keychain, &TerminalPrompt, address)?;
+    let choice = ConfigFolder::from_environment()?;
+    let address = session::login(&keychain, &choice, &TerminalPrompt, address)?;
     Ok(Done::success(format!(
         "Signed in to {address} as its operator; later commands use this platform.\n"
     )))
 }
 
+pub fn logout(address: &str) -> anyhow::Result<Done> {
+    let keychain = SystemKeychain::new()?;
+    let (address, forgotten) = session::logout(&keychain, address)?;
+    Ok(Done::success(if forgotten {
+        format!("Forgot the operator credential of {address}.\n")
+    } else {
+        format!("No operator credential of {address} was kept.\n")
+    }))
+}
+
 fn signed_in(platform: Option<&str>) -> anyhow::Result<(Session, Link)> {
     let keychain = SystemKeychain::new()?;
-    let session = session::session(&keychain, platform)?;
+    let choice = ConfigFolder::from_environment()?;
+    let session = session::session(&keychain, &choice, platform)?;
     let link = Link::new(session.address.as_str())?;
     Ok((session, link))
 }

@@ -1,7 +1,10 @@
 //! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project and
 //! deploying the end-to-end project three times: first, unchanged, and with its host changed.
-//! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain, where `xor login`
-//! keeps the stack's address as the current platform, and a few minutes.
+//! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain and a few minutes.
+//! `xor`'s configuration folder is a scratch folder, and the operator credential `xor login` keeps
+//! in the keychain, under the stack's address, new each run, is removed when the test ends, even
+//! when it fails, by `xor logout`: the binary that made the entry, which the keychain never asks
+//! about.
 
 #[path = "../../deploy/local/stack.rs"]
 mod stack;
@@ -39,7 +42,8 @@ fn operator_credential(printed: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `xor` run in `folder`: whether it succeeded, and both its streams.
+/// `xor` run in `folder`, with its configuration folder in `folder/config`: whether it
+/// succeeded, and both its streams.
 struct Xor {
     folder: PathBuf,
 }
@@ -50,6 +54,7 @@ impl Xor {
         command
             .args(arguments)
             .current_dir(&self.folder)
+            .env("XDG_CONFIG_HOME", self.folder.join("config"))
             .env_remove("XOR_PUBLIC_NOTES_HOST")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -88,6 +93,20 @@ impl Xor {
         let (succeeded, text) = self.run(&arguments, "", host)?;
         ensure!(succeeded, "xor deploy failed: {text}");
         Ok(text)
+    }
+}
+
+/// Removes the operator credential of a platform from the keychain when dropped.
+struct SignedIn<'a> {
+    xor: &'a Xor,
+    address: &'a str,
+}
+
+impl Drop for SignedIn<'_> {
+    fn drop(&mut self) {
+        let _ = self
+            .xor
+            .run(&["logout", "--operator", self.address], "", None);
     }
 }
 
@@ -167,11 +186,20 @@ async fn a_project_is_created_and_deployed_three_times() -> Result<()> {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(Path::new(&folder))?;
     let xor = Xor { folder };
+    let _signed_in = SignedIn {
+        xor: &xor,
+        address: &address,
+    };
     let project = create_project(&xor, &address, &format!("{credential}\n"))?;
     three_deploys(&xor, &address, &project)?;
     let active = stack.sql(&format!(
         "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
     ))?;
     ensure!(active == "3", "{active} versions are active, not 3");
+    let (forgot, text) = xor.run(&["logout", "--operator", &address], "", None)?;
+    ensure!(
+        forgot && text.contains("Forgot the operator credential"),
+        "xor logout: {text}"
+    );
     Ok(())
 }
