@@ -130,7 +130,7 @@ tasks:
   layers:
     command: 'target/tools/bin/checks layers .'
     deps: ['~:build-checks']
-    inputs: ['services/**/*.rs', '@group(checks)']
+    inputs: ['services/**/*.rs', 'cli/**/*.rs', '@group(checks)']
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL, named `..._in_postgres`, need containers and run apart. The

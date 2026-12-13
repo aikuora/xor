@@ -84,3 +84,38 @@ fn comments_and_aliases_are_read_correctly() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn the_command_lines_modules_have_layers_too() {
+    let found = place("cli/src/deploy/application/mod.rs").unwrap();
+    assert_eq!(
+        (found.unit.as_str(), found.module.as_str()),
+        ("cli", "deploy")
+    );
+    assert_eq!(found.path, ["deploy", "application"]);
+    assert!(place("cli/src/main.rs").is_none());
+    assert!(place("cli/tests/deploy/domain/mod.rs").is_none());
+    let reaches = "use crate::governance::adapters::Http;\nuse super::adapters::Pnpm;\n";
+    assert_eq!(
+        rules("cli/src/runs/application/mod.rs", reaches),
+        [
+            "1: uses `governance::adapters`; another module is reached only through its `mod.rs`",
+            "2: `application` may not use `adapters`",
+        ]
+    );
+}
+
+#[test]
+fn the_command_lines_io_is_out_of_a_domains_reach() {
+    let code = "use link::Link;\nuse keyring_core::Entry;\nuse dialoguer::Password;\nfn f() { std::io::stdin(); std::env::var(\"X\"); }\n";
+    assert_eq!(
+        rules("cli/src/runs/domain/mod.rs", code),
+        [
+            "1: `domain` does I/O through `link::Link`",
+            "2: `domain` does I/O through `keyring_core::Entry`",
+            "3: `domain` does I/O through `dialoguer::Password`",
+            "4: `domain` does I/O through `std::io::stdin`",
+            "4: `domain` does I/O through `std::env::var`",
+        ]
+    );
+}

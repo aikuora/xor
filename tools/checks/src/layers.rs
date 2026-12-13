@@ -1,7 +1,8 @@
 //! The layers of every module of a unit: `domain` uses no other layer and does no I/O,
 //! `application` does not use `adapters`, `ports` uses neither `application` nor `adapters`, and
 //! no module reaches into another module's layers instead of its public interface, its `mod.rs`.
-//! A module is a folder under `services/<unit>/src/` that holds at least one layer folder.
+//! A module is a folder under `services/<unit>/src/`, or under `cli/src/` for the command line,
+//! that holds at least one layer folder.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,16 +19,22 @@ pub const RULE: &str = "layers";
 const LAYERS: [&str; 4] = ["domain", "application", "ports", "adapters"];
 
 /// What `domain` may not use: crates and standard modules that do I/O or read the clock.
-const IO: [&str; 9] = [
+const IO: [&str; 15] = [
     "tokio",
     "sqlx",
     "axum",
     "reqwest",
     "wasmtime",
+    "link",
+    "keyring_core",
+    "dialoguer",
     "std::fs",
     "std::net",
     "std::time",
     "std::process",
+    "std::io",
+    "std::env",
+    "std::thread",
 ];
 
 pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
@@ -35,7 +42,7 @@ pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
     let rust: Vec<_> = files
         .iter()
         .filter(|file| {
-            file.relative.starts_with("services/")
+            (file.relative.starts_with("services/") || file.relative.starts_with("cli/"))
                 && Path::new(&file.relative)
                     .extension()
                     .is_some_and(|extension| extension == "rs")
@@ -77,13 +84,18 @@ pub struct Place {
 
 pub fn place(relative: &str) -> Option<Place> {
     let parts: Vec<&str> = relative.split('/').collect();
-    let ["services", unit, "src", module, layer, ..] = parts.as_slice() else {
+    let (unit, below) = match parts.as_slice() {
+        ["services", unit, "src", below @ ..] => (*unit, below),
+        ["cli", "src", below @ ..] => ("cli", below),
+        _ => return None,
+    };
+    let [module, layer, ..] = below else {
         return None;
     };
     if !LAYERS.contains(layer) {
         return None;
     }
-    let mut path: Vec<String> = parts[3..].iter().map(|part| (*part).to_owned()).collect();
+    let mut path: Vec<String> = below.iter().map(|part| (*part).to_owned()).collect();
     if let Some(last) = path.pop()
         && last != "mod.rs"
     {
