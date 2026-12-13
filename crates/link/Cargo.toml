@@ -13,8 +13,9 @@ tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier
 
 [dependencies]
 reqwest.workspace = true
-# Only with `tls`: rustls on the ring provider, verified against the system's certificate store.
-rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+# Only with `tls`: rustls on the aws-lc-rs provider, with post-quantum key exchange, verified
+# against the system's certificate store.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 rustls-platform-verifier = { version = "0.7.1", optional = true }
 serde.workspace = true
 serde_json.workspace = true

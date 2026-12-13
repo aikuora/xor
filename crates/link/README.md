@@ -17,7 +17,7 @@ flowchart LR
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
 It speaks plain HTTP unless built with its `tls` feature, which only `cli` turns on: then it speaks
-HTTPS with rustls on the ring provider, trusting the operating system's certificate store, set on
+HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the operating system's certificate store, set on
 each client so nothing is installed for the whole process.
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no

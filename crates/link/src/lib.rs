@@ -62,16 +62,12 @@ impl Answer {
     }
 }
 
-/// HTTPS with rustls on the ring provider, trusting the system's certificate store, set on this
-/// client alone so no process-wide provider is installed.
+/// HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the
+/// system's certificate store, set on this client alone so no process-wide provider is installed.
 #[cfg(feature = "tls")]
 fn with_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, ClientError> {
     use rustls_platform_verifier::BuilderVerifierExt;
-    #[expect(
-        deprecated,
-        reason = "ring is the agreed provider; rustls deprecates it for lacking post-quantum key exchange"
-    )]
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_platform_verifier()?
