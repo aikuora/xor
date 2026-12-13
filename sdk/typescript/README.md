@@ -29,7 +29,10 @@ export default project({ tools: [addNote] });
 ```
 
 The project's `package.json` names that file as its `main`, and its `vite.config.ts` is
-`export { default } from "@aikuora/xor/vite";`. `xor deploy` runs the build.
+`export { default } from "@aikuora/xor/vite";`. `xor deploy` runs the build. The project brings
+`zod` (`^4.6.7`) and Vite (`^8.4.2`) itself, as peer dependencies: the SDK imports only their types,
+and its build uses Vite 8's Rolldown options, so any Vite 8 from 8.4.2 on builds it. Node 22.12 or
+later runs it: Vite 8's range without Node 20, past its end of life.
 
 ## How it works
 

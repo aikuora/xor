@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "Write a Xor project in TypeScript: its connectors, its tools, and the build that bundles them.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aikuora/xor.git",
+    "directory": "sdk/typescript"
+  },
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
@@ -10,12 +15,16 @@
     "./vite": { "types": "./dist/vite.d.ts", "default": "./dist/vite.js" }
   },
   "files": ["dist"],
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "generate": "jco guest-types ../../contracts/external/tool.wit -n project -o src/generated/wit > /dev/null && json2ts -i ../../contracts/external/project.schema.json -o src/generated/project.ts --no-bannerComment",
-    "build": "pnpm run generate && tsc -p tsconfig.build.json"
+    "build": "pnpm run generate && tsc -p tsconfig.build.json",
+    "prepublishOnly": "pnpm run build"
   },
   "peerDependencies": {
-    "vite": "8.4.2",
+    "vite": "^8.4.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
