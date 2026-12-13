@@ -14,7 +14,12 @@ that built it. It is the only component of this repository released so far.
 | The `release` workflow runs | A maintainer starts it from that tag | `suite` stops at once if the commit carries no `sdk-typescript-v*` tag, then runs every check and test, the containers' and end-to-end tests included; only if it passes, `sdk` checks that `package.json` holds the tag's version, runs `npm publish` with npm's trusted publishing and provenance, and publishes the draft Release |
 
 If the suite fails, nothing is published and the Release stays a draft; the fix ships as the next
-version.
+version. To find out before a release whether the suite passes on its runner, a maintainer starts
+the `release` workflow from a branch instead of a tag: the same suite runs, and `sdk` is skipped.
+
+```sh
+gh workflow run release.yml --repo aikuora/xor --ref main
+```
 
 ## Versions and the changelog
 

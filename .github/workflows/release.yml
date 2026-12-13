@@ -1,7 +1,8 @@
 # A maintainer starts a release by hand, from a tag release-please created when its pull request
 # merged; nothing starts it on its own. It runs the whole suite, and only if every check and test
 # passes does it publish the TypeScript SDK, the one component released so far, when that commit
-# carries its tag. A failure publishes nothing, and its draft Release stays a draft.
+# carries its tag. A failure publishes nothing, and its draft Release stays a draft. Started from a
+# branch instead, it rehearses a release: the same suite on the same runner, and nothing published.
 name: release
 
 on:
@@ -30,9 +31,16 @@ jobs:
         with:
           # Every tag, so the run finds each component tagged on the commit it releases.
           fetch-depth: 0
-      # A commit with no release tag has nothing to publish, so the run stops before the suite.
+      # Started from a tag, a commit with no release tag has nothing to publish, so the run stops
+      # before the suite. Started from a branch, no tag is read, so a rehearsal never publishes.
       - id: tags
+        env:
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          if [ "$REF_TYPE" != tag ]; then
+            echo "::notice::Started from a branch: the suite runs, and nothing is published"
+            exit 0
+          fi
           sdk=$(git tag --points-at HEAD --list 'sdk-typescript-v*')
           if [ -z "$sdk" ]; then
             echo "::error::$GITHUB_SHA carries no sdk-typescript-v* tag; start the release from one"
@@ -57,6 +65,7 @@ jobs:
   sdk:
     name: publish @aikuora/xor
     needs: suite
+    if: needs.suite.outputs.sdk-tag != ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
