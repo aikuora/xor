@@ -76,10 +76,10 @@ runs `compiler/compile.mjs` with ComponentizeJS in a process of its own per buil
 folder that holds only the bundle, with an empty environment, and kills it past 120 seconds. The
 bundle's top-level code runs while it compiles, inside ComponentizeJS's WebAssembly sandbox, which
 has no sockets and sees only the generated sources; the folder and the environment leave it nothing
-else to read. The reader loads the component in a fresh Wasmtime store with no WASI and a
-connector import that stops the component, with 512 MiB of memory and an epoch deadline of 5
-seconds for each read, and calls `manifest` twice in that one instance; any other import makes the
-component fail to load. The version is kept only when both
+else to read. The reader calls `manifest` twice, each time in a fresh Wasmtime store and
+instance with no WASI and a connector import that stops the component, with 512 MiB of memory and an
+epoch deadline of 5 seconds, in an engine of the build's own; nothing the first read leaves reaches
+the second, and any other import makes the component fail to load. The version is kept only when both
 reads answer the same text, of at most 262,144 bytes; otherwise it is refused with the reason,
 which is all that leaves the build. The image's user has a home only for the Wasmtime cache of
 ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `build_next`,

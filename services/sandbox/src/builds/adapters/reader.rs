@@ -1,6 +1,5 @@
-//! A component's manifest read in Wasmtime with nothing granted: no WASI, a connector import that
-//! stops the component, a memory limit and an epoch deadline, in one fresh store whose `manifest`
-//! export is called twice.
+//! A component's manifest read twice in Wasmtime with nothing granted, each time in a fresh store:
+//! no WASI, a connector import that stops the component, a memory limit and an epoch deadline.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,55 +19,70 @@ const TICK: Duration = Duration::from_millis(10);
 const TICKS_PER_READ: u64 = 500;
 
 pub struct ComponentReader {
-    engine: Engine,
+    config: Config,
 }
 
 impl ComponentReader {
     pub fn new() -> Result<Self, wasmtime::Error> {
         let mut config = Config::new();
         config.epoch_interruption(true);
-        Ok(Self {
-            engine: Engine::new(&config)?,
-        })
+        // An engine is made now once, so a configuration it refuses fails at start.
+        Engine::new(&config)?;
+        Ok(Self { config })
     }
 
-    /// Reads the manifest twice while a thread advances the engine's epoch, stopped afterwards.
+    /// Reads the manifest twice in an engine of this build's own, whose epoch a thread advances
+    /// until both reads end, so no other build's reads share its deadlines.
     fn read_blocking(&self, component: &[u8]) -> Result<[Result<String, String>; 2], String> {
+        let engine = Engine::new(&self.config).map_err(|error| error.to_string())?;
         let done = Arc::new(AtomicBool::new(false));
         let ticker = {
-            let (engine, done) = (self.engine.clone(), Arc::clone(&done));
+            let (engine, done) = (engine.clone(), Arc::clone(&done));
             std::thread::spawn(move || tick(&engine, &done))
         };
-        let reads = self.read_with_deadlines(component);
+        let reads = read_with_deadlines(&engine, component);
         done.store(true, Ordering::Relaxed);
         let _ = ticker.join();
         reads
     }
+}
 
-    fn read_with_deadlines(&self, component: &[u8]) -> Result<[Result<String, String>; 2], String> {
-        let component = Component::new(&self.engine, component)
-            .map_err(|_| "it is not a WebAssembly component".to_owned())?;
-        let mut linker = Linker::new(&self.engine);
-        Project::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)
-            .map_err(|error| error.to_string())?;
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(MEMORY_MAX_BYTES)
-            .build();
-        let mut store = Store::new(&self.engine, BuildHost { limits });
-        store.limiter(|host| &mut host.limits);
-        store.set_epoch_deadline(TICKS_PER_READ);
-        let project = Project::instantiate(&mut store, &component, &linker)
-            .map_err(|error| stopped(&error))?;
-        let mut read = || {
-            store.set_epoch_deadline(TICKS_PER_READ);
-            project
-                .call_manifest(&mut store)
-                .map_err(|error| stopped(&error))
-        };
-        let first = read();
-        let second = if first.is_ok() { read() } else { first.clone() };
-        Ok([first, second])
-    }
+/// Both reads, each in a fresh store and instance, so nothing the first leaves reaches the second.
+fn read_with_deadlines(
+    engine: &Engine,
+    component: &[u8],
+) -> Result<[Result<String, String>; 2], String> {
+    let component = Component::new(engine, component)
+        .map_err(|_| "it is not a WebAssembly component".to_owned())?;
+    let mut linker = Linker::new(engine);
+    Project::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)
+        .map_err(|error| error.to_string())?;
+    let first = read_once(engine, &component, &linker)?;
+    let second = if first.is_ok() {
+        read_once(engine, &component, &linker)?
+    } else {
+        first.clone()
+    };
+    Ok([first, second])
+}
+
+/// One read in a fresh store: the answer, or why the component stopped; `Err` when it never loads.
+fn read_once(
+    engine: &Engine,
+    component: &Component,
+    linker: &Linker<BuildHost>,
+) -> Result<Result<String, String>, String> {
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(MEMORY_MAX_BYTES)
+        .build();
+    let mut store = Store::new(engine, BuildHost { limits });
+    store.limiter(|host| &mut host.limits);
+    store.set_epoch_deadline(TICKS_PER_READ);
+    let project =
+        Project::instantiate(&mut store, component, linker).map_err(|error| stopped(&error))?;
+    Ok(project
+        .call_manifest(&mut store)
+        .map_err(|error| stopped(&error)))
 }
 
 /// Advances the engine's epoch every tick until `done`.
@@ -97,7 +111,7 @@ impl ManifestReader for ComponentReader {
     async fn read_twice(&self, component: Vec<u8>) -> Result<[Result<String, String>; 2], String> {
         // Compiling and running a component is CPU-bound and synchronous: off the runtime's threads.
         let reader = Self {
-            engine: self.engine.clone(),
+            config: self.config.clone(),
         };
         tokio::task::spawn_blocking(move || reader.read_blocking(&component))
             .await

@@ -1,6 +1,6 @@
 //! Components written by hand in the WebAssembly text format, each with a `manifest` export that
-//! behaves as one attack on the build: it loops, exhausts memory, reaches the connector or answers
-//! differently the second time.
+//! behaves as one attack on the build: it loops, exhausts memory, reaches the connector or keeps
+//! state to answer differently the second time.
 
 use super::*;
 
@@ -73,8 +73,9 @@ async fn a_manifest_is_read_twice() {
 }
 
 #[tokio::test]
-async fn a_manifest_that_answers_differently_the_second_time_is_seen() {
-    // The first read answers the string at 100, every later one the string at 120.
+async fn no_state_reaches_the_second_read() {
+    // The first read of an instance answers the string at 100, every later one the string at 120;
+    // each read is an instance's first.
     let body = format!(
         "(global.set $reads (i32.add (global.get $reads) (i32.const 1))) \
          (if (result i32) (i32.eq (global.get $reads) (i32.const 1)) \
@@ -82,9 +83,8 @@ async fn a_manifest_that_answers_differently_the_second_time_is_seen() {
         answer(100),
         answer(120)
     );
-    let [first, second] = reads(&body).await;
-    assert_eq!(first, Ok("{\"format\":1}".to_owned()));
-    assert_eq!(second, Ok("{\"format\":2}".to_owned()));
+    let expected = Ok("{\"format\":1}".to_owned());
+    assert_eq!(reads(&body).await, [expected.clone(), expected]);
 }
 
 #[tokio::test]
