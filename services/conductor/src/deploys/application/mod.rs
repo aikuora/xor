@@ -1,11 +1,12 @@
-//! Deploys' use cases: uploading a version, reading how it went, handing out its build, and keeping
-//! the build's verdict.
+//! Deploys' use cases: uploading a version, reading how it went, handing out its build, keeping the
+//! build's verdict, and what the newest version declares and asks a project admin to approve.
 
 use crate::database::StoreError;
+use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
-use super::domain::{BUNDLE_MAX_BYTES, Change, VersionState, changes, parse};
-use super::ports::{Build, DeployAccess, DeploysStore, Finished};
+use super::domain::{BUNDLE_MAX_BYTES, Change, Tool, VersionState, parse, uses, waiting};
+use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeployError {
@@ -96,34 +97,77 @@ pub async fn next_build(
 }
 
 /// Keeps how `version`'s build ended: the manifest `sandbox` read, which is refused unless it
-/// follows the project format, or why the build refused it. A kept manifest is compared with the
-/// project's previous active version for the changes that wait.
+/// follows the project format, or why the build refused it. A kept manifest is measured against
+/// what the project's admins approved for the changes that wait.
 pub async fn finish_build(
     store: &impl DeploysStore,
+    approvals: &impl Approvals,
     project: &ProjectId,
     version: &VersionId,
     reported: Result<String, String>,
 ) -> Result<(), FinishError> {
-    let previous = store
-        .previous_manifest(project, version)
-        .await?
-        .ok_or(FinishError::NotBuilding)?;
+    if !store.building(project, version).await? {
+        return Err(FinishError::NotBuilding);
+    }
     let finished = match reported.and_then(|text| parse(&text).map(|manifest| (text, manifest))) {
         Err(reason) => Finished::Refused(reason),
-        Ok((text, manifest)) => {
-            // A kept manifest followed the format when it was kept.
-            let previous = previous.and_then(|text| parse(&text).ok());
-            Finished::Active {
-                changes: changes(previous.as_ref(), &manifest),
-                manifest: text,
-            }
-        }
+        Ok((text, manifest)) => Finished::Active {
+            changes: waiting(&approvals.approved(project).await?, &manifest),
+            manifest: text,
+        },
     };
     if store.finish(project, version, &finished).await? {
         Ok(())
     } else {
         Err(FinishError::NotBuilding)
     }
+}
+
+/// The project's newest active version, and each tool's use of each endpoint it declares.
+pub async fn newest_uses(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+) -> Result<Option<Newest>, StoreError> {
+    let Some(kept) = store.newest(project).await? else {
+        return Ok(None);
+    };
+    // A kept manifest followed the format when it was kept.
+    let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
+    Ok(Some(Newest {
+        version: kept.version,
+        hash: kept.hash,
+        uses: uses(&manifest),
+    }))
+}
+
+/// The version that waits for a project admin, as the console shows it: the project's newest
+/// active version, the changes it makes to what was approved, and its tools as deployed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingView {
+    pub version: VersionId,
+    pub number: u32,
+    pub hash: String,
+    pub changes: Vec<Change>,
+    pub tools: Vec<Tool>,
+}
+
+/// What waits for a project admin of `project` now; `None` while it has no active version.
+pub async fn waiting_changes(
+    store: &impl DeploysStore,
+    approvals: &impl Approvals,
+    project: &ProjectId,
+) -> Result<Option<WaitingView>, StoreError> {
+    let Some(kept) = store.newest(project).await? else {
+        return Ok(None);
+    };
+    let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
+    Ok(Some(WaitingView {
+        version: kept.version,
+        number: kept.number,
+        hash: kept.hash,
+        changes: waiting(&approvals.approved(project).await?, &manifest),
+        tools: manifest.tools,
+    }))
 }
 
 /// The projects with work waiting, so `sandbox` starts a process for each.

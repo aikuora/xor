@@ -28,6 +28,63 @@ pub struct PlatformError {
     pub error: String,
 }
 
+/// Where a revocation stands: `pending` until `vault` deleted what it revoked, when that is a
+/// credential, and every call recorded through it ended or was marked uncertain; then `confirmed`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Revocation, examples(
+    json!({"id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d", "state": "pending"}),
+    json!({"id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d", "state": "confirmed"})
+))]
+pub struct RevocationBody {
+    #[schema(format = "uuid")]
+    pub id: String,
+    #[schema(schema_with = revocation_states)]
+    pub state: String,
+}
+
+fn revocation_states() -> utoipa::openapi::schema::Object {
+    protocol::one_of(&["pending", "confirmed"])
+}
+
+impl RevocationBody {
+    pub fn new(id: &crate::ids::RevocationId, confirmed: bool) -> Self {
+        Self {
+            id: id.to_string(),
+            state: if confirmed { "confirmed" } else { "pending" }.to_owned(),
+        }
+    }
+}
+
+/// The answer that there is no such revocation.
+pub fn no_revocation() -> Response {
+    platform_error(StatusCode::NOT_FOUND, "no such revocation")
+}
+
+/// The answer about the revocation `id`: where it stands as `found` says, if it is one.
+pub fn revocation_answer(
+    found: &Result<Option<bool>, crate::database::StoreError>,
+    id: &crate::ids::RevocationId,
+) -> Response {
+    match found {
+        Ok(Some(confirmed)) => Json(RevocationBody::new(id, *confirmed)).into_response(),
+        Ok(None) => no_revocation(),
+        Err(_) => internal(),
+    }
+}
+
+/// The status of each refusal `vault` gives about a sealed credential; one it cannot give answers
+/// 502, since whoever asked cannot fix it.
+pub fn vault_status(error: crate::vault::VaultError) -> StatusCode {
+    use crate::vault::VaultError;
+    match error {
+        VaultError::NotTheFormat => StatusCode::BAD_REQUEST,
+        VaultError::Spent => StatusCode::CONFLICT,
+        VaultError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        VaultError::NotOpened => StatusCode::UNPROCESSABLE_ENTITY,
+        VaultError::Unavailable => StatusCode::BAD_GATEWAY,
+    }
+}
+
 /// An error of the platform API.
 pub fn platform_error(status: StatusCode, message: impl Into<String>) -> Response {
     (

@@ -1,21 +1,78 @@
-//! What governance needs from outside: where its Grants and approvals are kept, and the other
-//! modules an approval sets in motion.
+//! What governance needs from outside: where its Grants and approvals are kept, deploys' newest
+//! version, and the other modules an approval or a revocation sets in motion.
 
 use std::future::Future;
 
 use serde_json::Value;
 
 use crate::database::StoreError;
-use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId};
 
-use super::domain::{ApprovalState, Grant, ToolName};
+use super::domain::{ApprovalState, Approved, Grant, Newest, Scope, ToolName, Use};
+
+/// A Grant as it is kept: its id, its tool, what it allows, and the values it was approved with;
+/// a fixture's Grant has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub id: GrantId,
+    pub tool: ToolName,
+    pub grant: Grant,
+    pub values: Option<Use>,
+}
+
+/// One tool's use of one endpoint of a connector, by their names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UseOf<'a> {
+    pub tool: &'a ToolName,
+    pub connector: &'a str,
+    pub endpoint: &'a str,
+}
 
 pub trait GovernanceStore: Sync {
-    fn grant(
+    /// The Grants of `tool` that are not revoked.
+    fn grants(
         &self,
         project: &ProjectId,
         tool: &ToolName,
-    ) -> impl Future<Output = Result<Option<Grant>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Kept>, StoreError>> + Send;
+
+    /// The Grant of the use that is not revoked, if any, and else the newest revoked one's id.
+    fn grant_of(
+        &self,
+        project: &ProjectId,
+        use_of: UseOf<'_>,
+    ) -> impl Future<Output = Result<(Option<Kept>, Option<GrantId>), StoreError>> + Send;
+
+    /// Every Grant of the project that is not revoked, in the order they were approved.
+    fn live(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Kept>, StoreError>> + Send;
+
+    /// Writes a Grant of each of `uses`, keyed by its tool and endpoint, with its values, as
+    /// `person` approved them in `approved`, in place of the Grant of the same use.
+    fn approve(
+        &self,
+        project: &ProjectId,
+        approved: &Approved,
+        person: &PersonId,
+        uses: &[Use],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Marks the Grant `grant` revoked by `person`, if it was not; the Grant as it was.
+    fn revoke(
+        &self,
+        project: &ProjectId,
+        grant: &GrantId,
+        person: &PersonId,
+    ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
+
+    /// The revoked Grant `grant`, if it is one.
+    fn revoked(
+        &self,
+        project: &ProjectId,
+        grant: &GrantId,
+    ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
     /// Opens a pending approval of `effect` for `run`.
     fn open_approval(
@@ -40,20 +97,62 @@ pub trait GovernanceStore: Sync {
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
-/// Queues an approved run, so it can be handed out.
+/// Deploys' answer on the project's newest kept version.
+pub trait Versions: Sync {
+    fn newest(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<Newest>, StoreError>> + Send;
+}
+
+/// The runs an approval or a revocation moves.
 pub trait RunQueue: Sync {
+    /// Queues an approved run, so it can be handed out.
     fn queue(
         &self,
         project: &ProjectId,
         run: &RunId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Fails every waiting or queued run `scope` covers, with `reason` as its output; their ids.
+    fn fail(
+        &self,
+        project: &ProjectId,
+        scope: &Scope,
+        reason: &str,
+    ) -> impl Future<Output = Result<Vec<RunId>, StoreError>> + Send;
 }
 
-/// Records that an approval was given.
+/// The record of what governance does, and of the calls a revocation waits on.
 pub trait ApprovalRecorder: Sync {
+    /// Records that an approval of a run's effect was given.
     fn record_approval(
         &self,
         project: &ProjectId,
         run: &RunId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records that `person` approved a version's changes.
+    fn record_changes(
+        &self,
+        project: &ProjectId,
+        person: &PersonId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records that `person` revoked a Grant, and each run it refused, naming the revocation.
+    fn record_revocation(
+        &self,
+        project: &ProjectId,
+        person: &PersonId,
+        revocation: &RevocationId,
+        refused: &[RunId],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Whether every call recorded through `scope` belongs to a run that ended, or was recorded
+    /// longer ago than a call may take and is marked uncertain now.
+    fn settled(
+        &self,
+        project: &ProjectId,
+        scope: &Scope,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }

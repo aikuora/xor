@@ -5,7 +5,7 @@
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 
-use crate::database::testing::{Database, PROJECT, database, run};
+use crate::database::testing::{Database, PROJECT, allowed, database, run};
 use crate::platform::{self, Platform};
 use crate::{internal_api, platform_api};
 
@@ -262,5 +262,10 @@ async fn internal_answers_are_declared_in_postgres() {
     );
     let running = run(&database, PROJECT, "running").await;
     let call = Some(notes_call(running.as_str()));
+    assert_eq!(
+        status(&internal, &RECORD_CALL, &[], call.clone()).await,
+        409
+    );
+    allowed(&database, PROJECT).await;
     assert_eq!(status(&internal, &RECORD_CALL, &[], call).await, 201);
 }

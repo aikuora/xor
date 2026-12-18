@@ -14,7 +14,6 @@ mod tests;
 
 pub use adapters::http::router as operation_router;
 pub use adapters::postgres::PgTenancy;
-pub use adapters::vault::VaultApi;
 /// What signing in to a project's console asks of tenancy.
 pub use application::{
     SignInRefusal, is_project_admin, open_invitation, redeem, sign_in_client, trusted_issuers,

@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::governed::notes;
 use super::{Call, ISSUER, platformed, platformed_with, project, session_cookie, stored};
 use crate::identity::Lifetime;
 use crate::platform::testing::{ORIGIN, console};
@@ -178,4 +179,38 @@ async fn a_session_of_someone_no_longer_a_project_admin_is_refused_in_postgres()
             .status,
         403
     );
+}
+
+#[tokio::test]
+async fn someone_no_longer_a_project_admin_is_refused_asking_or_performing_an_act_in_postgres() {
+    let platform = platformed().await;
+    let cookie = platform.admin(SUBJECT).await;
+    platform
+        .deploy(&notes("api.notes.example", "Adds a note."))
+        .await;
+    let waiting = platform.waiting(&cookie).await;
+    let approving = json!({
+        "kind": "approve_changes",
+        "version_id": waiting["version_id"],
+        "manifest_hash": waiting["manifest_hash"]
+    });
+    let asked = platform.ask(&cookie, &approving).await;
+    assert_eq!(asked.status, 201);
+    platform.reauthenticate(&asked, SUBJECT).await;
+    // Only the database's owner could remove the role; conductor's role cannot.
+    sqlx::query("DELETE FROM project_admin")
+        .execute(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(platform.ask(&cookie, &approving).await.status, 403);
+    let act = asked.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        platform.perform(&cookie, &act, &json!({})).await.status,
+        403
+    );
+    let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM tool_grant")
+        .fetch_one(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(grants, 0);
 }

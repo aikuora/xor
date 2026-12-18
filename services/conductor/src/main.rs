@@ -5,6 +5,7 @@
 mod api;
 mod config;
 mod console;
+mod credentials;
 mod database;
 mod deploys;
 mod governance;
@@ -15,6 +16,7 @@ mod platform;
 mod record;
 mod runs;
 mod tenancy;
+mod vault;
 
 use std::io::Write;
 
@@ -95,7 +97,7 @@ fn internal_api(platform: Platform) -> Router {
 /// Serves both APIs; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let units = platform::Units {
-        vault: tenancy::VaultApi::new(&config.vault_url, &config.vault_key)?,
+        vault: vault::VaultApi::new(&config.vault_url, &config.vault_key)?,
         egress: identity::EgressApi::new(&config.egress_url)?,
     };
     let files = config

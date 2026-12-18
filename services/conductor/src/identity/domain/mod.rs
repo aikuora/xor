@@ -1,10 +1,10 @@
 //! Identity's rules, without I/O: what a browser's cookie holds, what a sign-in is for, how long a
 //! sign-in and a session last, how many refused sign-ins a person may leave in the record, and when
-//! an admin act may be performed.
+//! an admin act may be performed and what it is about.
 
 mod acts;
 
-pub use acts::{ActKind, ActRefusal, ActState};
+pub use acts::{Act, ActKind, ActRefusal, ActState, Target};
 
 use crate::ids::{ActId, InvitationId, ProjectId, SessionId};
 

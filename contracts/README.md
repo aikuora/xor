@@ -4,8 +4,10 @@ The schemas of what crosses between Xor's units. They serve flow 1, the governed
 call, its approval, the run handed to `sandbox`, the call recorded by `conductor` before `egress`
 sends it, the credentials `conductor` stores sealed in `vault` and the one `vault` gives `egress`; the start of flow 2, the deploy: projects
 with the OIDC providers they trust, each provider's client secret sealed by the operator's tool,
-deploy credentials, versions, their builds and the project format; and, for flow 3, the requests
-`egress` makes to a project's OIDC providers for `conductor`.
+deploy credentials, versions, their builds and the project format; for flow 3, the requests
+`egress` makes to a project's OIDC providers for `conductor`; and what a project admin governs in
+`console`: a version's changes approved, each connector's credential sealed in the browser and
+entered, and a Grant or credential revoked.
 
 ## How it works
 
@@ -41,13 +43,13 @@ OpenAPI 3.1, formats included.
 | Contract | Schema | Provider | Consumers |
 |---|---|---|---|
 | Tool interface: a project's component, its `manifest` and `run` exports, and its calls by endpoint name | [external/tool.wit](external/tool.wit) | `sandbox` | projects' components |
-| Platform API: tool calls and approvals, and `console`'s sign-in at a project's OIDC providers, its sessions and the admin acts signed in again for | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
+| Platform API: tool calls and approvals, and `console`'s sign-in at a project's OIDC providers, its sessions, the admin acts signed in again for (approving a version's changes, entering a connector's credential sealed for the project's key, revoking one), the version that waits with its changes, the Grants and revoking one, each connector's credential, and where a revocation stands | [external/platform.openapi.json](external/platform.openapi.json) | `conductor` | apps, the end-to-end test |
 | Operation API: projects with the OIDC providers they trust and the platform's client id at each, each provider's client secret sealed and stored once, and deploy credentials, with the operator's credential | [external/operation.openapi.json](external/operation.openapi.json) | `conductor` | operators, `cli` |
 | Deploy API: versions and what waits for a project admin, with a deploy credential | [external/deploy.openapi.json](external/deploy.openapi.json) | `conductor` | builders |
 | Project format: the manifest a project's build reads | [external/project.schema.json](external/project.schema.json) | `conductor` | projects, through the SDK |
-| Sealed credential: a credential sealed with HPKE for one project's key, purpose, name and ticket | [external/sealed.schema.json](external/sealed.schema.json) | `vault` | sealers (`cli` for OIDC client secrets), `conductor`, which passes it on unopened |
+| Sealed credential: a credential sealed with HPKE for one project's key, purpose, name and ticket | [external/sealed.schema.json](external/sealed.schema.json) | `vault` | sealers (`cli` for OIDC client secrets, `console` for connectors' credentials), `conductor`, which passes it on unopened |
 | Work: which projects have work, and each project's runs and builds | [internal/work.openapi.json](internal/work.openapi.json) | `conductor` | `sandbox` |
 | Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |
-| Record before sending | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
+| Record before sending: a run's call, refused unless the run is running, the call is its own, an applying Grant allows it and its connector's credential is live | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
 | Credential: a project's key, sealed credentials stored and deleted one per request, and one credential opened, each route for its own caller's service key | [internal/credential.openapi.json](internal/credential.openapi.json) | `vault` | `conductor`, `egress` |
 | Outbound requests: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, each provider reached only at its configured base URL | [internal/outbound.openapi.json](internal/outbound.openapi.json) | `egress` | `conductor`, for `console`'s sign-in |

@@ -2,12 +2,13 @@
 //! `gen_random_uuid()`, kept only as its `sha256()`, and every row is found inside its project's
 //! row-level security. Times reach the domain as whole seconds since the Unix epoch.
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 use crate::database::{StoreError, in_project, random as secret, unknown};
-use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId};
+use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId};
 
-use super::super::domain::{ActKind, ActState, Cookie, Purpose};
+use super::super::domain::{Act, ActKind, ActState, Cookie, Purpose, Target};
 use super::super::ports::{
     ActClaim, IdentityStore, NewAct, NewSignIn, Person, Session, SignIn, Tokens,
 };
@@ -84,6 +85,40 @@ fn session((id, person, issuer, subject, expires_at): SessionRow) -> Result<Sess
         },
         expires_at,
     })
+}
+
+/// The act a row of `act` keeps: its kind, about what it names; `None` for an act asked before
+/// acts named what they are about, which no one can perform.
+fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
+    let kind: String = row.try_get("kind")?;
+    let kind = ActKind::parse(&kind).ok_or_else(|| unknown(&kind))?;
+    let version: Option<String> = row.try_get("version")?;
+    let hash: Option<String> = row.try_get("hash")?;
+    let connector: Option<String> = row.try_get("connector")?;
+    let target = match (version, hash, connector) {
+        (Some(version), Some(hash), _) => {
+            let version = VersionId::parse(&version).map_err(|error| unknown(&error.0))?;
+            Target::version(version, &hash)
+        }
+        (_, _, Some(connector)) => Target::connector(&connector),
+        _ => None,
+    };
+    Ok(target.and_then(|target| kind.about(target)))
+}
+
+/// An act as its row keeps it; `None` for an act about nothing.
+fn act_state(row: &PgRow) -> Result<Option<ActState>, StoreError> {
+    let Some(act) = act_of(row)? else {
+        return Ok(None);
+    };
+    Ok(Some(ActState {
+        act,
+        ticket: row.try_get("ticket")?,
+        created: row.try_get("created")?,
+        auth_time: row.try_get("auth_time")?,
+        performed: row.try_get("performed")?,
+        now: row.try_get("now")?,
+    }))
 }
 
 /// An act's row, locked `FOR UPDATE` in its project's transaction until the claim ends.
@@ -281,25 +316,36 @@ impl IdentityStore for PgIdentity {
         &self,
         project: &ProjectId,
         session: &Session,
-        kind: ActKind,
+        act: &Act,
     ) -> Result<NewAct, StoreError> {
+        let (version, hash, connector) = match &act.target {
+            Target::Version { version, hash } => {
+                (Some(version.as_str()), Some(hash.as_str()), None)
+            }
+            Target::Connector(name) => (None, None, Some(name.as_str())),
+        };
         let mut transaction = in_project(&self.pool, project).await?;
         let (id, ticket): (String, Option<String>) = sqlx::query_as(
-            "INSERT INTO act (project_id, session_id, person_id, kind, ticket)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, CASE WHEN $5 THEN gen_random_uuid() END)
+            "INSERT INTO act (project_id, session_id, person_id, kind, ticket, version_id,
+                              manifest_hash, connector)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4, CASE WHEN $5 THEN gen_random_uuid() END,
+                     $6::uuid, decode($7, 'hex'), $8)
              RETURNING id::text, ticket::text",
         )
         .bind(project.as_str())
         .bind(session.id.as_str())
         .bind(session.person.id.as_str())
-        .bind(kind.as_str())
-        .bind(kind.has_ticket())
+        .bind(act.kind.as_str())
+        .bind(act.kind.has_ticket())
+        .bind(version)
+        .bind(hash)
+        .bind(connector)
         .fetch_one(&mut *transaction)
         .await?;
         transaction.commit().await?;
         Ok(NewAct {
             id: ActId::parse(&id).map_err(|error| unknown(&error.0))?,
-            kind,
+            act: act.clone(),
             ticket,
         })
     }
@@ -310,27 +356,22 @@ impl IdentityStore for PgIdentity {
         session: &SessionId,
         act: &ActId,
     ) -> Result<Option<(ActState, PgActClaim)>, StoreError> {
-        type Row = (String, i64, Option<i64>, bool, i64);
         let mut transaction = in_project(&self.pool, project).await?;
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT kind, floor(extract(epoch FROM created_at))::bigint,
-                    floor(extract(epoch FROM auth_time))::bigint, performed_at IS NOT NULL,
-                    floor(extract(epoch FROM now()))::bigint
+        let row = sqlx::query(
+            "SELECT kind, ticket::text AS ticket, version_id::text AS version,
+                    encode(manifest_hash, 'hex') AS hash, connector,
+                    floor(extract(epoch FROM created_at))::bigint AS created,
+                    floor(extract(epoch FROM auth_time))::bigint AS auth_time,
+                    performed_at IS NOT NULL AS performed,
+                    floor(extract(epoch FROM now()))::bigint AS now
              FROM act WHERE id = $1::uuid AND session_id = $2::uuid FOR UPDATE",
         )
         .bind(act.as_str())
         .bind(session.as_str())
         .fetch_optional(&mut *transaction)
         .await?;
-        let Some((kind, created, auth_time, performed, now)) = row else {
+        let Some(state) = row.as_ref().map(act_state).transpose()?.flatten() else {
             return Ok(None);
-        };
-        let state = ActState {
-            kind: ActKind::parse(&kind).ok_or_else(|| unknown(&kind))?,
-            created,
-            auth_time,
-            performed,
-            now,
         };
         let claim = PgActClaim {
             transaction,

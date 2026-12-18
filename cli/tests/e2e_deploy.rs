@@ -218,7 +218,21 @@ fn client_secret_stored(stack: &Stack, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
+/// Approves version 1's changes as a project admin would in console, by writing, as the superuser,
+/// the Grant that approval writes: approving takes a project admin's sign-in at an OIDC provider,
+/// which this stack does not run.
+fn first_version_approved(stack: &Stack, project: &str) -> Result<()> {
+    stack.sql(&format!(
+        "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect, \
+         version_id, manifest_hash, host, credential, facts, approved_at) \
+         SELECT project_id, 'add_note', 'notes', 'create', 'POST', '/notes', 'write', id, \
+         manifest_hash, 'api.notes.example', 'bearer', '{{\"text\": \"body\"}}', now() \
+         FROM version WHERE project_id = '{project}' AND number = 1"
+    ))?;
+    Ok(())
+}
+
+fn three_deploys(xor: &Xor, stack: &Stack, address: &str, project: &str) -> Result<()> {
     let folder = root().join(PROJECT_FOLDER);
     let first = xor.deploy(&folder, address, project, None)?;
     ensure!(
@@ -227,6 +241,7 @@ fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
             && first.contains("This project has 1 project admin"),
         "the first deploy: {first}"
     );
+    first_version_approved(stack, project)?;
     let unchanged = xor.deploy(&folder, address, project, None)?;
     ensure!(
         unchanged.contains("Version 2 runs. No change waits for a project admin."),
@@ -289,7 +304,7 @@ async fn projects_are_created_and_deployed() -> Result<()> {
     ensure!(signed_in && text.contains(&address), "xor login: {text}");
     let project = create_project(&xor, &address, "notes")?;
     client_secret_stored(&stack, &project)?;
-    three_deploys(&xor, &address, &project)?;
+    three_deploys(&xor, &stack, &address, &project)?;
     let active = stack.sql(&format!(
         "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
     ))?;

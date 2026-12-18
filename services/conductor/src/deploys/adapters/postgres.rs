@@ -7,7 +7,7 @@ use crate::database::{StoreError, in_project};
 use crate::ids::{ProjectId, VersionId};
 
 use super::super::domain::{Change, VersionState};
-use super::super::ports::{Build, DeploysStore, Finished, StoredVersion};
+use super::super::ports::{Build, DeploysStore, Finished, Kept, StoredVersion};
 
 /// The uuid no project has.
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
@@ -100,20 +100,34 @@ impl DeploysStore for PgDeploys {
         .transpose()
     }
 
-    async fn previous_manifest(
-        &self,
-        project: &ProjectId,
-        version: &VersionId,
-    ) -> Result<Option<Option<String>>, StoreError> {
+    async fn building(&self, project: &ProjectId, version: &VersionId) -> Result<bool, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         Ok(sqlx::query_scalar(
-            "SELECT (SELECT p.manifest FROM version p
-                     WHERE p.state = 'active' AND p.number < v.number ORDER BY p.number DESC LIMIT 1)
-             FROM version v WHERE v.id = $1::uuid AND v.state = 'building'",
+            "SELECT EXISTS (SELECT 1 FROM version WHERE id = $1::uuid AND state = 'building')",
         )
         .bind(version.as_str())
-        .fetch_optional(&mut *transaction)
+        .fetch_one(&mut *transaction)
         .await?)
+    }
+
+    async fn newest(&self, project: &ProjectId) -> Result<Option<Kept>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let row = sqlx::query(
+            "SELECT id::text AS id, number, encode(manifest_hash, 'hex') AS hash, manifest
+             FROM version WHERE state = 'active' ORDER BY number DESC LIMIT 1",
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        row.map(|row| {
+            let id: String = row.try_get("id")?;
+            Ok(Kept {
+                version: VersionId::parse(&id).map_err(|error| unknown(&error.0))?,
+                number: number(row.try_get("number")?)?,
+                hash: row.try_get("hash")?,
+                manifest: row.try_get("manifest")?,
+            })
+        })
+        .transpose()
     }
 
     async fn finish(

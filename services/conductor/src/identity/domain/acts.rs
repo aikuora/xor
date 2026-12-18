@@ -1,5 +1,7 @@
-//! An admin act: what a project admin asks to do, created first, then performed once by the session
-//! that asked for it, only after a sign-in made for it.
+//! An admin act: what a project admin asks to do and what about, created first, then performed
+//! once by the session that asked for it, only after a sign-in made for it.
+
+use crate::ids::VersionId;
 
 /// How long after a reauthentication an act may be performed, in seconds.
 pub const REAUTHENTICATED_SECONDS: i64 = 300;
@@ -38,6 +40,60 @@ impl ActKind {
     pub fn has_ticket(self) -> bool {
         self == Self::EnterCredential
     }
+
+    /// The act about `target`, only when its kind is about that kind of thing: approving names a
+    /// version and its manifest's hash, entering and revoking a credential name its connector.
+    pub fn about(self, target: Target) -> Option<Act> {
+        let fits = matches!(
+            (&target, self),
+            (Target::Version { .. }, Self::ApproveChanges)
+                | (
+                    Target::Connector(_),
+                    Self::EnterCredential | Self::RevokeCredential
+                )
+        );
+        fits.then_some(Act { kind: self, target })
+    }
+}
+
+/// What an act is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// A version, by its id and its manifest's `sha256` in lowercase hexadecimal, as the project
+    /// admin saw it.
+    Version { version: VersionId, hash: String },
+    /// A connector, by its name.
+    Connector(String),
+}
+
+impl Target {
+    /// A version's target, only with a hash of 64 lowercase hexadecimal digits.
+    pub fn version(version: VersionId, hash: &str) -> Option<Self> {
+        let hex = hash.len() == 64
+            && hash
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        hex.then(|| Self::Version {
+            version,
+            hash: hash.to_owned(),
+        })
+    }
+
+    /// A connector's target, only with a name of the project format.
+    pub fn connector(name: &str) -> Option<Self> {
+        let mut bytes = name.bytes();
+        let first = bytes.next().is_some_and(|byte| byte.is_ascii_lowercase());
+        let rest =
+            bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+        (first && rest && name.len() <= 64).then(|| Self::Connector(name.to_owned()))
+    }
+}
+
+/// An act of a kind, about its target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Act {
+    pub kind: ActKind,
+    pub target: Target,
 }
 
 /// Why an act is not performed.
@@ -55,7 +111,9 @@ pub enum ActRefusal {
 /// `auth_time` counts them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActState {
-    pub kind: ActKind,
+    pub act: Act,
+    /// The ticket sealed bytes must name, for entering a credential.
+    pub ticket: Option<String>,
     /// When it was asked for, to the second below.
     pub created: i64,
     /// When the person authenticated in the sign-in made for it, as the provider said.

@@ -5,11 +5,17 @@ use schema::{Operation, Served};
 use serde_json::{Value, json};
 
 use crate::database::testing::{Database, database};
+use crate::governance::{Approved, approve_changes};
+use crate::ids::{PersonId, ProjectId};
 use crate::platform;
 use crate::tenancy::{PgTenancy, install};
 use crate::{internal_api, platform_api};
 
+use super::newest_uses;
+
 const DEPLOY: &str = "external/deploy.openapi.json";
+/// The project admin who approves a version's changes.
+const APPROVER: &str = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const WORK: &str = "internal/work.openapi.json";
 const UPLOAD: Operation = Operation {
     contract: DEPLOY,
@@ -234,6 +240,7 @@ async fn builds_keep_what_waits_in_postgres() {
     let first = deployer.deploy(&notes("api.notes.example")).await;
     assert_eq!(first["state"], "active");
     assert_eq!(first["changes"].as_array().unwrap().len(), 3);
+    deployer.approve_newest(&database).await;
     let unchanged = deployer.deploy(&notes("api.notes.example")).await;
     assert_eq!(
         (unchanged["state"].as_str(), unchanged["changes"].clone()),
@@ -270,6 +277,31 @@ async fn builds_keep_what_waits_in_postgres() {
 }
 
 impl Deployer {
+    /// Approves the changes of the project's newest version, as a project admin would in console.
+    async fn approve_newest(&self, database: &Database) {
+        let platform = platform::without_vault(&database.app);
+        let project = ProjectId::parse(&self.project).unwrap();
+        let newest = newest_uses(&platform.deploys, &project)
+            .await
+            .unwrap()
+            .unwrap();
+        let approved = Approved {
+            version: newest.version,
+            hash: newest.hash,
+        };
+        let person = PersonId::parse(APPROVER).unwrap();
+        let acting = (&project, &person);
+        approve_changes(
+            &platform.governance,
+            &platform.deploys,
+            &platform,
+            acting,
+            &approved,
+        )
+        .await
+        .unwrap();
+    }
+
     /// The answer of a work operation, its status and its body.
     async fn work(
         &self,

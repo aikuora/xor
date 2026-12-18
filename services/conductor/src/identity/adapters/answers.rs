@@ -8,6 +8,8 @@ use axum::response::{AppendHeaders, IntoResponse, Response};
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
+use axum::extract::{FromRequestParts, RawPathParams};
+use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
 use crate::http::{cookie, from_console, internal, json_body, platform_error};
@@ -105,8 +107,42 @@ pub fn start_refusal(refusal: &StartRefusal) -> Response {
     let status = match refusal {
         StartRefusal::Untrusted(_) | StartRefusal::Invitation => StatusCode::NOT_FOUND,
         StartRefusal::NotStored(_) => StatusCode::CONFLICT,
-        StartRefusal::Provider => StatusCode::BAD_GATEWAY,
+        StartRefusal::Provider | StartRefusal::Vault => StatusCode::BAD_GATEWAY,
         StartRefusal::Store(_) => return internal(),
     };
     platform_error(status, refusal.to_string())
+}
+
+/// The project admin of a request of the project's console that changes something, once it came
+/// from the platform's own console with a body of `T`.
+pub async fn console_admin<T: DeserializeOwned>(
+    platform: &Platform,
+    headers: &HeaderMap,
+    project: &str,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<(Admin, T), Response> {
+    let asked = console_body(platform, headers, body)?;
+    let admin = project_admin(platform, headers, project).await?;
+    Ok((admin, asked))
+}
+
+/// The project admin of a request of the project its path names as `project_id`, checked again on
+/// every request; a request without one is answered with why.
+pub struct ProjectAdmin(pub Admin);
+
+impl FromRequestParts<Platform> for ProjectAdmin {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, platform: &Platform) -> Result<Self, Response> {
+        let params = RawPathParams::from_request_parts(parts, platform)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let project = params
+            .iter()
+            .find_map(|(name, value)| (name == "project_id").then(|| value.to_owned()))
+            .unwrap_or_default();
+        project_admin(platform, &parts.headers, &project)
+            .await
+            .map(Self)
+    }
 }

@@ -3,12 +3,14 @@
 
 use sqlx::PgPool;
 
+use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::governance::PgGovernance;
 use crate::identity::{Console, EgressApi, PgIdentity};
 use crate::record::PgRecord;
 use crate::runs::PgRuns;
-use crate::tenancy::{Issuers, PgTenancy, VaultApi};
+use crate::tenancy::{Issuers, PgTenancy};
+use crate::vault::VaultApi;
 
 #[derive(Clone)]
 pub struct Platform {
@@ -18,6 +20,7 @@ pub struct Platform {
     pub tenancy: PgTenancy,
     pub deploys: PgDeploys,
     pub identity: PgIdentity,
+    pub credentials: PgCredentials,
     /// The credential store, asked with conductor's service key.
     pub vault: VaultApi,
     /// The only way to the OIDC providers.
@@ -43,6 +46,7 @@ impl Platform {
             tenancy: PgTenancy::new(pool.clone()),
             deploys: PgDeploys::new(pool.clone()),
             identity: PgIdentity::new(pool.clone()),
+            credentials: PgCredentials::new(pool.clone()),
             vault: units.vault,
             egress: units.egress,
             console,
@@ -64,7 +68,8 @@ pub mod testing {
     use sqlx::PgPool;
 
     use crate::identity::{Address, Console, EgressApi, Lifetime};
-    use crate::tenancy::{Issuers, VaultApi};
+    use crate::tenancy::Issuers;
+    use crate::vault::VaultApi;
 
     use super::{Platform, Units};
 

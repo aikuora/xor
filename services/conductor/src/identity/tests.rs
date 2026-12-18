@@ -1,14 +1,18 @@
 //! Identity against conductor's own migrations in PostgreSQL 18, through the platform API as
 //! `conductor serve` serves it, with a fake of `egress` that also plays each OIDC provider: it
 //! answers the key set of an RSA key made at test time, and hands out the ID tokens a test signs.
-//! Every answer conductor gives is checked against the platform contract. Each attack the security
-//! zones name has its own test, named as the attack, in `tokens`, `sign_in`, `sessions` and
-//! `acts`.
+//! A fake of `vault` keeps its credential contract, and `governed` deploys versions, runs their tool
+//! calls and records their calls through conductor's own APIs. Every answer conductor gives is
+//! checked against its contract. Each attack the security zones name has its own test, named as the
+//! attack, in `tokens`, `sign_in`, `sessions` and `acts`, and in governance's and credentials'
+//! tests, which use this harness.
 
 mod acts;
+pub mod governed;
 mod sessions;
 mod sign_in;
 mod tokens;
+pub mod vault;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -33,8 +37,11 @@ use tower::ServiceExt;
 use crate::database::testing::{Database, database};
 use crate::platform::Platform;
 use crate::platform::testing::{ORIGIN, with};
-use crate::platform_api;
 use crate::tenancy::{PgTenancy, install};
+use crate::vault::VaultApi;
+use crate::{internal_api, platform_api};
+
+use self::vault::{CONDUCTOR_KEY, Vault, fake_vault};
 
 const PLATFORM: &str = "external/platform.openapi.json";
 pub const ISSUER: &str = "https://accounts.acme.example";
@@ -202,6 +209,8 @@ pub struct Call<'a> {
     pub origin: Option<&'a str>,
     pub content_type: Option<&'a str>,
     pub body: Option<String>,
+    /// Sent as `Authorization: Bearer <credential>`.
+    pub bearer: Option<String>,
 }
 
 impl<'a> Call<'a> {
@@ -215,7 +224,15 @@ impl<'a> Call<'a> {
             origin: None,
             content_type: None,
             body: None,
+            bearer: None,
         }
+    }
+
+    /// With `body` as JSON, from no browser.
+    pub fn json(mut self, body: &Value) -> Self {
+        self.content_type = Some("application/json");
+        self.body = Some(body.to_string());
+        self
     }
 
     /// From the platform's own console, with `body` as JSON.
@@ -251,7 +268,10 @@ fn fill(path: &str, values: &[String]) -> String {
 pub struct Platformed {
     pub database: Database,
     pub router: Router,
+    /// The internal APIs, for `sandbox` and `egress`.
+    pub internal: Router,
     pub egress: Egress,
+    pub vault: Vault,
     pub project: String,
     pub invitation: String,
     pub key: Key,
@@ -269,7 +289,11 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
     let key = Key::new("2026-12-key");
     egress.0.lock().unwrap().keys.push(key.public.clone());
     let base = fake_egress(egress.clone()).await;
-    let router = platform_api(change(with(&database.app, None, Some(&base))));
+    let vault = Vault::default();
+    let vault_api = VaultApi::new(&fake_vault(vault.clone()).await, CONDUCTOR_KEY).unwrap();
+    let platform = change(with(&database.app, Some(vault_api), Some(&base)));
+    let router = platform_api(platform.clone());
+    let internal = internal_api(platform);
     let operator = install(&PgTenancy::new(database.app.clone()))
         .await
         .unwrap()
@@ -279,7 +303,9 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
     Platformed {
         database,
         router,
+        internal,
         egress,
+        vault,
         project,
         invitation,
         key,
@@ -338,8 +364,16 @@ pub fn query_value(url: &str, name: &str) -> Option<String> {
 impl Platformed {
     /// Sends `call` and checks its answer against the platform contract.
     pub async fn send(&self, call: Call<'_>) -> Answer {
+        self.send_to(&self.router, PLATFORM, call).await
+    }
+
+    /// Sends `call` to `router` and checks its answer against `contract`.
+    pub async fn send_to(&self, router: &Router, contract: &str, call: Call<'_>) -> Answer {
         let path = format!("{}{}", fill(call.path, &call.values), call.query);
         let mut request = Request::builder().method(call.method).uri(path);
+        if let Some(credential) = &call.bearer {
+            request = request.header("authorization", format!("Bearer {credential}"));
+        }
         for (name, value) in [
             ("cookie", call.cookie.as_deref()),
             ("origin", call.origin),
@@ -350,8 +384,7 @@ impl Platformed {
             }
         }
         let body = call.body.map_or_else(Body::empty, Body::from);
-        let answer = self
-            .router
+        let answer = router
             .clone()
             .oneshot(request.body(body).unwrap())
             .await
@@ -362,7 +395,7 @@ impl Platformed {
             .await
             .unwrap()
             .to_vec();
-        schema::declared(PLATFORM, call.method, call.path, status, &body).unwrap();
+        schema::declared(contract, call.method, call.path, status, &body).unwrap();
         Answer {
             status,
             headers,

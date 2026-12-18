@@ -11,13 +11,12 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::http::{PlatformError, bearer, internal, platform_error};
+use crate::http::{PlatformError, bearer, internal, platform_error, vault_status};
 use crate::ids::ProjectId;
 use crate::platform::Platform;
 
 use super::super::application::{TenancyError, create_project, issue_deploy_credential};
 use super::super::domain::invitation_path;
-use super::super::ports::VaultError;
 use super::providers;
 
 /// An identity provider a project trusts: its issuer, and the platform's client id there.
@@ -82,18 +81,6 @@ pub fn router() -> OpenApiRouter<Platform> {
         .routes(routes!(create_handler))
         .routes(routes!(credential_handler))
         .merge(providers::router())
-}
-
-/// The status of each refusal `vault` gives about a sealed secret; one it cannot give answers
-/// 502, since the operator cannot fix it.
-fn vault_status(error: VaultError) -> StatusCode {
-    match error {
-        VaultError::NotTheFormat => StatusCode::BAD_REQUEST,
-        VaultError::Spent => StatusCode::CONFLICT,
-        VaultError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        VaultError::NotOpened => StatusCode::UNPROCESSABLE_ENTITY,
-        VaultError::Unavailable => StatusCode::BAD_GATEWAY,
-    }
 }
 
 pub fn refusal(error: &TenancyError) -> Response {

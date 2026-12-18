@@ -1,15 +1,22 @@
 //! Identity's ports to the other modules of conductor, through their public interfaces: tenancy,
-//! which knows each project's providers and project admins, and the record.
+//! which knows each project's providers and project admins, the record, and the modules each act's
+//! effect is performed by, which the platform's stores serve together.
 
+use protocol::{ProjectKey, Sealed};
+
+use crate::credentials::{EntryRefusal, enter, revoke};
 use crate::database::StoreError;
-use crate::ids::{InvitationId, ProjectId};
-use crate::record::{PgRecord, record_refused_sign_in, refused_sign_ins};
+use crate::governance::{Approved, ChangesRefusal, approve_changes};
+use crate::ids::{InvitationId, PersonId, ProjectId, RevocationId, VersionId};
+use crate::platform::Platform;
+use crate::record::{EntryKind, PgRecord, record_act, record_refused_sign_in, refused_sign_ins};
 use crate::tenancy::{
     PgTenancy, SignInRefusal, is_project_admin, open_invitation, redeem, sign_in_client,
     trusted_issuers,
 };
+use crate::vault::VaultError;
 
-use super::super::ports::{ClientRefusal, Refusals, Tenants};
+use super::super::ports::{ClientRefusal, EffectRefusal, Effects, Refusals, Tenants};
 
 impl Tenants for PgTenancy {
     async fn issuers(&self, project: &ProjectId) -> Result<Vec<String>, StoreError> {
@@ -68,5 +75,63 @@ impl Refusals for PgRecord {
         (issuer, subject): (&str, &str),
     ) -> Result<(), StoreError> {
         record_refused_sign_in(self, project, issuer, subject).await
+    }
+
+    async fn redeemed(&self, project: &ProjectId, person: &PersonId) -> Result<(), StoreError> {
+        record_act(self, project, EntryKind::InvitationRedeemed, person, None).await
+    }
+}
+
+/// Each act's effect, performed by the module it is about.
+impl Effects for Platform {
+    async fn project_key(&self, project: &ProjectId) -> Result<ProjectKey, VaultError> {
+        self.vault.project_key(project).await
+    }
+
+    async fn approve(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        (version, hash): (&VersionId, &str),
+    ) -> Result<(), EffectRefusal> {
+        let approved = Approved {
+            version: version.clone(),
+            hash: hash.to_owned(),
+        };
+        approve_changes(&self.governance, &self.deploys, self, acting, &approved)
+            .await
+            .map_err(|refusal| match refusal {
+                ChangesRefusal::Outdated => EffectRefusal::Outdated,
+                ChangesRefusal::Store(error) => EffectRefusal::Store(error),
+            })
+    }
+
+    async fn enter(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        connector: &str,
+        sealed: &Sealed,
+    ) -> Result<(), EffectRefusal> {
+        let ports = (&self.credentials, &self.vault, self);
+        enter(ports, acting, connector, sealed)
+            .await
+            .map(drop)
+            .map_err(effect)
+    }
+
+    async fn revoke(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        connector: &str,
+    ) -> Result<RevocationId, EffectRefusal> {
+        let ports = (&self.credentials, &self.vault, self);
+        revoke(ports, acting, connector).await.map_err(effect)
+    }
+}
+
+fn effect(refusal: EntryRefusal) -> EffectRefusal {
+    match refusal {
+        EntryRefusal::NoCredential => EffectRefusal::NoCredential,
+        EntryRefusal::Vault(refused) => EffectRefusal::Vault(refused),
+        EntryRefusal::Store(error) => EffectRefusal::Store(error),
     }
 }

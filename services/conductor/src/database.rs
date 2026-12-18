@@ -115,4 +115,25 @@ pub mod testing {
         .unwrap();
         RunId::parse(&id).unwrap()
     }
+
+    /// The walking skeleton's fixture for `project`, inserted as the superuser: a Grant of
+    /// `add_note` for `notes.create` kept without values, which applies while the project has no
+    /// version, and a live credential of `notes` no one entered through console.
+    pub async fn allowed(database: &Database, project: &str) {
+        sqlx::query(
+            "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect)
+             VALUES ($1::uuid, 'add_note', 'notes', 'create', 'POST', '/notes', 'write')",
+        )
+        .bind(project)
+        .execute(&database.admin)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO connector_credential (project_id, connector) VALUES ($1::uuid, 'notes')",
+        )
+        .bind(project)
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    }
 }

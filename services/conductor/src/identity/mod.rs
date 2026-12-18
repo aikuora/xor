@@ -10,10 +10,11 @@ mod application;
 mod domain;
 mod ports;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
+pub use adapters::answers::{ProjectAdmin, console_admin};
 pub use adapters::egress::EgressApi;
-pub use adapters::http::router as platform_router;
+pub use adapters::http::{EmptyBody, router as platform_router};
 pub use adapters::postgres::PgIdentity;
 pub use application::Console;
 pub use domain::{Address, Lifetime};

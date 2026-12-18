@@ -1,6 +1,6 @@
 //! Identifiers of projects, runs, approvals, operators, versions, invitations, people, console
-//! sessions and admin acts: UUIDs in their textual form, checked where they enter, so the rest of
-//! the code never handles a malformed one.
+//! sessions, admin acts, Grants, connectors' credentials and revocations: UUIDs in their textual
+//! form, checked where they enter, so the rest of the code never handles a malformed one.
 
 use std::fmt;
 
@@ -76,6 +76,42 @@ identifier!(
     /// One admin act a person asked for in console.
     ActId
 );
+identifier!(
+    /// One Grant: what a tool may call at one endpoint, as a project admin approved it.
+    GrantId
+);
+identifier!(
+    /// One credential entered for a connector, live until it is revoked.
+    CredentialId
+);
+/// One revocation: the id of the Grant or the credential it revoked, which only it ends. It is
+/// only ever made from one of those, so it never enters as text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RevocationId(String);
+
+impl RevocationId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RevocationId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl From<GrantId> for RevocationId {
+    fn from(grant: GrantId) -> Self {
+        Self(grant.0)
+    }
+}
+
+impl From<CredentialId> for RevocationId {
+    fn from(credential: CredentialId) -> Self {
+        Self(credential.0)
+    }
+}
 
 #[cfg(test)]
 mod tests {

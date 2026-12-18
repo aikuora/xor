@@ -9,7 +9,7 @@ pub use acts::{PerformRefusal, ask, perform};
 pub use callback::{CallbackRefusal, Landing, Returned, callback};
 
 use crate::database::StoreError;
-use crate::ids::ProjectId;
+use crate::ids::{PersonId, ProjectId};
 
 use super::domain::{Address, Cookie, Lifetime, Purpose, SIGN_IN_SECONDS};
 use super::ports::{
@@ -44,6 +44,8 @@ pub enum StartRefusal {
     Invitation,
     #[error("the provider cannot be reached now")]
     Provider,
+    #[error("the credential store cannot be reached now")]
+    Vault,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -81,6 +83,13 @@ pub enum SessionRefusal {
 pub struct Admin {
     pub project: ProjectId,
     pub session: Session,
+}
+
+impl Admin {
+    /// The person acting, as a project admin of the project.
+    pub fn person(&self) -> &PersonId {
+        &self.session.person.id
+    }
 }
 
 /// The issuers a person may sign in to `project`'s console through.

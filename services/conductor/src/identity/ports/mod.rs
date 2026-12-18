@@ -1,16 +1,19 @@
 //! What identity needs from outside: where people, sign-ins, sessions and acts are kept; `egress`,
 //! which reaches each OIDC provider; the OIDC relying party, which builds the authorization request
-//! and verifies ID tokens; tenancy, which knows each project's providers and project admins; and the
-//! record, which keeps every refused sign-in.
+//! and verifies ID tokens; tenancy, which knows each project's providers and project admins; the
+//! record, which keeps every refused sign-in and redemption; and the modules each act's effect is
+//! performed by.
 
 use std::future::Future;
 
+use protocol::{ProjectKey, Sealed};
 use serde_json::{Map, Value};
 
 use crate::database::StoreError;
-use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId};
+use crate::ids::{ActId, InvitationId, PersonId, ProjectId, RevocationId, SessionId, VersionId};
+use crate::vault::VaultError;
 
-use super::domain::{ActKind, ActState, Cookie, Purpose};
+use super::domain::{Act, ActState, Cookie, Purpose};
 
 /// A sign-in about to start: the provider, what the authorization request made, and its purpose.
 pub struct NewSignIn<'a> {
@@ -57,7 +60,7 @@ pub struct Tokens {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAct {
     pub id: ActId,
-    pub kind: ActKind,
+    pub act: Act,
     pub ticket: Option<String>,
 }
 
@@ -129,12 +132,12 @@ pub trait IdentityStore: Sync {
         id: &SessionId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Keeps an act of `kind` that `session`'s person asks for, with a ticket when it has one.
+    /// Keeps `act`, which `session`'s person asks for, with a ticket when its kind has one.
     fn create_act(
         &self,
         project: &ProjectId,
         session: &Session,
-        kind: ActKind,
+        act: &Act,
     ) -> impl Future<Output = Result<NewAct, StoreError>> + Send;
 
     /// The act `act` of `session`, held until the claim ends; `None` for another session's.
@@ -312,4 +315,60 @@ pub trait Refusals: Sync {
         project: &ProjectId,
         person: (&str, &str),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records that `person` redeemed an invitation and became a project admin.
+    fn redeemed(
+        &self,
+        project: &ProjectId,
+        person: &PersonId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// Why an act's effect was not performed; the act stays unperformed.
+#[derive(Debug, thiserror::Error)]
+pub enum EffectRefusal {
+    #[error(
+        "the version is not the project's newest, or its manifest is not the one shown; ask again for the newest"
+    )]
+    Outdated,
+    #[error("the connector has no live credential")]
+    NoCredential,
+    #[error("the sealed credential does not name this act's ticket")]
+    OtherTicket,
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// The modules that perform each act's effect, as `person` of `project`.
+pub trait Effects: Sync {
+    /// The project's public key for sealing, and its id.
+    fn project_key(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectKey, VaultError>> + Send;
+
+    /// Approves the changes of the version `act` names, only while it is the project's newest
+    /// with that manifest.
+    fn approve(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        version: (&VersionId, &str),
+    ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
+
+    /// Stores `sealed` in `vault` as `connector`'s credential, and records it live.
+    fn enter(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        connector: &str,
+        sealed: &Sealed,
+    ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
+
+    /// Revokes `connector`'s live credential; the revocation.
+    fn revoke(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        connector: &str,
+    ) -> impl Future<Output = Result<RevocationId, EffectRefusal>> + Send;
 }

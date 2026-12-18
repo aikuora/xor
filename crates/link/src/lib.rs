@@ -16,8 +16,9 @@ mod tests;
 
 /// The largest answer read unless the client says otherwise.
 pub const DEFAULT_ANSWER_LIMIT_BYTES: usize = 1024 * 1024;
-/// How long one exchange may take, connecting included.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one exchange may take, connecting included: a call still unanswered after it has
+/// failed, so whoever waits on a call sent through `link` waits no longer than this.
+pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -117,7 +118,7 @@ impl Link {
             Client::builder()
                 .redirect(redirect::Policy::none())
                 .no_proxy()
-                .timeout(TIMEOUT),
+                .timeout(CALL_TIME_LIMIT),
         )?
         .build()?;
         Ok(Self {

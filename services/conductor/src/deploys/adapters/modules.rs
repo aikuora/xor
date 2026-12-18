@@ -1,10 +1,17 @@
 //! The ports of deploys to the other modules of conductor, through their public interfaces.
 
 use crate::database::StoreError;
+use crate::governance::{PgGovernance, Use, approved};
 use crate::ids::ProjectId;
 use crate::tenancy::{PgTenancy, deploy_allowed, project_admins};
 
-use super::super::ports::DeployAccess;
+use super::super::ports::{Approvals, DeployAccess};
+
+impl Approvals for PgGovernance {
+    async fn approved(&self, project: &ProjectId) -> Result<Vec<Use>, StoreError> {
+        approved(self, project).await
+    }
+}
 
 impl DeployAccess for PgTenancy {
     async fn allowed(&self, project: &ProjectId, secret: &str) -> Result<bool, StoreError> {

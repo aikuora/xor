@@ -1,5 +1,10 @@
 //! The rules of governance, without I/O: whether a call waits for approval comes only from the
-//! Grant, and an approval is answered once.
+//! Grant, an approval is answered once, and a Grant applies only while the project's newest
+//! version declares exactly what was approved.
+
+mod uses;
+
+pub use uses::{Approved, Newest, Scope, Standing, Use, applies};
 
 /// Whether a Grant's endpoint reads or writes, as the project admin approved it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +19,13 @@ impl Effect {
             "read" => Some(Self::Read),
             "write" => Some(Self::Write),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
         }
     }
 }

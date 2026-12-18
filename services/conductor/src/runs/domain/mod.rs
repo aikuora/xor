@@ -51,6 +51,11 @@ impl RunState {
     }
 
     /// A call that needs approval starts waiting; one that does not is queued at once.
+    /// Whether the run ended, so it makes no call any more.
+    pub fn ended(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed)
+    }
+
     pub fn first(needs_approval: bool) -> Self {
         if needs_approval {
             Self::Waiting
@@ -195,4 +200,12 @@ mod tests {
             assert_eq!(index(state), position);
         }
     }
+}
+
+/// What a run calls, and whether it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCall {
+    pub tool: ToolName,
+    pub endpoint: Endpoint,
+    pub ended: bool,
 }

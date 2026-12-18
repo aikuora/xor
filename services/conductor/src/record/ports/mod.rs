@@ -1,10 +1,12 @@
-//! What the record needs from outside: where entries are kept, and whether a run is running.
+//! What the record needs from outside: where entries are kept, what a run calls, and whether a
+//! Grant and a connector's credential allow it.
 
 use std::future::Future;
 
 use crate::database::StoreError;
-use crate::governance::Endpoint;
-use crate::ids::{ProjectId, RunId};
+use crate::governance::{Endpoint, Standing, ToolName};
+use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
+use crate::runs::RunCall;
 
 use super::domain::EntryKind;
 
@@ -21,6 +23,10 @@ pub struct NewEntry<'a> {
     pub run: Option<&'a RunId>,
     /// The person it is about, as their provider vouched for them.
     pub person: Option<Vouched<'a>>,
+    /// The person who acted, for what a project admin did.
+    pub actor: Option<&'a PersonId>,
+    /// The revocation it is about, or that caused a refusal.
+    pub revocation: Option<&'a RevocationId>,
     pub kind: EntryKind,
     pub endpoint: Option<&'a Endpoint>,
     pub outcome: Option<&'a str>,
@@ -43,13 +49,54 @@ pub trait RecordStore: Sync {
         person: Vouched<'_>,
         seconds: u32,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+
+    /// Each call recorded through `connector`, with whether it was recorded more than `seconds`
+    /// ago and whether it was marked uncertain since.
+    fn calls(
+        &self,
+        project: &ProjectId,
+        connector: &str,
+        seconds: u32,
+    ) -> impl Future<Output = Result<Vec<RecordedCall>, StoreError>> + Send;
 }
 
-/// The endpoint of a run while it is running.
+/// A call as recorded: its run, whether it is older than a call may take, and whether it was
+/// already marked uncertain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedCall {
+    pub run: RunId,
+    pub old: bool,
+    pub uncertain: bool,
+}
+
+/// What a run calls: its tool and endpoint while it is running, and whether it ended.
 pub trait RunCheck: Sync {
     fn running_endpoint(
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> impl Future<Output = Result<Option<Endpoint>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<(ToolName, Endpoint)>, StoreError>> + Send;
+
+    fn call_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<RunCall>, StoreError>> + Send;
+}
+
+/// Governance's answer on a tool's Grant for an endpoint, and credentials' on a connector's
+/// credential.
+pub trait Allowance: Sync {
+    fn grant(
+        &self,
+        project: &ProjectId,
+        tool: &ToolName,
+        endpoint: &Endpoint,
+    ) -> impl Future<Output = Result<Standing, StoreError>> + Send;
+
+    fn credential(
+        &self,
+        project: &ProjectId,
+        connector: &str,
+    ) -> impl Future<Output = Result<Standing, StoreError>> + Send;
 }

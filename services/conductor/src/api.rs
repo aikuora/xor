@@ -6,7 +6,7 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{deploys, governance, identity, record, runs, tenancy};
+use crate::{credentials, deploys, governance, identity, record, runs, tenancy};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
@@ -68,8 +68,8 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.2.0",
-        description = "What apps and people ask of a project: tool calls and their approvals, and console's sign-in at the project's OIDC providers, its sessions, and the admin acts a project admin signs in again for. Every console request that changes something comes from the platform's own origin with a JSON body."
+        version = "0.3.0",
+        description = "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions; and what a project admin governs in console: the version that waits with its changes, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
     ),
     modifiers(&SessionCookie)
 )]
@@ -86,8 +86,8 @@ struct WorkDocument;
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Record before sending",
-    version = "0.2.0",
-    description = "conductor records a run's call before egress sends it; egress sends only after this answers 201."
+    version = "0.3.0",
+    description = "conductor records a run's call before egress sends it, only while a Grant of the run's tool applies to the call and its connector has a live credential; egress sends only after this answers 201."
 ))]
 struct RecordDocument;
 
@@ -97,6 +97,8 @@ pub fn platform() -> OpenApiRouter<Platform> {
         .merge(governance::platform_router())
         .merge(runs::platform_router())
         .merge(identity::platform_router())
+        .merge(deploys::platform_router())
+        .merge(credentials::platform_router())
 }
 
 /// The operation API, for operators: `contracts/external/operation.openapi.json`.

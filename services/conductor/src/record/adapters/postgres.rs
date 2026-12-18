@@ -3,10 +3,10 @@
 use sqlx::PgPool;
 
 use crate::database::{StoreError, in_project};
-use crate::ids::ProjectId;
+use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
 
 use super::super::domain::EntryKind;
-use super::super::ports::{NewEntry, RecordStore, Vouched};
+use super::super::ports::{NewEntry, RecordStore, RecordedCall, Vouched};
 
 #[derive(Clone)]
 pub struct PgRecord {
@@ -38,11 +38,12 @@ impl RecordStore for PgRecord {
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO record_entry
                  (project_id, run_id, kind, connector, method, path, outcome, content_id, issuer,
-                  subject)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                  subject, person_id, revocation_id)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12::uuid)
+             RETURNING id",
         )
         .bind(project.as_str())
-        .bind(entry.run.map(crate::ids::RunId::as_str))
+        .bind(entry.run.map(RunId::as_str))
         .bind(entry.kind.as_str())
         .bind(entry.endpoint.map(|endpoint| endpoint.connector.as_str()))
         .bind(entry.endpoint.map(|endpoint| endpoint.method.as_str()))
@@ -51,6 +52,8 @@ impl RecordStore for PgRecord {
         .bind(content)
         .bind(entry.person.map(|person| person.issuer))
         .bind(entry.person.map(|person| person.subject))
+        .bind(entry.actor.map(PersonId::as_str))
+        .bind(entry.revocation.map(RevocationId::as_str))
         .fetch_one(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -77,5 +80,37 @@ impl RecordStore for PgRecord {
         .fetch_one(&mut *transaction)
         .await?;
         u32::try_from(count).map_err(|_| StoreError::Unknown(count.to_string()))
+    }
+
+    async fn calls(
+        &self,
+        project: &ProjectId,
+        connector: &str,
+        seconds: u32,
+    ) -> Result<Vec<RecordedCall>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT c.run_id::text,
+                    c.recorded_at < clock_timestamp() - make_interval(secs => $2),
+                    EXISTS (SELECT 1 FROM record_entry u
+                            WHERE u.kind = 'external_call.uncertain' AND u.run_id = c.run_id)
+             FROM record_entry c
+             WHERE c.kind = 'external_call' AND c.connector = $1 AND c.run_id IS NOT NULL
+             ORDER BY c.id",
+        )
+        .bind(connector)
+        .bind(f64::from(seconds))
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        rows.into_iter()
+            .map(|(run, old, uncertain)| {
+                Ok(RecordedCall {
+                    run: RunId::parse(&run).map_err(|error| StoreError::Unknown(error.0))?,
+                    old,
+                    uncertain,
+                })
+            })
+            .collect()
     }
 }

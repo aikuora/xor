@@ -59,7 +59,10 @@ fn act_kinds_have_their_names_and_only_entering_a_credential_has_a_ticket() {
 
 fn act(auth_time: Option<i64>, performed: bool, now: i64) -> ActState {
     ActState {
-        kind: ActKind::RevokeCredential,
+        act: ActKind::RevokeCredential
+            .about(Target::Connector("notes".to_owned()))
+            .unwrap(),
+        ticket: None,
         created: 1000,
         auth_time,
         performed,
@@ -100,4 +103,24 @@ fn a_sign_in_for_an_act_counts_only_after_the_act_was_asked_for() {
         act(None, true, 1000).accepts(1000),
         Err(ActRefusal::Performed)
     );
+}
+
+#[test]
+fn an_act_is_about_what_its_kind_names() {
+    let version = crate::ids::VersionId::parse("6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8").unwrap();
+    let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    let target = Target::version(version.clone(), hash).unwrap();
+    let notes = Target::connector("notes").unwrap();
+    assert!(ActKind::ApproveChanges.about(target.clone()).is_some());
+    assert!(ActKind::ApproveChanges.about(notes.clone()).is_none());
+    assert!(ActKind::EnterCredential.about(notes.clone()).is_some());
+    assert!(ActKind::RevokeCredential.about(notes).is_some());
+    assert!(ActKind::RevokeCredential.about(target).is_none());
+    assert!(Target::version(version.clone(), &hash.to_uppercase()).is_none());
+    assert!(Target::version(version, &hash[1..]).is_none());
+    assert!(Target::connector("Notes").is_none());
+    assert!(Target::connector("1notes").is_none());
+    assert!(Target::connector("notes/../x").is_none());
+    assert!(Target::connector(&"n".repeat(65)).is_none());
+    assert!(Target::connector("notes_2").is_some());
 }

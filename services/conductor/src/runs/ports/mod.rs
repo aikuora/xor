@@ -5,10 +5,10 @@ use std::future::Future;
 use serde_json::Value;
 
 use crate::database::StoreError;
-use crate::governance::{DecideError, Endpoint, Grant, ToolName};
+use crate::governance::{DecideError, Endpoint, Grant, Scope, ToolName};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Outcome, RunState, ToolCallView, Work};
+use super::domain::{Outcome, RunCall, RunState, ToolCallView, Work};
 
 /// A new run, before it is stored.
 pub struct NewRun<'a> {
@@ -61,12 +61,28 @@ pub trait RunStore: Sync {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<ToolCallView>, StoreError>> + Send;
 
-    /// The exact endpoint of a run that is running, if it is.
+    /// The tool and the exact endpoint of a run that is running, if it is.
     fn running_endpoint(
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> impl Future<Output = Result<Option<Endpoint>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<(ToolName, Endpoint)>, StoreError>> + Send;
+
+    /// The tool and the endpoint of a run, and whether it ended, if it exists.
+    fn call_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<RunCall>, StoreError>> + Send;
+
+    /// Fails each run that waits or is queued and that `scope` covers, with `reason` as its
+    /// output; their ids.
+    fn fail_unstarted(
+        &self,
+        project: &ProjectId,
+        scope: &Scope,
+        reason: &str,
+    ) -> impl Future<Output = Result<Vec<RunId>, StoreError>> + Send;
 }
 
 /// Governance's decision on a tool call, and the approval of its exact effect.

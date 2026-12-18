@@ -21,8 +21,9 @@ use crate::platform_api;
 use super::super::adapters::postgres::PgTenancy;
 use super::super::domain::{Issuers, NewProject};
 use super::super::ports::{Claim, TenancyStore};
-use super::super::{SignInRefusal, VaultApi, install, sign_in_client};
+use super::super::{SignInRefusal, install, sign_in_client};
 use super::CREATE;
+use crate::vault::VaultApi;
 
 const OPERATION: &str = "external/operation.openapi.json";
 const SEALING: Operation = Operation {

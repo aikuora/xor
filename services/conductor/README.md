@@ -6,8 +6,11 @@ providers they trust, passes each provider's client secret, sealed by the operat
 `vault` unopened, makes the credentials that let a builder deploy a project, keeps each version a
 builder deploys with the manifest its build read, and answers what waits for a project admin. It
 signs a project's admins in to `console` at the project's OIDC providers, through `egress`, keeps
-their sessions, and serves `console`'s files. It serves flow 1, the governed write, the start of
-flow 2, the deploy, and flow 3, a project admin's sign-in.
+their sessions, and serves `console`'s files. A project admin governs there: they approve a
+version's changes, which writes the Grants, enter each connector's credential, sealed in the
+browser and passed to `vault` unopened, and revoke a Grant or a credential, after which no call
+they allowed is recorded or sent. It serves flow 1, the governed write, the start of flow 2, the
+deploy, flow 3, a project admin's sign-in, and what a project admin governs in console.
 
 ## How it works
 
@@ -35,39 +38,69 @@ setting.
 ```mermaid
 flowchart LR
   runs["runs: tool calls, work, results"]
-  governance["governance: Grants, approvals"]
+  governance["governance: Grants, approvals, revoking a Grant"]
   record["record: append-only entries"]
   runs -- "decide, open approval" --> governance
-  governance -- "queue an approved run" --> runs
-  governance -- "record the approval" --> record
+  governance -- "queue an approved run, fail the runs a revocation stops" --> runs
+  governance -- "record approvals and revocations, are its calls done with?" --> record
+  governance -- "the newest version and its uses" --> deploys
   runs -- "record how a run ended" --> record
   record -- "is this the running run's call?" --> runs
+  record -- "does a Grant apply?" --> governance
+  record -- "is the connector's credential live?" --> credentials
   tenancy["tenancy: operator, projects, providers, project admins, deploy credentials"]
   deploys["deploys: versions, builds, what waits"]
   identity["identity: people, sign-ins, sessions, acts"]
+  credentials["credentials: each connector's credential, live or revoked"]
   vault(["vault"])
   egress(["egress"])
   deploys -- "may this credential deploy? how many project admins?" --> tenancy
+  deploys -- "what was approved" --> governance
   tenancy -- "project key, sealed client secret" --> vault
   identity -- "client id, invitation, is a project admin?" --> tenancy
-  identity -- "record a refused sign-in" --> record
+  identity -- "record a refused sign-in or a redemption" --> record
   identity -- "provider's endpoints and keys, code exchange" --> egress
+  identity -- "approve a version's changes" --> governance
+  identity -- "enter or revoke a credential" --> credentials
+  credentials -- "store or delete the sealed credential" --> vault
+  credentials -- "fail the runs a revocation stops, record it" --> runs
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
 public interface; the `layers` check keeps it so.
 
-- **governance** owns `tool_grant` and `approval`. A Grant names a tool's one endpoint (connector,
-  the endpoint's name, method, path) and whether it reads or writes; a write waits for the approval of its exact effect
-  (the tool and its input), which is answered once. Interface: `decide`, `open_approval`, and the
-  route that approves.
-- **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue` and
-  `running_call`.
+- **governance** owns `tool_grant` and `approval`. A Grant comes only from a project admin's
+  approval of a version's changes, which is bound to the version's id and its manifest's hash, so
+  an approval of a version that is no longer the newest, or of a manifest other than the one shown,
+  is refused. It writes a Grant per tool and endpoint the version uses, keyed by both, with the
+  values the version declares for it (the connector's host and credential kind, the endpoint's
+  method, path, effect and facts), in place of the Grant of the same use. A Grant applies only while
+  the project's newest version declares that use with those values, so a version that changes or
+  removes them stops it when it is kept, and approving that version makes it apply again; the
+  walking skeleton's fixture Grant keeps no values and applies only while the project has no
+  version. A tool is called only while exactly one of its Grants applies, and a write waits for the
+  approval of its exact effect (the tool and its input), which is answered once. Revoking a Grant,
+  which needs no new sign-in, marks it revoked by its person, fails the runs waiting or queued on it
+  and records the revocation; the Grant's id is the revocation's. A revocation is `pending` until
+  every call recorded through it belongs to a run that ended, or was recorded longer ago than
+  `link`'s call time limit, 30 seconds, and is then marked uncertain in the record; then
+  `confirmed`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `standing`, the
+  route that approves an effect, and `console`'s routes of the waiting Grants, revoking one and a
+  revocation's state.
+- **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue`, `running_call`,
+  `call_of` and `fail`, which fails the waiting and queued runs a revocation covers with its reason.
 - **record** owns `record_entry` and `record_content`: an entry per approval, per external call
-  (its content, the call's body, kept apart) and per finished run. Entries are never updated or
-  deleted, except by the retention role once a year old. An entry names the run it is about, or,
-  for a refused sign-in to `console`, the issuer and subject of the person refused. Interface:
-  `record_event`, `record_refused_sign_in`, `refused_sign_ins` and the record route.
+  (its content, the call's body, kept apart), per finished run, per redemption of an invitation,
+  per approval of a version's changes, per credential entered, per revocation, per call a revocation
+  refused and per call marked uncertain. Entries are never updated or deleted, except by the
+  retention role once a year old. An entry names the run it is about; for a refused sign-in to
+  `console`, the issuer and subject of the person refused; for what a project admin did, the person
+  who acted; and for a revocation and each refusal it caused, the revocation. A call is recorded
+  only while its run is running, the call is its own, a Grant of its tool applies to it and its
+  connector has a live credential; a running run's call refused because either was revoked leaves
+  one entry naming its run and the revocation. Interface: `record_event`, `record_act`,
+  `record_failed_runs`, `settled`, `record_refused_sign_in`, `refused_sign_ins` and the record
+  route.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation`,
   `project_admin` and `deploy_credential`. Every credential and invitation is a random value from PostgreSQL's
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
@@ -88,20 +121,26 @@ public interface; the `layers` check keeps it so.
   their issuer and subject with the invitation, and conductor may only add such a row, never
   change or remove one. Interface: `install`, `deploy_allowed`, `project_admins`, `sign_in_client`
   (the client id a sign-in through a provider uses, refusing, by name, a provider whose secret is
-  not stored), `trusted_issuers`, `open_invitation`, `redeem`, `is_project_admin`, `VaultApi` and
-  the operation routes.
+  not stored), `trusted_issuers`, `open_invitation`, `redeem`, `is_project_admin` and the
+  operation routes. Its `CredentialStore` port is served by conductor's client of `vault`
+  (`vault.rs`), which credentials uses too.
 - **deploys** owns `version`. An upload with a deploy credential of the project adds a version that
   starts building, numbered one past the last; a credential of another project is not found, since
   it is looked up inside the path's project. `sandbox` takes the oldest building version, and
   taking it changes nothing, so a build whose process stopped is handed out again. The manifest it
   reports is read into the project format: an unknown format or field refuses the version, naming
   it, and so do names, hosts, paths or references outside the format's rules or counts over their
-  limits. A kept manifest, with its text's hash, is compared with the project's newest active
-  version for the changes that wait for a project admin: a connector that is new or whose host or
-  credential kind changed, an endpoint that is new or whose method, path, effect or facts changed,
-  and a tool that is new or uses an endpoint it did not use before; what is removed waits for no
-  one. A version is `active` once kept; the newest active one is the project's. Interface: the
-  deploy routes, and the work routes for builds and for the projects with work.
+  limits. A kept manifest, with its text's hash, is measured against what the project's admins
+  approved, the values of every Grant not revoked, for the changes that wait for a project admin: a
+  connector that is new or whose host or credential kind changed, an endpoint that is new or whose
+  method, path, effect or facts changed, and a tool that is new or uses an endpoint it did not use
+  before, counting only the connectors and endpoints some tool uses, since nothing else can be
+  called. What an earlier approval covers carries over, so a deploy that changes nothing approvable
+  waits for no one, and what is removed waits for no one either. A version is `active` once kept;
+  the newest active one is the project's, and its changes are what `console` shows waiting, with
+  every text the builder deployed, such as a tool's description, as plain JSON data. Interface: the
+  deploy routes, `console`'s route of the waiting version, `newest_uses`, and the work routes for
+  builds and for the projects with work.
 - **identity** owns `person`, `sign_in`, `console_session` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and `openidconnect`, without an HTTP client of its own, makes
@@ -118,11 +157,31 @@ public interface; the `layers` check keeps it so.
   at most 5 entries per person an hour. A session, cookie `__Host-xor_session` (`SameSite=Strict`),
   keeps the provider's ID and access tokens, which never reach the browser, never a refresh token,
   counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out.
-  An act (approving changes, entering a credential, with a ticket, or revoking one) is asked for
-  first and answered with a sign-in at the session person's issuer with `prompt=login` and
-  `max_age=0`; it is performed once, by the same session, only after an ID token whose `auth_time`
-  is no older than the act and within 5 minutes of it. Interface: `platform_router`, `PgIdentity`,
-  `EgressApi`, `Console`, `Address` and `Lifetime`.
+  An act is asked for with what it is about: approving a version's changes names the version and
+  its manifest's hash, entering or revoking a credential names the connector, and entering one is
+  answered with its ticket and the project's public key and its id, which `vault` makes. It is
+  answered with a sign-in at the session person's issuer with `prompt=login` and `max_age=0`, and
+  performed once, by the same session, only after an ID token whose `auth_time` is no older than
+  the act and within 5 minutes of it: the act's row stays held while its effect is performed, by
+  governance or credentials through the `Effects` port, and is marked performed only once the
+  effect succeeded, so a refused effect leaves it to perform again and none is performed twice.
+  Entering a credential carries exactly one sealed credential naming the act's ticket. A redemption
+  is recorded with the person who redeemed. Every route of `console`, its own and the other
+  modules', checks the session and the project-admin role again (`ProjectAdmin`), and every one
+  that changes something the `Origin` and a JSON body (`console_admin`). Interface:
+  `platform_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`, `Lifetime`, `ProjectAdmin`,
+  `console_admin` and `EmptyBody`.
+- **credentials** owns `connector_credential`: whether a live credential is entered for each
+  connector of a project, by the connector's name, so it outlives versions, who entered it and
+  when, and once revoked, who revoked it, when, and when `vault` deleted it; never its bytes. An
+  entry stores the sealed bytes in `vault` unopened first, where the ticket is spent, and only then
+  records the credential live, in place of a live one. Revoking marks it revoked, fails the runs
+  waiting or queued on its connector, records the revocation, whose id is the credential's, and has
+  `vault` delete it; a delete `vault` cannot make now is asked again whenever the revocation's state
+  is read, and a credential entered for the connector since replaced the revoked one in `vault`
+  already. Its revocation is `confirmed` once `vault` deleted it and every call through it is done
+  with, as governance's. Interface: `enter`, `revoke`, `revocation`, `standing`, and `console`'s
+  route of each connector with where its credential stands.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
@@ -138,6 +197,8 @@ stateDiagram-v2
   [*] --> waiting: a write is asked for
   [*] --> queued: a read is asked for
   waiting --> queued: approved
+  waiting --> failed: its Grant or credential revoked
+  queued --> failed: its Grant or credential revoked
   queued --> running: handed out to sandbox, once
   running --> succeeded
   running --> failed
@@ -146,8 +207,10 @@ stateDiagram-v2
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and
-approvals, and `console`'s sign-in, sessions and acts, whose requests that change something must
-carry the platform's `Origin` and a JSON body, or are answered `403` and `415`), the
+approvals, and `console`'s sign-in, sessions, acts, the version that waits, the Grants, revoking
+one, each connector's credential and where a revocation stands, every one of which checks the
+session and the project-admin role again, and whose requests that change something must carry the
+platform's `Origin` and a JSON body, or are answered `403` and `415`), the
 [operation API](../../contracts/external/operation.openapi.json) (projects, each provider's sealed
 client secret and deploy credentials, with the operator's credential as a bearer token) and the
 [deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
@@ -155,7 +218,9 @@ the same listener, the [project format](../../contracts/external/project.schema.
 [work](../../contracts/internal/work.openapi.json) API, the
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
-signed yet. The module `api` builds the first five documents, and the project format's schema from the
+signed yet. The record API refuses, with `409`, a call whose run is not running, that is not the
+run's own, that no applying Grant of its tool allows, or whose connector has no live credential.
+The module `api` builds the first five documents, and the project format's schema from the
 `deploys` domain's types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
 answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
@@ -169,11 +234,12 @@ types accept fields they do not know, so adding one is not a breaking change; th
 contracts' come from `crates/protocol`.
 
 Consumes the [credential](../../contracts/internal/credential.openapi.json) API of `vault`, with
-its service key as a bearer token: a project's key, and storing a provider's client secret in the
-[sealed credential](../../contracts/external/sealed.schema.json) format, its issuer
-percent-encoded as one path segment. `vault`'s refusals become the operation API's own answers:
-not of the format `400`, a spent ticket `409`, over 4 KiB `413`, not opening `422`, and anything
-else, a wrong key included, `502`.
+its service key as a bearer token: a project's key, storing a provider's client secret or a
+connector's credential in the [sealed credential](../../contracts/external/sealed.schema.json)
+format, its issuer or connector percent-encoded as one path segment, and deleting a connector's
+credential once revoked; it never asks `vault` for a credential. `vault`'s refusals become the
+operation and platform APIs' own answers: not of the format `400`, a spent ticket `409`, over 4 KiB
+`413`, not opening `422`, and anything else, a wrong key included, `502`.
 
 Consumes the [outbound requests](../../contracts/internal/outbound.openapi.json) API of `egress`:
 a provider's authorization endpoint and key set, asked again with a key id it did not hold, and the
@@ -183,6 +249,11 @@ exchange of a sign-in's code, which `egress` makes with the client secret it ope
 
 ```mermaid
 erDiagram
+  VERSION ||--o{ TOOL_GRANT : "approved"
+  PERSON ||--o{ TOOL_GRANT : "approves, revokes"
+  PERSON ||--o{ CONNECTOR_CREDENTIAL : "enters, revokes"
+  PROJECT ||--o{ CONNECTOR_CREDENTIAL : "holds, one live per connector"
+  PERSON ||--o{ RECORD_ENTRY : "acts"
   TOOL_GRANT ||--o{ RUN : "allows"
   RUN ||--o| APPROVAL : "waits on"
   RUN ||--o{ RECORD_ENTRY : "leaves"
@@ -199,11 +270,20 @@ erDiagram
   CONSOLE_SESSION ||--o{ ACT : "asks"
 ```
 
-- **tool_grant:** a tool of a project, its endpoint, and `read` or `write`.
+- **tool_grant:** a Grant: its id, a tool of a project, its endpoint, `read` or `write`, and,
+  once approved, the version and manifest hash approved, the connector's host and credential kind
+  and the endpoint's facts, who approved it and when; once revoked, who revoked it and when. A
+  revoked Grant is kept, and at most one Grant not revoked names a tool's endpoint.
+  `xor_conductor` may add Grants, replace an approved one's values, and mark one revoked.
+- **connector_credential:** a connector's credential, never its bytes: the connector's name, who
+  entered it and when (no one for the walking skeleton's fixture), and once revoked, who revoked it,
+  when, and when `vault` deleted it. At most one is live per connector. `xor_conductor` may add
+  one, and only mark one revoked or deleted.
 - **run:** a tool call: its input, its endpoint, its state, its output and its start-up time in
   `sandbox`.
 - **approval:** the exact effect a write waits on, `pending` or `approved`.
-- **record_entry, record_content:** what happened, and its content apart. `xor_conductor` cannot
+- **record_entry, record_content:** what happened, and its content apart. An entry names its run,
+  the person who acted, and the revocation it is about or that caused it, when it has them. `xor_conductor` cannot
   change or delete either; it may only run `erase_record_content`, which deletes one entry's content
   for a privacy erasure, a function no code calls yet.
 
@@ -223,11 +303,14 @@ erDiagram
   invitation, or the session and act, it is for, its expiry 10 minutes on, and when it was used.
 - **console_session:** the hash of its cookie's random value, its person, the provider's ID and
   access tokens, and its expiry; deleted at sign-out.
-- **act:** an act asked in a session: its kind, its ticket when it enters a credential, when it
-  was asked, the `auth_time` of the sign-in made for it, and when it was performed.
+- **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
+  approves, or the connector whose credential it enters or revokes), its ticket when it enters a
+  credential, when it was asked, the `auth_time` of the sign-in made for it, and when it was
+  performed.
 
 - **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
-  manifest its build read with that text's `sha256()`, or the refusal, and the changes that wait.
+  manifest its build read with that text's `sha256()`, or the refusal, and the changes that waited
+  when it was kept.
 
 `projects_with_work()` answers which projects have a queued run or a building version, so `sandbox`
 starts a process for each. It reads across every project, so it runs with the rights of
@@ -249,7 +332,13 @@ operator cannot lock a project's admins out
 (`an_operator_replacing_a_stored_client_secret_is_refused_in_postgres`). Identity, whose list is
 `security/identity.md`: each attack on a sign-in, an ID token, a session or an act has a test named
 as the attack in `src/identity/tests/`, against PostgreSQL and a fake of `egress` that signs ID
-tokens with an RSA key made at test time. Rejection and expiry, the hash chain and its seal are
+tokens with an RSA key made at test time. Approvals, credentials and the action record's attacks
+on what a project admin governs have tests named as the attack in `src/governance/tests.rs`,
+`src/credentials/tests.rs` and `src/identity/tests/`, against a fake of `vault` that keeps its
+credential contract: a credential entered never appears in clear in an answer, a table or a log,
+since conductor passes it to `vault` unopened and never asks for it back; a revoked Grant or
+credential lets no call be recorded and fails the runs waiting or queued on it; and an approval
+of a version no longer the newest is refused. Rejection and expiry, the hash chain and its seal are
 not built yet, and the platform API still takes tool calls and approvals without a session.
 
 ## Use cases
@@ -307,15 +396,96 @@ sequenceDiagram
   participant H as record http adapter
   participant A as record application
   participant Q as runs
+  participant G as governance and credentials
   participant S as PgRecord
   H->>A: record_call(request, body)
-  A->>Q: endpoint of the run while running
+  A->>Q: tool and endpoint of the run while running
   alt not running, or not its endpoint
     A-->>H: refused, 409
   else its own call
-    A->>S: content and external_call entry, one transaction
-    A-->>H: 201 with the entry's id
+    A->>G: does a Grant of its tool apply? is its connector's credential live?
+    alt either revoked
+      A->>S: call.refused entry naming the run and the revocation
+      A-->>H: refused, 409
+    else neither
+      A-->>H: refused, 409
+    else both
+      A->>S: content and external_call entry, one transaction
+      A-->>H: 201 with the entry's id
+    end
   end
+```
+
+Approving a version's changes, an act `console` asks for and performs after a new sign-in:
+
+```mermaid
+sequenceDiagram
+  participant H as identity acts adapter
+  participant I as identity application
+  participant G as governance application
+  participant S as PgGovernance
+  participant D as deploys
+  participant R as record
+  H->>I: perform(session, act, payload)
+  I->>I: hold the act: same session, not performed, fresh auth_time, its payload
+  I->>G: approve_changes(project, person, version, manifest hash)
+  G->>D: the newest version, its hash and uses
+  alt another version or hash
+    G-->>H: refused, 409, the act left to perform
+  else the newest
+    G->>S: a Grant per tool and endpoint, with the version's values
+    G->>R: record changes.approved with the person
+    I->>I: mark the act performed
+    H-->>H: 200
+  end
+```
+
+Entering a connector's credential, after the act was asked for and answered with its ticket and
+the project's public key:
+
+```mermaid
+sequenceDiagram
+  participant B as console
+  participant H as identity acts adapter
+  participant C as credentials application
+  participant V as vault
+  participant S as PgCredentials
+  participant R as record
+  B->>B: seal the credential for the project's key, naming the act's ticket
+  B->>H: perform(act, sealed)
+  H->>C: enter(project, person, connector, sealed)
+  C->>V: PUT the sealed bytes, unopened, spending the ticket
+  alt vault refuses
+    C-->>H: 400, 409, 413, 422 or 502, nothing kept
+  else stored
+    C->>S: the connector's credential live, in place of a live one
+    C->>R: record credential.entered with the person
+    H-->>H: 200
+  end
+```
+
+Revoking a Grant or a credential, and reading where the revocation stands:
+
+```mermaid
+sequenceDiagram
+  participant H as console routes
+  participant A as governance or credentials application
+  participant S as store
+  participant Q as runs
+  participant R as record
+  participant V as vault
+  H->>A: revoke(project, person, Grant or connector)
+  A->>S: mark it revoked by the person
+  A->>Q: fail the waiting and queued runs it covers, with the reason
+  A->>R: record the revocation and each failed run with it
+  opt a credential
+    A->>V: DELETE the credential, asked again later if it fails
+  end
+  H-->>H: 200 with the revocation, pending
+  H->>A: revocation(project, id)
+  A->>R: every call through it: its run ended, or older than the call time limit?
+  A->>R: mark each older call of a run still going uncertain, once
+  H-->>H: 200, confirmed once vault deleted it and no call is pending
 ```
 
 Completing a sign-in, the provider's return to the platform API's callback:

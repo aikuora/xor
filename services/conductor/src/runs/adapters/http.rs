@@ -143,14 +143,7 @@ async fn request_handler(
             "the input must be an object without NUL characters",
         );
     }
-    let accepted = request_tool_call(
-        &platform.runs,
-        &platform.governance,
-        &project,
-        &tool,
-        &body.input,
-    )
-    .await;
+    let accepted = request_tool_call(&platform.runs, &platform, &project, &tool, &body.input).await;
     match accepted {
         Ok(accepted) => {
             let body = ToolCallAcceptedBody {

@@ -10,4 +10,5 @@ mod tests;
 
 pub use adapters::http::{internal_router, platform_router};
 pub use adapters::postgres::PgRuns;
-pub use application::{queue, running_call};
+pub use application::{call_of, fail, queue, running_call};
+pub use domain::RunCall;

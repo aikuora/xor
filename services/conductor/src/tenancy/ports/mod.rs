@@ -7,6 +7,7 @@ use protocol::{ProjectKey, Sealed};
 
 use crate::database::StoreError;
 use crate::ids::{InvitationId, OperatorId, ProjectId};
+pub use crate::vault::VaultError;
 
 use super::domain::{NewProject, ProviderClient, SecretState};
 
@@ -127,26 +128,6 @@ pub trait TenancyStore: Sync {
         project: &ProjectId,
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
-}
-
-/// Why `vault` did not do what was asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum VaultError {
-    #[error("the credential store refused it: not one sealed credential of the format")]
-    NotTheFormat,
-    #[error(
-        "the credential store refused it: over {} bytes",
-        protocol::SEALED_MAX_BYTES
-    )]
-    TooLarge,
-    #[error(
-        "the credential store refused it: it does not open as this provider's secret of this project with the project's key"
-    )]
-    NotOpened,
-    #[error("the credential store refused it: its ticket was already spent")]
-    Spent,
-    #[error("the credential store could not be reached or failed")]
-    Unavailable,
 }
 
 /// `vault`, the credential store: it makes each project's key and stores sealed client secrets,

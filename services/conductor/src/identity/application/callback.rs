@@ -71,7 +71,7 @@ pub async fn callback<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenant
         }
         Purpose::Redeem(invitation) => {
             if ports.tenants.redeem(project, invitation, person).await? {
-                open(ports, console, project, person, &tokens).await
+                redeemed(ports, console, project, person, &tokens).await
             } else {
                 admit(ports, console, project, person, &tokens).await
             }
@@ -170,6 +170,21 @@ async fn admit<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
     }
     ports.refusals.record(project, person).await?;
     Err(CallbackRefusal::NotAdmin)
+}
+
+/// Opens a session of the person who just redeemed an invitation, and records the redemption with
+/// them.
+async fn redeemed<S: IdentityStore, P, R, T, F: Refusals>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    console: &Console,
+    project: &ProjectId,
+    (issuer, subject): (&str, &str),
+    tokens: &Tokens,
+) -> Result<Landing, CallbackRefusal> {
+    let landing = open(ports, console, project, (issuer, subject), tokens).await?;
+    let person = ports.store.person(project, issuer, subject).await?;
+    ports.refusals.redeemed(project, &person.id).await?;
+    Ok(landing)
 }
 
 /// Opens a session of the person, keeping the provider's tokens.

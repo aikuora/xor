@@ -1,12 +1,11 @@
 //! `record_call` against conductor's own migrations in PostgreSQL 18, as the application role.
 //! Each test's name ends in `in_postgres`, so `moon run repo:integration` runs them apart.
 
-use crate::database::testing::{Database, PROJECT, database, run};
+use crate::database::testing::{Database, PROJECT, allowed, database, run};
 use crate::governance::{Endpoint, Method};
 use crate::ids::{ProjectId, RunId};
-use crate::runs::PgRuns;
+use crate::platform::without_vault;
 
-use super::adapters::postgres::PgRecord;
 use super::application::{RecordError, record_call};
 
 const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";
@@ -21,12 +20,10 @@ fn notes(path: &str) -> Endpoint {
 }
 
 async fn record(database: &Database, run: &RunId, endpoint: &Endpoint) -> Result<i64, RecordError> {
-    let store = PgRecord::new(database.app.clone());
-    let runs = PgRuns::new(database.app.clone());
+    let platform = without_vault(&database.app);
     let project = ProjectId::parse(PROJECT).unwrap();
     record_call(
-        &store,
-        &runs,
+        (&platform.record, &platform.runs, &platform),
         &project,
         run,
         (endpoint, "{\"text\":\"hello\"}"),
@@ -44,6 +41,7 @@ async fn external_calls(database: &Database) -> i64 {
 #[tokio::test]
 async fn records_the_running_runs_own_call_in_postgres() {
     let database = database().await;
+    allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
     let entry = record(&database, &running, &notes("/notes")).await.unwrap();
     assert!(entry >= 1);
@@ -62,6 +60,7 @@ async fn records_the_running_runs_own_call_in_postgres() {
 #[tokio::test]
 async fn refuses_any_other_call_in_postgres() {
     let database = database().await;
+    allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
     let queued = run(&database, PROJECT, "queued").await;
     let finished = run(&database, PROJECT, "succeeded").await;
@@ -80,4 +79,30 @@ async fn refuses_any_other_call_in_postgres() {
         );
     }
     assert_eq!(external_calls(&database).await, 0);
+}
+
+#[tokio::test]
+async fn refuses_a_call_without_a_grant_or_a_live_credential_in_postgres() {
+    let database = database().await;
+    let running = run(&database, PROJECT, "running").await;
+    let outcome = record(&database, &running, &notes("/notes")).await;
+    assert!(
+        matches!(outcome, Err(RecordError::NotAllowed)),
+        "{outcome:?}"
+    );
+    allowed(&database, PROJECT).await;
+    sqlx::query("DELETE FROM connector_credential")
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    let outcome = record(&database, &running, &notes("/notes")).await;
+    assert!(
+        matches!(outcome, Err(RecordError::NotAllowed)),
+        "{outcome:?}"
+    );
+    let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM record_entry")
+        .fetch_one(&database.admin)
+        .await
+        .unwrap();
+    assert_eq!(entries, 0);
 }
