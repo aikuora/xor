@@ -372,6 +372,65 @@ async fn an_operator_replacing_a_stored_client_secret_is_refused_in_postgres() {
     assert_eq!(operator.row(ISSUER).await, (None, true));
 }
 
+/// After a project is made, the operation API offers no route that changes its trusted providers or
+/// its first tenant admin's invitation, and `conductor`'s database role may change only a
+/// provider's ticket and stored mark: never its issuer or client id, nor delete it.
+#[tokio::test]
+async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postgres() {
+    let operator = operator().await;
+    let contract: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../contracts/external/operation.openapi.json"
+    )))
+    .unwrap();
+    let mut routes: Vec<String> = contract["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(path, methods)| {
+            methods
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(move |method| format!("{method} {path}"))
+        })
+        .collect();
+    routes.sort();
+    assert_eq!(
+        routes,
+        [
+            "post /v1/projects",
+            "post /v1/projects/{project}/deploy-credentials",
+            "post /v1/projects/{project}/providers/sealing",
+            "put /v1/projects/{project}/providers/client-secret",
+        ]
+    );
+    for change in [
+        "UPDATE trusted_provider SET issuer = 'https://elsewhere.example'",
+        "UPDATE trusted_provider SET client_id = 'another'",
+        "DELETE FROM trusted_provider",
+        "UPDATE invitation SET project_id = project_id",
+        "DELETE FROM invitation",
+    ] {
+        // As `conductor` acts on a project: in a transaction scoped to it.
+        let mut scoped = operator.database.app.begin().await.unwrap();
+        sqlx::query("SELECT set_config('xor.project_id', $1, true)")
+            .bind(&operator.project)
+            .execute(&mut *scoped)
+            .await
+            .unwrap();
+        let refused = sqlx::query(change).execute(&mut *scoped).await.unwrap_err();
+        let code = refused
+            .as_database_error()
+            .and_then(|error| error.code().map(std::borrow::Cow::into_owned));
+        assert!(
+            matches!(code.as_deref(), Some("42501")),
+            "{change}: {refused}"
+        );
+    }
+    assert_eq!(operator.row(ISSUER).await, (None, false));
+}
+
 #[tokio::test]
 async fn providers_of_another_operators_project_are_not_found_in_postgres() {
     let operator = operator().await;
