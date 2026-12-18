@@ -97,7 +97,7 @@ impl Platform for FakePlatform<'_> {
                 state,
                 refusal: None,
                 changes: Vec::new(),
-                tenant_admins: 1,
+                project_admins: 1,
             })
         })
     }

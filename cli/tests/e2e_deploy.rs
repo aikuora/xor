@@ -170,7 +170,7 @@ fn create_project(xor: &Xor, address: &str, name: &str) -> Result<String> {
         .to_owned();
     ensure!(text.contains(&id), "the id was not printed: {text}");
     ensure!(
-        text.contains(&format!("{address}/invitations/")),
+        text.contains(&format!("{address}/console/{id}/invitations/")),
         "no invitation: {text}"
     );
     Ok(id)
@@ -222,19 +222,19 @@ fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
     let folder = root().join(PROJECT_FOLDER);
     let first = xor.deploy(&folder, address, project, None)?;
     ensure!(
-        first.contains("Version 1 runs. 3 changes wait for a tenant admin:")
+        first.contains("Version 1 runs. 3 changes wait for a project admin:")
             && first.contains("connector notes → api.notes.example (credential: bearer)")
-            && first.contains("This project has 1 tenant admin"),
+            && first.contains("This project has 1 project admin"),
         "the first deploy: {first}"
     );
     let unchanged = xor.deploy(&folder, address, project, None)?;
     ensure!(
-        unchanged.contains("Version 2 runs. No change waits for a tenant admin."),
+        unchanged.contains("Version 2 runs. No change waits for a project admin."),
         "the unchanged deploy: {unchanged}"
     );
     let moved = xor.deploy(&folder, address, project, Some("api2.notes.example"))?;
     ensure!(
-        moved.contains("Version 3 runs. 1 change waits for a tenant admin:")
+        moved.contains("Version 3 runs. 1 change waits for a project admin:")
             && moved.contains("connector notes → api2.notes.example (credential: bearer)"),
         "the deploy that changes the host: {moved}"
     );
@@ -263,7 +263,7 @@ fn every_example_deploys(xor: &Xor, address: &str) -> Result<()> {
         let project = create_project(xor, address, &name)?;
         let first = xor.deploy(&folder, address, &project, None)?;
         ensure!(
-            first.contains("Version 1 runs.") && first.contains("wait for a tenant admin:"),
+            first.contains("Version 1 runs.") && first.contains("wait for a project admin:"),
             "the example {name}: {first}"
         );
     }

@@ -5,12 +5,14 @@
 
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::database::{StoreError, in_project};
-use crate::ids::{OperatorId, ProjectId};
+use crate::database::{StoreError, in_project, random as secret, unknown};
+use crate::ids::{InvitationId, OperatorId, ProjectId};
 
 use super::super::domain::{NewProject, ProviderClient, SecretState};
 use super::super::ports::{Claim, Created, DeployCredential, TenancyStore};
 
+/// The role a project admin's invitation names in its row.
+const INVITED_ROLE: &str = "project_admin";
 /// Serializes the making of the first operator, so two first starts make one credential.
 const FIRST_OPERATOR_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.first_operator'))";
 
@@ -23,17 +25,6 @@ impl PgTenancy {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
-}
-
-/// A new random secret, made by PostgreSQL.
-async fn secret(transaction: &mut Transaction<'static, Postgres>) -> Result<String, StoreError> {
-    Ok(sqlx::query_scalar("SELECT gen_random_uuid()::text")
-        .fetch_one(&mut **transaction)
-        .await?)
-}
-
-fn unknown(what: &str) -> StoreError {
-    StoreError::Unknown(what.chars().take(64).collect())
 }
 
 /// A trusted provider's row, locked `FOR UPDATE` in its project's transaction until the claim ends.
@@ -142,10 +133,11 @@ impl TenancyStore for PgTenancy {
         let token = secret(&mut transaction).await?;
         sqlx::query(
             "INSERT INTO invitation (project_id, token_hash, role)
-             VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), 'tenant_admin')",
+             VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), $3)",
         )
         .bind(id.as_str())
         .bind(&token)
+        .bind(INVITED_ROLE)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -207,12 +199,12 @@ impl TenancyStore for PgTenancy {
         .await?)
     }
 
-    async fn tenant_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
+    async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM invitation WHERE role = 'tenant_admin'")
-                .fetch_one(&mut *transaction)
-                .await?;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM invitation WHERE role = $1")
+            .bind(INVITED_ROLE)
+            .fetch_one(&mut *transaction)
+            .await?;
         u32::try_from(count).map_err(|_| unknown(&count.to_string()))
     }
 
@@ -254,5 +246,70 @@ impl TenancyStore for PgTenancy {
             client_id,
             secret_stored,
         }))
+    }
+
+    async fn issuers(&self, project: &ProjectId) -> Result<Vec<String>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(
+            sqlx::query_scalar("SELECT issuer FROM trusted_provider ORDER BY issuer")
+                .fetch_all(&mut *transaction)
+                .await?,
+        )
+    }
+
+    async fn open_invitation(
+        &self,
+        project: &ProjectId,
+        token: &str,
+    ) -> Result<Option<InvitationId>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM invitation
+             WHERE token_hash = sha256(convert_to($1, 'UTF8')) AND role = $2
+               AND NOT EXISTS (SELECT 1 FROM project_admin WHERE invitation_id = invitation.id)",
+        )
+        .bind(token)
+        .bind(INVITED_ROLE)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        id.map(|id| InvitationId::parse(&id).map_err(|error| unknown(&error.0)))
+            .transpose()
+    }
+
+    async fn redeem(
+        &self,
+        project: &ProjectId,
+        invitation: &InvitationId,
+        (issuer, subject): (&str, &str),
+    ) -> Result<bool, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let redeemed = sqlx::query(
+            "INSERT INTO project_admin (project_id, invitation_id, issuer, subject)
+             VALUES ($1::uuid, $2::uuid, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(project.as_str())
+        .bind(invitation.as_str())
+        .bind(issuer)
+        .bind(subject)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        transaction.commit().await?;
+        Ok(redeemed == 1)
+    }
+
+    async fn is_project_admin(
+        &self,
+        project: &ProjectId,
+        (issuer, subject): (&str, &str),
+    ) -> Result<bool, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM project_admin WHERE issuer = $1 AND subject = $2)",
+        )
+        .bind(issuer)
+        .bind(subject)
+        .fetch_one(&mut *transaction)
+        .await?)
     }
 }

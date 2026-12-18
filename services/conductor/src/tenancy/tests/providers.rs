@@ -15,11 +15,11 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use crate::database::testing::{Database, database};
-use crate::platform::Platform;
+
 use crate::platform_api;
 
 use super::super::adapters::postgres::PgTenancy;
-use super::super::domain::NewProject;
+use super::super::domain::{Issuers, NewProject};
 use super::super::ports::{Claim, TenancyStore};
 use super::super::{SignInRefusal, VaultApi, install, sign_in_client};
 use super::CREATE;
@@ -150,7 +150,8 @@ async fn operator() -> Operator {
         .unwrap()
         .unwrap();
     let (vault, base) = fake_vault().await;
-    let platform = Platform::new(&database.app, VaultApi::new(&base, CONDUCTOR_KEY).unwrap());
+    let client = VaultApi::new(&base, CONDUCTOR_KEY).unwrap();
+    let platform = crate::platform::testing::with(&database.app, Some(client), None);
     let api = Served::start(platform_api(platform)).await.unwrap();
     let new = json!({"name": "acme-notes", "oidc": [
         {"issuer": ISSUER, "client_id": "xor-acme"},
@@ -349,7 +350,7 @@ async fn a_ticket_is_accepted_once_in_postgres() {
 }
 
 /// The operator, after the project was made, tries to replace a provider's stored client secret,
-/// which would lock out the tenant admins who sign in through it.
+/// which would lock out the project admins who sign in through it.
 #[tokio::test]
 async fn an_operator_replacing_a_stored_client_secret_is_refused_in_postgres() {
     let operator = operator().await;
@@ -373,7 +374,7 @@ async fn an_operator_replacing_a_stored_client_secret_is_refused_in_postgres() {
 }
 
 /// After a project is made, the operation API offers no route that changes its trusted providers or
-/// its first tenant admin's invitation, and `conductor`'s database role may change only a
+/// its first project admin's invitation, and `conductor`'s database role may change only a
 /// provider's ticket and stored mark: never its issuer or client id, nor delete it.
 #[tokio::test]
 async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postgres() {
@@ -411,6 +412,13 @@ async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postg
         "DELETE FROM trusted_provider",
         "UPDATE invitation SET project_id = project_id",
         "DELETE FROM invitation",
+        // A project admin's role, once their invitation named them, is neither moved nor removed.
+        "UPDATE project_admin SET subject = 'someone-else'",
+        "UPDATE project_admin SET issuer = 'https://elsewhere.example'",
+        "UPDATE project_admin SET invitation_id = invitation_id",
+        "DELETE FROM project_admin",
+        "UPDATE person SET subject = 'someone-else'",
+        "DELETE FROM person",
     ] {
         // As `conductor` acts on a project: in a transaction scoped to it.
         let mut scoped = operator.database.app.begin().await.unwrap();
@@ -458,7 +466,7 @@ async fn made(store: &PgTenancy) -> crate::ids::ProjectId {
     let operator = install(store).await.unwrap().unwrap();
     let operator = store.operator(&operator).await.unwrap().unwrap();
     let providers = [(ISSUER.to_owned(), "xor-acme".to_owned())];
-    let project = NewProject::parse("acme", &providers).unwrap();
+    let project = NewProject::parse("acme", &providers, Issuers::Https).unwrap();
     store
         .create_project(&operator, &project)
         .await

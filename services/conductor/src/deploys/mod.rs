@@ -1,5 +1,5 @@
 //! Deploys: each version a builder uploads, its build in `sandbox`, the manifest it reports read
-//! into the project format, and the changes that wait for a tenant admin. Its public interface is
+//! into the project format, and the changes that wait for a project admin. Its public interface is
 //! what this file re-exports.
 
 mod adapters;

@@ -11,7 +11,7 @@ use crate::database::testing::database;
 use crate::platform;
 use crate::platform_api;
 
-use super::{PgTenancy, install};
+use super::{Issuers, PgTenancy, install};
 
 const OPERATION: &str = "external/operation.openapi.json";
 const CREATE: Operation = Operation {
@@ -80,12 +80,11 @@ async fn operation_answers_are_declared_in_postgres() {
         .json()
         .unwrap();
     let project = made["id"].as_str().unwrap();
-    assert!(
-        made["invitation"]
-            .as_str()
-            .unwrap()
-            .starts_with("/invitations/")
-    );
+    let invitation = made["invitation"].as_str().unwrap();
+    let token = invitation
+        .strip_prefix(&format!("/console/{project}/invitations/"))
+        .unwrap();
+    assert!(protocol::is_uuid(token), "{invitation}");
     let spaced =
         json!({"name": "x", "oidc": [{"issuer": "https://a.example", "client_id": "a b"}]});
     for invalid in [new_project(""), spaced] {
@@ -150,5 +149,50 @@ async fn a_project_of_another_operator_is_not_found_in_postgres() {
     assert_eq!(
         status(&api, &DEPLOY_CREDENTIAL, &[project], Some(second), None).await,
         404
+    );
+}
+
+#[tokio::test]
+async fn a_local_issuer_is_trusted_only_on_a_platform_on_one_machine_in_postgres() {
+    let database = database().await;
+    let operator = install(&PgTenancy::new(database.app.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    let local = |name: &str| {
+        json!({"name": name, "oidc": [
+            {"issuer": "http://localhost:5556/dex", "client_id": "xor-local"}
+        ]})
+    };
+    let https = Served::start(platform_api(platform::without_vault(&database.app)))
+        .await
+        .unwrap();
+    let refused = https
+        .call_as(&CREATE, &[], Some(&operator), Some(&local("refused")))
+        .await
+        .unwrap();
+    assert_eq!(refused.status, 400);
+    let reason = String::from_utf8_lossy(&refused.body);
+    assert!(reason.contains("local issuer"), "{reason}");
+    let mut on_one_machine = platform::without_vault(&database.app);
+    on_one_machine.issuers = Issuers::Local;
+    let one_machine = Served::start(platform_api(on_one_machine)).await.unwrap();
+    assert_eq!(
+        status(
+            &one_machine,
+            &CREATE,
+            &[],
+            Some(&operator),
+            Some(local("local"))
+        )
+        .await,
+        201
+    );
+    let plain = json!({"name": "plain", "oidc": [
+        {"issuer": "http://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
+    assert_eq!(
+        status(&one_machine, &CREATE, &[], Some(&operator), Some(plain)).await,
+        400
     );
 }

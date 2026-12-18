@@ -13,8 +13,8 @@ templates.
 | `xor init -T <name>` | Copies that template without asking |
 | `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, and makes that platform the one later commands use |
 | `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
-| `xor projects create <name> --oidc <issuer> --client-id <id>...` | Creates the project trusting each `--oidc` issuer with the `--client-id` that follows it (1 to 8 pairs), reads each provider's client secret, seals it so only the platform's `vault` opens it and stores it once, prints the project's id and its first tenant admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
-| `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a tenant admin |
+| `xor projects create <name> --oidc <issuer> --client-id <id>...` | Creates the project trusting each `--oidc` issuer with the `--client-id` that follows it (1 to 8 pairs), reads each provider's client secret, seals it so only the platform's `vault` opens it and stores it once, prints the project's id and its first project admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
+| `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a project admin |
 
 `--platform <address>` picks another platform than the one `xor login` chose, and `xor deploy
 --project <id>` another project than `xor/.xor/project.json`'s, as in CI. `cargo build -p cli`
@@ -81,7 +81,11 @@ Linux keyutils or the Windows Credential Manager), `ConfigFolder` and `TerminalP
 **projects** owns `xor/.xor/project.json`, `{"projects": {"<address>": "<id>"}}`: creating a
 project adds its id for that platform and keeps the others'. Each `--oidc` takes the `--client-id`
 that follows it, by their positions among the arguments; an issuer without its client id, or a
-client id before any issuer, is refused before anything is asked. Each provider's client secret is
+client id before any issuer, is refused before anything is asked. An issuer is an `https://` URL,
+or an `http://localhost` one, which the platform accepts only where its operator allows local
+issuers, such as the local stack; the platform decides. The invitation is the first project
+admin's page of the platform's `console`, `<address>/console/<project>/invitations/<token>`, and an
+answer with any other path is refused. Each provider's client secret is
 read before the project is made, so a missing or invalid one makes nothing: at a terminal, a
 hidden prompt per provider; otherwise one line of standard input per provider, in the order of the
 `--oidc` options, without the spaces around it, at most 1 KiB, without control characters. Once
@@ -103,9 +107,9 @@ is installed and runs `pnpm install --config.engine-strict=true`, so pnpm refuse
 is shown as it runs, and a failure adds one line saying what failed. It reads
 `.xor/build/project.js`, refuses one over 8 MiB, gets a deploy credential with the operator
 credential, uploads the bundle, and reads the version every second, up to 600 times, until it runs
-or was refused. The answer is one line per change that waits for a tenant admin, with host,
+or was refused. The answer is one line per change that waits for a project admin, with host,
 credential kind, endpoint, method, path, effect, facts and where each travels, or what a tool may
-call, and a warning when the project has 1 tenant admin. A refused version makes `xor` exit 1.
+call, and a warning when the project has 1 project admin. A refused version makes `xor` exit 1.
 Interface: `deploy`, `answer`, `runs`, `Ports`, `Target`, and the adapters `Pnpm`, `PlatformApi`
 and `Sleep`.
 

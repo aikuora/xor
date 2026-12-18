@@ -47,7 +47,7 @@ flowchart LR
   runtime -- "a listed endpoint's call" --> wit
 ```
 
-**connector** declares a host, the kind of credential the tenant admin enters, and each endpoint's
+**connector** declares a host, the kind of credential the project admin enters, and each endpoint's
 method, path, effect and facts; it returns one reference per endpoint, `<connector>.<endpoint>`.
 **tool** takes a name, a description, its input as a `zod/mini` schema, the endpoints it `uses`,
 and its `run`, whose `call` accepts only those endpoints and only their declared facts, grouped by

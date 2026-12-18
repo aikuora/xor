@@ -47,6 +47,10 @@ services:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
       XOR_CONDUCTOR_VAULT_URL: http://vault:8080
       XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
+      # The only way to the OIDC providers console's people sign in through.
+      XOR_CONDUCTOR_EGRESS_URL: http://egress:8080
+      # The platform's origin as a browser reaches it: https, or http on this machine.
+      XOR_CONDUCTOR_PUBLIC_URL: ${XOR_CONDUCTOR_PUBLIC_URL:-http://localhost:8080}
     # Its key to vault, which stores each OIDC client secret it passes on sealed.
     secrets: [conductor-key]
     depends_on:

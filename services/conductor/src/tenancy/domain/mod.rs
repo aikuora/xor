@@ -1,10 +1,12 @@
 //! Tenancy's rules, without I/O: what a project's name and its trusted identity providers may be,
-//! when a provider's client secret may be sealed, stored or used to sign in, and how long a deploy
-//! credential lasts.
+//! when a provider's client secret may be sealed, stored or used to sign in, how long a deploy
+//! credential lasts, and where an invitation is redeemed.
 
 mod providers;
 
-pub use providers::{Provider, ProviderClient, SecretRefusal, SecretState, is_issuer};
+pub use providers::{Issuers, Provider, ProviderClient, SecretRefusal, SecretState, is_issuer};
+
+use crate::ids::ProjectId;
 
 /// How long a deploy credential lets a builder deploy, in seconds.
 pub const DEPLOY_CREDENTIAL_SECONDS: i32 = 3600;
@@ -21,8 +23,13 @@ pub struct NewProject {
 }
 
 impl NewProject {
-    /// Checks a name of printable characters and the providers, each issuer named once.
-    pub fn parse(name: &str, providers: &[(String, String)]) -> Result<Self, String> {
+    /// Checks a name of printable characters and the providers, each issuer named once and one
+    /// `allowed` lets it trust.
+    pub fn parse(
+        name: &str,
+        providers: &[(String, String)],
+        allowed: Issuers,
+    ) -> Result<Self, String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > NAME_MAX_CHARS {
             return Err(format!("the name must be 1 to {NAME_MAX_CHARS} characters"));
@@ -35,7 +42,7 @@ impl NewProject {
         }
         let providers = providers
             .iter()
-            .map(|(issuer, client_id)| Provider::parse(issuer, client_id))
+            .map(|(issuer, client_id)| Provider::parse(issuer, client_id, allowed))
             .collect::<Result<Vec<_>, _>>()?;
         let mut unique: Vec<&str> = providers
             .iter()
@@ -53,9 +60,10 @@ impl NewProject {
     }
 }
 
-/// The path of an invitation, which the platform's address precedes.
-pub fn invitation_path(token: &str) -> String {
-    format!("/invitations/{token}")
+/// The path of an invitation, which the platform's address precedes: a page of the project's
+/// console, which finds the invitation inside the project.
+pub fn invitation_path(project: &ProjectId, token: &str) -> String {
+    format!("/console/{project}/invitations/{token}")
 }
 
 #[cfg(test)]

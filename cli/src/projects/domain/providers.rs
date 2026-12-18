@@ -11,11 +11,14 @@ use super::Refusal;
 pub const ISSUERS_MAX: usize = 8;
 /// The longest issuer or client id the operation API accepts.
 const PROVIDER_MAX_CHARS: usize = 255;
+/// The one plain-http issuer the cli lets through: a provider on this machine, which only a platform
+/// on one machine trusts; conductor decides.
+const LOCAL_ISSUER: &str = "http://localhost";
 /// The longest client secret read; a sealed one must fit the sealed format's 4 KiB.
 const SECRET_MAX_BYTES: usize = 1024;
 
-/// A provider as the operation API takes it: an `https://` issuer and the platform's client id
-/// there.
+/// A provider as the operation API takes it: an `https://` issuer, or an `http://localhost` one,
+/// and the platform's client id there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Provider {
     pub issuer: String,
@@ -29,11 +32,21 @@ fn plain(text: &str) -> bool {
         .any(|character| character.is_whitespace() || character.is_control())
 }
 
+/// Whether `issuer` is an `https://` URL with a host, or one on `http://localhost`.
+fn addressed(issuer: &str) -> bool {
+    let local = issuer
+        .strip_prefix(LOCAL_ISSUER)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']));
+    local
+        || issuer
+            .strip_prefix("https://")
+            .is_some_and(|host| !host.is_empty())
+}
+
 impl Provider {
     pub fn parse(issuer: &str, client_id: &str) -> Result<Self, Refusal> {
-        let host = issuer.strip_prefix("https://").unwrap_or_default();
         let issuer_valid =
-            !host.is_empty() && issuer.chars().count() <= PROVIDER_MAX_CHARS && plain(issuer);
+            addressed(issuer) && issuer.chars().count() <= PROVIDER_MAX_CHARS && plain(issuer);
         if !issuer_valid {
             return Err(Refusal::Issuers);
         }
@@ -169,6 +182,24 @@ mod tests {
             Provider::parse("http://a.example", "c"),
             Err(Refusal::Issuers)
         );
+    }
+
+    #[test]
+    fn a_local_issuer_is_let_through_for_conductor_to_decide() {
+        for issuer in ["http://localhost", "http://localhost:5556/dex"] {
+            assert!(Provider::parse(issuer, "c").is_ok(), "{issuer}");
+        }
+        for issuer in [
+            "http://localhost.evil.example",
+            "http://localhostx",
+            "http://127.0.0.1",
+        ] {
+            assert_eq!(
+                Provider::parse(issuer, "c"),
+                Err(Refusal::Issuers),
+                "{issuer}"
+            );
+        }
     }
 
     #[test]

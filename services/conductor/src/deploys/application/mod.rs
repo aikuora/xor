@@ -34,7 +34,7 @@ pub struct VersionView {
     pub state: VersionState,
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
-    pub tenant_admins: u32,
+    pub project_admins: u32,
 }
 
 async fn allowed(
@@ -65,7 +65,7 @@ pub async fn upload(
     Ok(store.add_version(project, bundle).await?)
 }
 
-/// Version `number` of `project`, with how many tenant admins the project has.
+/// Version `number` of `project`, with how many project admins the project has.
 pub async fn read_version(
     store: &impl DeploysStore,
     access: &impl DeployAccess,
@@ -83,7 +83,7 @@ pub async fn read_version(
         state: stored.state,
         refusal: stored.refusal,
         changes: stored.changes,
-        tenant_admins: access.tenant_admins(project).await?,
+        project_admins: access.project_admins(project).await?,
     })
 }
 

@@ -6,6 +6,13 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+  # openidconnect 4.1.0, pinned by the standards, always depends on rsa 0.9, which every release of
+  # has this timing side channel on RSA private-key operations. conductor only verifies providers'
+  # signatures with their public keys and holds no RSA private key. Removed once an openidconnect
+  # release depends on rsa 0.10.
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 through openidconnect 4.1.0; conductor only verifies with public keys and holds no RSA private key" },
+]
 
 [licenses]
 version = 2
@@ -58,6 +65,11 @@ deny = [
 [[bans.features]]
 crate = "rig-core"
 deny = ["reqwest"]
+
+# conductor's OIDC library builds the requests egress sends, and never an HTTP client of its own.
+[[bans.features]]
+crate = "openidconnect"
+deny = ["curl", "native-tls", "reqwest", "reqwest-blocking", "rustls-tls", "ureq"]
 
 [sources]
 unknown-registry = "deny"

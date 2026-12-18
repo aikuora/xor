@@ -1,5 +1,5 @@
 //! The deploy API: a builder, with a deploy credential of the project, uploads a version's bundle
-//! and reads how its build went and what waits for a tenant admin.
+//! and reads how its build went and what waits for a project admin.
 
 use axum::{
     Json,
@@ -45,11 +45,11 @@ pub struct AcceptedBody {
 }
 
 /// A version: whether it builds, runs or was refused and why, the changes it makes that wait for a
-/// tenant admin, and how many tenant admins the project has, its invited first one included.
+/// project admin, and how many project admins the project has, its invited first one included.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Version, examples(
-    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "tenant_admins": 1}),
-    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "tenant_admins": 1})
+    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "project_admins": 1}),
+    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "project_admins": 1})
 ))]
 pub struct VersionBody {
     #[schema(minimum = 1)]
@@ -59,7 +59,7 @@ pub struct VersionBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refusal: Option<String>,
     pub changes: Vec<ChangeBody>,
-    pub tenant_admins: u32,
+    pub project_admins: u32,
 }
 
 impl From<VersionView> for VersionBody {
@@ -69,7 +69,7 @@ impl From<VersionView> for VersionBody {
             state: view.state.as_str().to_owned(),
             refusal: view.refusal,
             changes: view.changes.into_iter().map(ChangeBody::from).collect(),
-            tenant_admins: view.tenant_admins,
+            project_admins: view.project_admins,
         }
     }
 }
@@ -131,7 +131,7 @@ async fn upload_handler(
     }
 }
 
-/// A version, how its build went, and what waits for a tenant admin.
+/// A version, how its build went, and what waits for a project admin.
 #[utoipa::path(
     get,
     path = "/v1/projects/{project}/versions/{version}",

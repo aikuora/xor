@@ -1,5 +1,6 @@
-//! Identifiers of projects, runs, approvals, operators and versions: UUIDs in their textual form, checked where they
-//! enter, so the rest of the code never handles a malformed one.
+//! Identifiers of projects, runs, approvals, operators, versions, invitations, people, console
+//! sessions and admin acts: UUIDs in their textual form, checked where they enter, so the rest of
+//! the code never handles a malformed one.
 
 use std::fmt;
 
@@ -58,6 +59,22 @@ identifier!(
 identifier!(
     /// One version a builder deployed.
     VersionId
+);
+identifier!(
+    /// One invitation of a project admin of the project.
+    InvitationId
+);
+identifier!(
+    /// Someone a project knows, by issuer and subject.
+    PersonId
+);
+identifier!(
+    /// One person's session in console.
+    SessionId
+);
+identifier!(
+    /// One admin act a person asked for in console.
+    ActId
 );
 
 #[cfg(test)]

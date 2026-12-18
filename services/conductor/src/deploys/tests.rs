@@ -167,7 +167,7 @@ async fn deploy_answers_are_declared_in_postgres() {
         (status, building["state"].as_str()),
         (200, Some("building"))
     );
-    assert_eq!(building["tenant_admins"], 1);
+    assert_eq!(building["project_admins"], 1);
     assert_eq!(deployer.read("2").await.0, 404);
     let other = "3c9e1f70-2b4d-4e8a-a1c5-7d6f0e2b9a83";
     assert_eq!(deployer.upload("export {};", other).await.0, 401);

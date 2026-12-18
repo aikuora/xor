@@ -9,6 +9,8 @@ pub enum EntryKind {
     ApprovalApproved,
     ExternalCall,
     RunFinished,
+    /// A person a trusted provider vouched for was refused a session in console.
+    SignInRefused,
 }
 
 impl EntryKind {
@@ -17,6 +19,7 @@ impl EntryKind {
             Self::ApprovalApproved => "approval.approved",
             Self::ExternalCall => "external_call",
             Self::RunFinished => "run.finished",
+            Self::SignInRefused => "sign_in.refused",
         }
     }
 }
@@ -54,5 +57,6 @@ mod tests {
         assert_eq!(EntryKind::ExternalCall.as_str(), "external_call");
         assert_eq!(EntryKind::RunFinished.as_str(), "run.finished");
         assert_eq!(EntryKind::ApprovalApproved.as_str(), "approval.approved");
+        assert_eq!(EntryKind::SignInRefused.as_str(), "sign_in.refused");
     }
 }

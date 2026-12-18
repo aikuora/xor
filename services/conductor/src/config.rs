@@ -2,8 +2,12 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use ::config::{SettingError, Settings, every_interface, invalid};
+
+use crate::identity::{Address, Console, Lifetime};
+use crate::tenancy::Issuers;
 
 const DATABASE_URL: &str = "XOR_CONDUCTOR_DATABASE_URL";
 const MIGRATION_DATABASE_URL: &str = "XOR_CONDUCTOR_MIGRATION_DATABASE_URL";
@@ -11,6 +15,21 @@ const PLATFORM_ADDRESS: &str = "XOR_CONDUCTOR_PLATFORM_ADDRESS";
 const INTERNAL_ADDRESS: &str = "XOR_CONDUCTOR_INTERNAL_ADDRESS";
 const VAULT_URL: &str = "XOR_CONDUCTOR_VAULT_URL";
 const VAULT_KEY_FILE: &str = "XOR_CONDUCTOR_VAULT_KEY_FILE";
+const EGRESS_URL: &str = "XOR_CONDUCTOR_EGRESS_URL";
+const PUBLIC_URL: &str = "XOR_CONDUCTOR_PUBLIC_URL";
+const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
+const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
+const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
+/// What a URL of another unit must be.
+const BASE_URL: &str = "an http or https URL";
+/// What the platform's address must be: a browser keeps `__Host-` cookies, which are `Secure`, only
+/// from https or from this machine.
+const PUBLIC: &str = "the platform's https origin, or an http one on localhost, without a path";
+const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
+/// The one value that lets a project trust an `http://localhost` issuer.
+const ALLOWED: &str = "true";
+const HOSTS_ON_THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
 const DEFAULT_PLATFORM_ADDRESS: SocketAddr = every_interface(8080);
 const DEFAULT_INTERNAL_ADDRESS: SocketAddr = every_interface(8081);
 
@@ -26,6 +45,14 @@ pub struct ServeConfig {
     pub vault_url: String,
     /// The service key conductor sends `vault`, read from its file.
     pub vault_key: String,
+    /// `egress`'s outbound requests API, the only way to the OIDC providers.
+    pub egress_url: String,
+    /// Where `console` is served, and how long its sessions last.
+    pub console: Console,
+    /// The folder of `console`'s built files; none is served without it.
+    pub console_dir: Option<PathBuf>,
+    /// The issuers a project may trust when it is made.
+    pub issuers: Issuers,
 }
 
 /// Every setting but the service key, which is never shown.
@@ -36,6 +63,10 @@ impl fmt::Debug for ServeConfig {
             .field("platform_address", &self.platform_address)
             .field("internal_address", &self.internal_address)
             .field("vault_url", &self.vault_url)
+            .field("egress_url", &self.egress_url)
+            .field("console", &self.console)
+            .field("console_dir", &self.console_dir)
+            .field("issuers", &self.issuers)
             .finish_non_exhaustive()
     }
 }
@@ -48,8 +79,15 @@ impl ServeConfig {
             database_url: database_url(settings, DATABASE_URL)?,
             platform_address: settings.address(PLATFORM_ADDRESS, DEFAULT_PLATFORM_ADDRESS)?,
             internal_address: settings.address(INTERNAL_ADDRESS, DEFAULT_INTERNAL_ADDRESS)?,
-            vault_url: vault_url(settings)?,
+            vault_url: base_url(settings, VAULT_URL)?,
             vault_key: settings.secret_file(VAULT_KEY_FILE)?,
+            egress_url: base_url(settings, EGRESS_URL)?,
+            console: Console {
+                address: public_url(settings)?,
+                lifetime: lifetime(settings)?,
+            },
+            console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
+            issuers: issuers(settings)?,
         })
     }
 }
@@ -68,14 +106,78 @@ pub fn migration_database_url(
     database_url(settings, MIGRATION_DATABASE_URL)
 }
 
-/// `vault`'s base URL: http or https, with a host.
-fn vault_url(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<String, SettingError> {
-    let url = settings.required(VAULT_URL)?;
-    let base = link::Url::parse(&url).map_err(|_| invalid(VAULT_URL, "an http or https URL"))?;
+/// Another unit's base URL: http or https, with a host.
+fn base_url(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+    name: &str,
+) -> Result<String, SettingError> {
+    let url = settings.required(name)?;
+    let base = link::Url::parse(&url).map_err(|_| invalid(name, BASE_URL))?;
     if matches!(base.scheme(), "http" | "https") && base.has_host() {
         Ok(url)
     } else {
-        Err(invalid(VAULT_URL, "an http or https URL"))
+        Err(invalid(name, BASE_URL))
+    }
+}
+
+/// Whether a browser keeps `Secure` cookies from `url`: https, or http on this machine.
+fn secure(url: &link::Url) -> bool {
+    let local = url
+        .host_str()
+        .is_some_and(|host| HOSTS_ON_THIS_MACHINE.contains(&host));
+    url.has_host() && (url.scheme() == "https" || (url.scheme() == "http" && local))
+}
+
+/// Whether `url` is an origin alone: no path, query, fragment or credentials.
+fn bare(url: &link::Url) -> bool {
+    url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+/// The platform's address as a browser reaches it: an origin, https unless it is on this machine.
+fn public_url(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Address, SettingError> {
+    let refused = || invalid(PUBLIC_URL, PUBLIC);
+    let url = link::Url::parse(&settings.required(PUBLIC_URL)?).map_err(|_| refused())?;
+    if secure(&url) && bare(&url) {
+        Ok(Address::new(url.origin().ascii_serialization()))
+    } else {
+        Err(refused())
+    }
+}
+
+/// How long a console session lasts: a number of seconds, minutes or hours, 12 hours when unset.
+fn lifetime(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Lifetime, SettingError> {
+    let Some(text) = settings.optional(SESSION_LIFETIME) else {
+        return Ok(Lifetime::default());
+    };
+    let refused = || invalid(SESSION_LIFETIME, LIFETIME);
+    let unit = text.chars().last().ok_or_else(refused)?;
+    let (_, per) = SECONDS_PER
+        .iter()
+        .find(|(name, _)| *name == unit)
+        .ok_or_else(refused)?;
+    let count: u32 = text[..text.len() - unit.len_utf8()]
+        .parse()
+        .map_err(|_| refused())?;
+    count
+        .checked_mul(*per)
+        .and_then(Lifetime::new)
+        .ok_or_else(refused)
+}
+
+/// Local issuers only when the operator of a platform on one machine sets `true`.
+fn issuers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Issuers, SettingError> {
+    match settings.optional(LOCAL_ISSUERS).as_deref() {
+        None => Ok(Issuers::Https),
+        Some(ALLOWED) => Ok(Issuers::Local),
+        Some(_) => Err(invalid(LOCAL_ISSUERS, "`true`, or unset")),
     }
 }
 
@@ -126,6 +228,8 @@ mod tests {
             (DATABASE_URL, "postgres://db/x"),
             (VAULT_URL, "http://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
+            (EGRESS_URL, "http://egress:8080"),
+            (PUBLIC_URL, "https://xor.acme.example"),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -138,6 +242,104 @@ mod tests {
         assert_eq!(config.internal_address.port(), 8081);
         assert_eq!(config.vault_key, "conductor-key");
         assert!(!format!("{config:?}").contains("conductor-key"));
+        assert_eq!(config.console.address.origin(), "https://xor.acme.example");
+        assert_eq!(config.console.lifetime.seconds(), 43_200);
+        assert_eq!(config.console_dir, None);
+        assert_eq!(config.issuers, Issuers::Https);
+        assert_eq!(config.egress_url, "http://egress:8080");
+    }
+
+    #[test]
+    fn egress_is_reached_at_an_http_url() {
+        for url in ["egress:8080", "ftp://egress", "http://"] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(EGRESS_URL, url)])).unwrap_err(),
+                invalid(EGRESS_URL, BASE_URL),
+                "{url}"
+            );
+        }
+        let without = with(&[
+            (DATABASE_URL, "postgres://db/x"),
+            (VAULT_URL, "http://vault:8080"),
+            (VAULT_KEY_FILE, key_file().as_str()),
+        ]);
+        assert_eq!(
+            ServeConfig::read(&without).unwrap_err(),
+            SettingError::Missing(EGRESS_URL.to_owned())
+        );
+    }
+
+    #[test]
+    fn the_platforms_address_is_an_https_origin_or_one_on_this_machine() {
+        for (url, origin) in [
+            ("https://xor.acme.example/", "https://xor.acme.example"),
+            (
+                "https://XOR.acme.example:8443",
+                "https://xor.acme.example:8443",
+            ),
+            ("https://xor.acme.example:443", "https://xor.acme.example"),
+            ("http://localhost:41234", "http://localhost:41234"),
+            ("http://127.0.0.1:41234", "http://127.0.0.1:41234"),
+        ] {
+            let config = ServeConfig::read(&complete(&[(PUBLIC_URL, url)])).unwrap();
+            assert_eq!(config.console.address.origin(), origin, "{url}");
+        }
+        for url in [
+            "http://xor.acme.example",
+            "https://xor.acme.example/console",
+            "https://xor.acme.example/?x=1",
+            "https://xor.acme.example/#top",
+            "https://admin@xor.acme.example",
+            "xor.acme.example",
+            "ftp://localhost",
+        ] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(PUBLIC_URL, url)])).unwrap_err(),
+                invalid(PUBLIC_URL, PUBLIC),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_lasts_a_positive_duration_of_at_most_twelve_hours() {
+        for (text, seconds) in [("90s", 90), ("30m", 1800), ("12h", 43_200), ("", 43_200)] {
+            let config = ServeConfig::read(&complete(&[(SESSION_LIFETIME, text)])).unwrap();
+            assert_eq!(config.console.lifetime.seconds(), seconds, "{text:?}");
+        }
+        for text in [
+            "0s",
+            "13h",
+            "43201s",
+            "12",
+            "h",
+            "1.5h",
+            "-1m",
+            "1d",
+            "99999999999h",
+        ] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(SESSION_LIFETIME, text)])).unwrap_err(),
+                invalid(SESSION_LIFETIME, LIFETIME),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_issuers_are_allowed_only_when_set_to_true() {
+        let local = ServeConfig::read(&complete(&[(LOCAL_ISSUERS, "true")])).unwrap();
+        assert_eq!(local.issuers, Issuers::Local);
+        let unset = ServeConfig::read(&complete(&[(LOCAL_ISSUERS, "")])).unwrap();
+        assert_eq!(unset.issuers, Issuers::Https);
+        for text in ["yes", "1", "TRUE"] {
+            assert!(
+                ServeConfig::read(&complete(&[(LOCAL_ISSUERS, text)])).is_err(),
+                "{text}"
+            );
+        }
+        let folder = ServeConfig::read(&complete(&[(CONSOLE_DIR, "/srv/console")])).unwrap();
+        assert_eq!(folder.console_dir, Some(PathBuf::from("/srv/console")));
     }
 
     #[test]
@@ -145,7 +347,7 @@ mod tests {
         for url in ["vault:8080", "ftp://vault", "http://"] {
             assert_eq!(
                 ServeConfig::read(&complete(&[(VAULT_URL, url)])).unwrap_err(),
-                invalid(VAULT_URL, "an http or https URL"),
+                invalid(VAULT_URL, BASE_URL),
                 "{url}"
             );
         }

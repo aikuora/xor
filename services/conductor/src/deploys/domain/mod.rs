@@ -1,5 +1,5 @@
 //! Deploys' rules, without I/O: the project format a build reports, its limits, the changes a
-//! version makes that wait for a tenant admin, and the states a version goes through.
+//! version makes that wait for a project admin, and the states a version goes through.
 
 mod changes;
 mod check;

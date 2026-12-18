@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::ids::ProjectId;
+
 const TICKET: &str = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
 
 fn providers(list: &[&str]) -> Vec<(String, String)> {
@@ -13,6 +15,7 @@ fn a_named_project_trusting_https_issuers_is_accepted() {
     let project = NewProject::parse(
         "  acme notes ",
         &providers(&["https://accounts.example", "https://login.example/tenant"]),
+        Issuers::Https,
     )
     .unwrap();
     assert_eq!(project.name, "acme notes");
@@ -24,7 +27,10 @@ fn a_named_project_trusting_https_issuers_is_accepted() {
 fn a_bad_name_is_refused() {
     let trusted = providers(&["https://accounts.example"]);
     for name in ["", "   ", "a\u{7}b", &"x".repeat(NAME_MAX_CHARS + 1)] {
-        assert!(NewProject::parse(name, &trusted).is_err(), "{name:?}");
+        assert!(
+            NewProject::parse(name, &trusted, Issuers::Https).is_err(),
+            "{name:?}"
+        );
     }
 }
 
@@ -34,20 +40,47 @@ fn bad_issuers_are_refused() {
     for list in [
         providers(&[]),
         providers(&["http://accounts.example"]),
+        providers(&["http://localhost.evil.example"]),
+        providers(&["http://localhost:0"]),
+        providers(&["http://localhost:65536"]),
+        providers(&["http://localhost:5556@evil.example"]),
         providers(&["https://"]),
         providers(&["https://accounts.example/a b"]),
         providers(&[&long]),
         providers(&["https://accounts.example", "https://accounts.example"]),
         providers(&["https://a.example"; ISSUERS_MAX + 1]),
     ] {
-        assert!(NewProject::parse("acme", &list).is_err(), "{list:?}");
+        for allowed in [Issuers::Https, Issuers::Local] {
+            assert!(
+                NewProject::parse("acme", &list, allowed).is_err(),
+                "{list:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_local_issuer_is_trusted_only_where_the_operator_allows_it() {
+    for issuer in [
+        "http://localhost",
+        "http://localhost:5556",
+        "http://localhost:5556/dex",
+    ] {
+        let local = providers(&[issuer]);
+        assert!(
+            NewProject::parse("acme", &local, Issuers::Local).is_ok(),
+            "{issuer}"
+        );
+        let refused = NewProject::parse("acme", &local, Issuers::Https).unwrap_err();
+        assert!(refused.contains("local issuer"), "{refused}");
+        assert!(is_issuer(issuer), "{issuer}");
     }
 }
 
 #[test]
 fn a_client_id_is_printable_without_whitespace_and_bounded() {
     let issuer = "https://accounts.example";
-    assert!(Provider::parse(issuer, "xor.platform-1_a:b").is_ok());
+    assert!(Provider::parse(issuer, "xor.platform-1_a:b", Issuers::Https).is_ok());
     let long = "c".repeat(protocol::CLIENT_ID_MAX_CHARS + 1);
     for client_id in [
         "",
@@ -57,7 +90,10 @@ fn a_client_id_is_printable_without_whitespace_and_bounded() {
         "line\n",
         long.as_str(),
     ] {
-        assert!(Provider::parse(issuer, client_id).is_err(), "{client_id:?}");
+        assert!(
+            Provider::parse(issuer, client_id, Issuers::Https).is_err(),
+            "{client_id:?}"
+        );
     }
 }
 
@@ -105,6 +141,10 @@ fn a_sign_in_needs_a_client_id_and_a_stored_secret() {
 }
 
 #[test]
-fn an_invitation_is_a_path_below_the_platform() {
-    assert_eq!(invitation_path("t0k3n"), "/invitations/t0k3n");
+fn an_invitation_is_a_page_of_its_projects_console() {
+    let project = ProjectId::parse("0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01").unwrap();
+    assert_eq!(
+        invitation_path(&project, "t0k3n"),
+        "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/t0k3n"
+    );
 }

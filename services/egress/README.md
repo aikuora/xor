@@ -4,7 +4,7 @@ The only way out of the platform. It sends a run's call to its external system w
 connector's credential, only after `conductor` recorded the call, and strikes the credential from
 what it answers, in every form an external system may echo it: raw (also in JSON that escapes `/`), base64 (also inside a Basic
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
-write. It also reaches the OIDC providers a project trusts for `conductor`, which signs tenant admins
+write. It also reaches the OIDC providers a project trusts for `conductor`, which signs project admins
 in with them in flow 3: each provider's authorization endpoint and key set, and the exchange of an
 authorization code with the project's client secret, which never leaves `egress`.
 

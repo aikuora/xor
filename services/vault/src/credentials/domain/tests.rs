@@ -101,6 +101,8 @@ fn the_info_names_the_entry_and_the_ticket() {
 #[test]
 fn an_entry_is_named_plainly_and_within_an_issuers_length() {
     assert!(Entry::new(Purpose::OidcClient, "https://accounts.acme.example").is_some());
+    // A local platform's provider, which only conductor decides whether to trust.
+    assert!(Entry::new(Purpose::OidcClient, "http://localhost:5556/dex").is_some());
     let longest = "a".repeat(ISSUER_MAX_CHARS);
     assert!(Entry::new(Purpose::Connector, &longest).is_some());
     for name in [

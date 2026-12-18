@@ -2,7 +2,7 @@
 
 The wire types of the internal contracts and of the sealed credential format, one per schema, shared by the unit that provides each
 contract and the units that consume it, so the two sides cannot drift apart. It serves flow 1, the
-governed write, and flow 3, where `conductor` signs tenant admins in through `egress`.
+governed write, and flow 3, where `conductor` signs project admins in through `egress`.
 
 ## How it works
 

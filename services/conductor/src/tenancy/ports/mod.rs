@@ -6,11 +6,11 @@ use std::future::Future;
 use protocol::{ProjectKey, Sealed};
 
 use crate::database::StoreError;
-use crate::ids::{OperatorId, ProjectId};
+use crate::ids::{InvitationId, OperatorId, ProjectId};
 
 use super::domain::{NewProject, ProviderClient, SecretState};
 
-/// A project just made: its id, and the token of its first tenant admin's invitation, shown once.
+/// A project just made: its id, and the token of its first project admin's invitation, shown once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
     pub project: ProjectId,
@@ -49,7 +49,7 @@ pub trait TenancyStore: Sync {
     ) -> impl Future<Output = Result<Option<OperatorId>, StoreError>> + Send;
 
     /// Makes `project` for `operator`, with its trusted identity providers and the invitation of its
-    /// first tenant admin.
+    /// first project admin.
     fn create_project(
         &self,
         operator: &OperatorId,
@@ -78,8 +78,8 @@ pub trait TenancyStore: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// How many tenant admins `project` has, counting each invited one.
-    fn tenant_admins(
+    /// How many project admins `project` has, counting each invited one.
+    fn project_admins(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
@@ -98,6 +98,35 @@ pub trait TenancyStore: Sync {
         project: &ProjectId,
         issuer: &str,
     ) -> impl Future<Output = Result<Option<ProviderClient>, StoreError>> + Send;
+
+    /// The issuers `project` trusts, in order; none for a project that does not exist.
+    fn issuers(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
+
+    /// The invitation of `project` whose token is `token`, while no one has redeemed it.
+    fn open_invitation(
+        &self,
+        project: &ProjectId,
+        token: &str,
+    ) -> impl Future<Output = Result<Option<InvitationId>, StoreError>> + Send;
+
+    /// Names the person `issuer` vouched for as `subject` a project admin of `project` by
+    /// redeeming `invitation`; `false` when it was already redeemed.
+    fn redeem(
+        &self,
+        project: &ProjectId,
+        invitation: &InvitationId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the person `issuer` vouched for as `subject` is a project admin of `project`.
+    fn is_project_admin(
+        &self,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// Why `vault` did not do what was asked.

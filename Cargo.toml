@@ -23,6 +23,9 @@ link = { path = "crates/link" }
 # from files.
 jsonschema = { version = "0.65.0", default-features = false }
 garde = { version = "0.23.0", features = ["derive"] }
+# conductor's sign-in for console: the authorization request, PKCE, the nonce and the ID token's
+# checks. Without its default features it holds no HTTP client, since egress sends its requests.
+openidconnect = { version = "4.1.0", default-features = false }
 # HTTP only through egress and `link`, without proxies or redirects; TLS only through `link`'s
 # `tls` feature.
 reqwest = { version = "0.13.5", default-features = false }

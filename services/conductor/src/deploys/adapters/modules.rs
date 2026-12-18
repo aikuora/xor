@@ -2,7 +2,7 @@
 
 use crate::database::StoreError;
 use crate::ids::ProjectId;
-use crate::tenancy::{PgTenancy, deploy_allowed, tenant_admins};
+use crate::tenancy::{PgTenancy, deploy_allowed, project_admins};
 
 use super::super::ports::DeployAccess;
 
@@ -11,7 +11,7 @@ impl DeployAccess for PgTenancy {
         deploy_allowed(self, project, secret).await
     }
 
-    async fn tenant_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
-        tenant_admins(self, project).await
+    async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
+        project_admins(self, project).await
     }
 }

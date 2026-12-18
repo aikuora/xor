@@ -1,7 +1,7 @@
 //! The rules of governance, without I/O: whether a call waits for approval comes only from the
 //! Grant, and an approval is answered once.
 
-/// Whether a Grant's endpoint reads or writes, as the tenant admin approved it.
+/// Whether a Grant's endpoint reads or writes, as the project admin approved it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     Read,

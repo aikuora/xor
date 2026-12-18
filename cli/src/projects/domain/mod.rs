@@ -18,7 +18,9 @@ const NAME_MAX_CHARS: usize = 64;
 pub enum Refusal {
     #[error("a project's name has 1 to 64 characters")]
     Name,
-    #[error("give 1 to 8 `--oidc` issuers, each an `https://` URL named once")]
+    #[error(
+        "give 1 to 8 `--oidc` issuers, each an `https://` URL, or an `http://localhost` one where the platform allows it, named once"
+    )]
     Issuers,
     #[error("each `--oidc <issuer>` takes the `--client-id <id>` that follows it")]
     Pairs,

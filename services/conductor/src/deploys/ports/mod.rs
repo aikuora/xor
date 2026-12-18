@@ -75,7 +75,7 @@ pub trait DeploysStore: Sync {
     -> impl Future<Output = Result<Vec<ProjectId>, StoreError>> + Send;
 }
 
-/// Tenancy's answers on a project's deploy credentials and tenant admins.
+/// Tenancy's answers on a project's deploy credentials and project admins.
 pub trait DeployAccess: Sync {
     fn allowed(
         &self,
@@ -83,7 +83,7 @@ pub trait DeployAccess: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    fn tenant_admins(
+    fn project_admins(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;

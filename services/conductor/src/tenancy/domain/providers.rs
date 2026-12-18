@@ -1,6 +1,6 @@
 //! A trusted identity provider: its issuer and the platform's client id there, and the life of its
 //! client secret, which is sealed for the project's key, stored once and never replaced, so an
-//! operator cannot lock the project's tenant admins out after it was made.
+//! operator cannot lock the project's admins out after it was made.
 
 use protocol::{CLIENT_ID_MAX_CHARS, ISSUER_MAX_CHARS};
 
@@ -11,12 +11,28 @@ pub struct Provider {
     pub client_id: String,
 }
 
+/// Which issuers a project may trust when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Issuers {
+    /// Only `https://` issuers.
+    Https,
+    /// `https://` issuers and `http://localhost` ones, which only the operator of a platform on one
+    /// machine allows, as only there may a provider live at a private address.
+    Local,
+}
+
 impl Provider {
-    /// Checks an `https://` issuer and a client id of printable characters without whitespace.
-    pub fn parse(issuer: &str, client_id: &str) -> Result<Self, String> {
+    /// Checks an issuer `allowed` lets a project trust and a client id of printable characters
+    /// without whitespace.
+    pub fn parse(issuer: &str, client_id: &str, allowed: Issuers) -> Result<Self, String> {
+        let shown: String = issuer.chars().take(80).collect();
         if !is_issuer(issuer) {
-            let shown: String = issuer.chars().take(80).collect();
             return Err(format!("`{shown}` is not an https:// issuer"));
+        }
+        if is_local(issuer) && allowed == Issuers::Https {
+            return Err(format!(
+                "`{shown}` is a local issuer, which only a platform on one machine allows"
+            ));
         }
         if !is_client_id(client_id) {
             return Err(format!(
@@ -37,14 +53,27 @@ fn plain(text: &str) -> bool {
         .any(|character| character.is_whitespace() || character.is_control())
 }
 
-/// An OIDC issuer: an `https://` URL with a host, without spaces, as long as `vault` and `egress`
-/// accept one.
+/// An OIDC issuer: an `https://` URL with a host, or an `http://localhost` one, without spaces, as
+/// long as `vault` and `egress` accept one. Whether a project may trust a local one is decided
+/// only when it is made.
 pub fn is_issuer(issuer: &str) -> bool {
-    issuer.chars().count() <= ISSUER_MAX_CHARS
-        && plain(issuer)
-        && issuer
-            .strip_prefix("https://")
-            .is_some_and(|rest| rest.split('/').next().is_some_and(|host| !host.is_empty()))
+    let https = issuer
+        .strip_prefix("https://")
+        .is_some_and(|rest| rest.split('/').next().is_some_and(|host| !host.is_empty()));
+    issuer.chars().count() <= ISSUER_MAX_CHARS && plain(issuer) && (https || is_local(issuer))
+}
+
+/// `http://localhost`, with or without a port, then a path or nothing.
+fn is_local(issuer: &str) -> bool {
+    let Some(rest) = issuer.strip_prefix("http://localhost") else {
+        return false;
+    };
+    let port = rest.split('/').next().unwrap_or_default();
+    port.is_empty()
+        || port
+            .strip_prefix(':')
+            .and_then(|digits| digits.parse::<u16>().ok())
+            .is_some_and(|number| number > 0)
 }
 
 fn is_client_id(client_id: &str) -> bool {

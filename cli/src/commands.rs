@@ -103,7 +103,7 @@ pub async fn create_project(
     Ok(Done::success(format!(
         "Project {} created on {}; its id is in {}.\n\
          Each provider's client secret is stored, sealed so only the platform's credential store opens it.\n\
-         Its first tenant admin accepts this invitation, shown only now:\n  {}\n",
+         Its first project admin accepts this invitation, shown only now:\n  {}\n",
         made.id,
         session.address,
         made.file.display(),

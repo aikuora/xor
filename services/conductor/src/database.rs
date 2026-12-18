@@ -40,6 +40,20 @@ pub async fn in_project(
     Ok(transaction)
 }
 
+/// A new random secret, made by PostgreSQL.
+pub async fn random(
+    transaction: &mut Transaction<'static, Postgres>,
+) -> Result<String, StoreError> {
+    Ok(sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(&mut **transaction)
+        .await?)
+}
+
+/// A value read from the store that is not what it must be, named, shortened.
+pub fn unknown(what: &str) -> StoreError {
+    StoreError::Unknown(what.chars().take(64).collect())
+}
+
 /// Conductor's own migrations in a throwaway PostgreSQL 18, for the tests whose names end in
 /// `in_postgres`.
 #[cfg(test)]

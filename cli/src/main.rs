@@ -58,7 +58,7 @@ enum Command {
         command: ProjectsCommand,
     },
     /// Builds the project in `xor/`, or in FOLDER, uploads it as a new version and shows what
-    /// waits for a tenant admin.
+    /// waits for a project admin.
     Deploy {
         folder: Option<PathBuf>,
         /// The platform to deploy to, instead of the one `xor login` chose.
@@ -74,7 +74,7 @@ enum Command {
 enum ProjectsCommand {
     /// Creates a project trusting each `--oidc` issuer with the `--client-id` that follows it,
     /// stores each provider's client secret sealed so only the platform's credential store opens
-    /// it, prints the project's id and its first tenant admin's invitation, and writes the id to
+    /// it, prints the project's id and its first project admin's invitation, and writes the id to
     /// `xor/.xor/project.json`. Each client secret is read at a hidden prompt, or, when standard
     /// input is not a terminal, one per line in the order of the `--oidc` options.
     Create {

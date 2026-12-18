@@ -18,7 +18,7 @@ pub enum State {
     Refused,
 }
 
-/// A change that waits for a tenant admin.
+/// A change that waits for a project admin.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Change {
@@ -53,7 +53,7 @@ pub struct Version {
     #[serde(default)]
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
-    pub tenant_admins: u32,
+    pub project_admins: u32,
 }
 
 /// Whether the version runs, so the command succeeds.
@@ -94,7 +94,7 @@ fn line(change: &Change) -> String {
 }
 
 /// What `xor deploy` prints: whether the version runs, each change that waits for
-/// a tenant admin, and a warning when the project has one tenant admin.
+/// a project admin, and a warning when the project has one project admin.
 pub fn answer(version: &Version) -> String {
     let number = version.number;
     match version.state {
@@ -106,16 +106,16 @@ pub fn answer(version: &Version) -> String {
         State::Active => {}
     }
     let mut text = match version.changes.len() {
-        0 => format!("Version {number} runs. No change waits for a tenant admin.\n"),
-        1 => format!("Version {number} runs. 1 change waits for a tenant admin:\n"),
-        count => format!("Version {number} runs. {count} changes wait for a tenant admin:\n"),
+        0 => format!("Version {number} runs. No change waits for a project admin.\n"),
+        1 => format!("Version {number} runs. 1 change waits for a project admin:\n"),
+        count => format!("Version {number} runs. {count} changes wait for a project admin:\n"),
     };
     for change in &version.changes {
         let _ = writeln!(text, "  + {}", line(change));
     }
-    if version.tenant_admins == 1 {
+    if version.project_admins == 1 {
         text.push_str(
-            "This project has 1 tenant admin: invite another, so approvals never wait on one person.\n",
+            "This project has 1 project admin: invite another, so approvals never wait on one person.\n",
         );
     }
     text

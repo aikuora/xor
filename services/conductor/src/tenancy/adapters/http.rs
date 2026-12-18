@@ -28,7 +28,8 @@ use super::providers;
     "client_id": "xor-acme-notes"
 })))]
 pub struct ProviderBody {
-    /// The OIDC issuer, an `https://` URL.
+    /// The OIDC issuer, an `https://` URL, or an `http://localhost` one on a platform on one
+    /// machine whose operator allows it.
     #[schema(min_length = 1, max_length = 255)]
     pub issuer: String,
     /// The platform's client id at that provider: printable, without whitespace.
@@ -51,12 +52,12 @@ pub struct NewProjectBody {
     pub oidc: Vec<ProviderBody>,
 }
 
-/// A project just made, and the path of its first tenant admin's invitation, below the platform's
-/// address; the invitation is shown only now.
+/// A project just made, and the path of its first project admin's invitation, a page of the
+/// project's console below the platform's address; the invitation is shown only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Project, examples(json!({
     "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-    "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+    "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
 })))]
 pub struct ProjectBody {
     #[schema(format = "uuid")]
@@ -107,7 +108,7 @@ pub fn refusal(error: &TenancyError) -> Response {
     platform_error(status, error.to_string())
 }
 
-/// Makes a project for the operator, with the invitation of its first tenant admin.
+/// Makes a project for the operator, with the invitation of its first project admin.
 #[utoipa::path(
     post,
     path = "/v1/projects",
@@ -116,7 +117,7 @@ pub fn refusal(error: &TenancyError) -> Response {
     request_body = NewProjectBody,
     responses(
         (status = 201, description = "Made.", body = ProjectBody),
-        (status = 400, description = "The name or an identity provider is not valid.", body = PlatformError),
+        (status = 400, description = "The name or an identity provider is not valid, or the provider is at `http://localhost` and this platform does not allow local issuers.", body = PlatformError),
         (status = 401, description = "No valid operator credential.", body = PlatformError),
     ),
 )]
@@ -131,12 +132,20 @@ async fn create_handler(
         .into_iter()
         .map(|provider| (provider.issuer, provider.client_id))
         .collect();
-    match create_project(&platform.tenancy, secret, &body.name, &providers).await {
+    let made = create_project(
+        &platform.tenancy,
+        secret,
+        &body.name,
+        &providers,
+        platform.issuers,
+    )
+    .await;
+    match made {
         Ok(created) => (
             StatusCode::CREATED,
             Json(ProjectBody {
                 id: created.project.to_string(),
-                invitation: invitation_path(&created.invitation_token),
+                invitation: invitation_path(&created.project, &created.invitation_token),
             }),
         )
             .into_response(),

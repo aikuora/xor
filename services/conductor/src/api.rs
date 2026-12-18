@@ -1,12 +1,12 @@
 //! The APIs conductor serves and the `OpenAPI` document of each, built from its routes' own
 //! declarations, so a document cannot differ from the code that answers it.
 
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{deploys, governance, record, runs, tenancy};
+use crate::{deploys, governance, identity, record, runs, tenancy};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
@@ -26,6 +26,22 @@ impl Modify for Bearer {
     }
 }
 
+/// Declares console's session cookie, which the platform API's console operations name.
+struct SessionCookie;
+
+impl Modify for SessionCookie {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                "__Host-xor_session",
+                "A project admin's console session in one project, set when they sign in.",
+            ))),
+        );
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(
@@ -41,19 +57,22 @@ struct OperationDocument;
 #[openapi(
     info(
         title = "Deploy API",
-        version = "0.1.0",
-        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a tenant admin."
+        version = "0.2.0",
+        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a project admin."
     ),
     modifiers(&DEPLOY)
 )]
 struct DeployDocument;
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Platform API",
-    version = "0.1.0",
-    description = "What apps and people ask of a project: tool calls and their approvals."
-))]
+#[openapi(
+    info(
+        title = "Platform API",
+        version = "0.2.0",
+        description = "What apps and people ask of a project: tool calls and their approvals, and console's sign-in at the project's OIDC providers, its sessions, and the admin acts a project admin signs in again for. Every console request that changes something comes from the platform's own origin with a JSON body."
+    ),
+    modifiers(&SessionCookie)
+)]
 struct PlatformDocument;
 
 #[derive(OpenApi)]
@@ -77,6 +96,7 @@ pub fn platform() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(PlatformDocument::openapi())
         .merge(governance::platform_router())
         .merge(runs::platform_router())
+        .merge(identity::platform_router())
 }
 
 /// The operation API, for operators: `contracts/external/operation.openapi.json`.

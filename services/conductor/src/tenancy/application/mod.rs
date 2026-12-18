@@ -1,14 +1,17 @@
 //! Tenancy's use cases: making the first operator, making a project, giving a builder an hour to
-//! deploy it and checking that credential, and storing each provider's client secret once.
+//! deploy it and checking that credential, storing each provider's client secret once, and the
+//! project's admins.
 
+mod admins;
 mod providers;
 
+pub use admins::{is_project_admin, open_invitation, redeem, trusted_issuers};
 pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
 use crate::database::StoreError;
 use crate::ids::{OperatorId, ProjectId};
 
-use super::domain::{DEPLOY_CREDENTIAL_SECONDS, NewProject};
+use super::domain::{DEPLOY_CREDENTIAL_SECONDS, Issuers, NewProject};
 use super::ports::{Created, DeployCredential, TenancyStore, VaultError};
 
 #[derive(Debug, thiserror::Error)]
@@ -59,15 +62,16 @@ async fn owned(
 }
 
 /// Makes a project for the operator whose credential `secret` is, trusting each provider, an
-/// issuer and the platform's client id there.
+/// issuer `allowed` lets it trust and the platform's client id there.
 pub async fn create_project(
     store: &impl TenancyStore,
     secret: &str,
     name: &str,
     providers: &[(String, String)],
+    allowed: Issuers,
 ) -> Result<Created, TenancyError> {
     let operator = operator(store, secret).await?;
-    let project = NewProject::parse(name, providers).map_err(TenancyError::Invalid)?;
+    let project = NewProject::parse(name, providers, allowed).map_err(TenancyError::Invalid)?;
     Ok(store.create_project(&operator, &project).await?)
 }
 
@@ -93,10 +97,10 @@ pub async fn deploy_allowed(
     store.deploy_credential_valid(project, secret).await
 }
 
-/// How many tenant admins `project` has, counting each invited one.
-pub async fn tenant_admins(
+/// How many project admins `project` has, counting each invited one.
+pub async fn project_admins(
     store: &impl TenancyStore,
     project: &ProjectId,
 ) -> Result<u32, StoreError> {
-    store.tenant_admins(project).await
+    store.project_admins(project).await
 }

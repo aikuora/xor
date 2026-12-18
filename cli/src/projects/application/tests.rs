@@ -144,7 +144,7 @@ fn session() -> Session {
 fn created() -> Created {
     Created {
         id: ID.to_owned(),
-        invitation: format!("/invitations/{OTHER}"),
+        invitation: format!("/console/{ID}/invitations/{OTHER}"),
     }
 }
 
@@ -187,7 +187,7 @@ async fn a_created_project_is_remembered_beside_other_platforms() {
         .unwrap();
     assert_eq!(
         made.invitation,
-        format!("http://127.0.0.1:8080/invitations/{OTHER}")
+        format!("http://127.0.0.1:8080/console/{ID}/invitations/{OTHER}")
     );
     assert_eq!(made.file, path);
     let address = session().address;
@@ -313,9 +313,14 @@ async fn a_refusal_or_a_strange_answer_writes_nothing() {
     });
     let strange = Ok(Created {
         id: "../../x".to_owned(),
-        invitation: "/invitations/x".to_owned(),
+        invitation: format!("/console/{ID}/invitations/x"),
     });
-    for answer in [refused, strange] {
+    // An invitation outside the project's console page.
+    let elsewhere = Ok(Created {
+        id: ID.to_owned(),
+        invitation: format!("/console/{OTHER}/invitations/x"),
+    });
+    for answer in [refused, strange, elsewhere] {
         let ports = ports(&journal, answer, &["s3cr3t\n"], MemoryFiles::default());
         assert!(
             create(&ports, &session(), &notes(&[ISSUER]), Path::new("xor"))

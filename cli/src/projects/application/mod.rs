@@ -22,7 +22,7 @@ pub struct Ports<O, F, S, Z> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub id: String,
-    /// Where its first tenant admin accepts the invitation.
+    /// Where its first project admin accepts the invitation.
     pub invitation: String,
     pub file: PathBuf,
 }
@@ -90,7 +90,8 @@ pub async fn create(
     if !is_project_id(&created.id) {
         return Err(Refusal::ProjectId(created.id).into());
     }
-    if !created.invitation.starts_with("/invitations/") {
+    let page = format!("/console/{}/invitations/", created.id.to_ascii_lowercase());
+    if !created.invitation.starts_with(&page) {
         return Err(ProjectsError::Invitation(created.invitation));
     }
     let invitation = format!("{}{}", session.address, created.invitation);

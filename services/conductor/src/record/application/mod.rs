@@ -1,11 +1,12 @@
-//! The record's use cases: recording a call before it leaves, and recording what happened.
+//! The record's use cases: recording a call before it leaves, recording what happened, and
+//! counting the refused sign-ins of a person.
 
 use crate::database::StoreError;
 use crate::governance::Endpoint;
 use crate::ids::{ProjectId, RunId};
 
 use super::domain::{EntryKind, may_record};
-use super::ports::{NewEntry, RecordStore, RunCheck};
+use super::ports::{NewEntry, RecordStore, RunCheck, Vouched};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
@@ -30,7 +31,8 @@ pub async fn record_call(
         return Err(RecordError::NotItsCall);
     }
     let entry = NewEntry {
-        run,
+        run: Some(run),
+        person: None,
         kind: EntryKind::ExternalCall,
         endpoint: Some(endpoint),
         outcome: None,
@@ -48,11 +50,45 @@ pub async fn record_event(
     outcome: Option<&str>,
 ) -> Result<(), StoreError> {
     let entry = NewEntry {
-        run,
+        run: Some(run),
+        person: None,
         kind,
         endpoint: None,
         outcome,
         content: None,
     };
     store.append(project, entry).await.map(drop)
+}
+
+/// Records that the person `issuer` vouched for as `subject` was refused a session in console.
+pub async fn record_refused_sign_in(
+    store: &impl RecordStore,
+    project: &ProjectId,
+    issuer: &str,
+    subject: &str,
+) -> Result<(), StoreError> {
+    let entry = NewEntry {
+        run: None,
+        person: Some(Vouched { issuer, subject }),
+        kind: EntryKind::SignInRefused,
+        endpoint: None,
+        outcome: None,
+        content: None,
+    };
+    store.append(project, entry).await.map(drop)
+}
+
+/// How many sign-ins of the person `issuer` vouched for as `subject` were refused and recorded in
+/// the last `seconds`.
+pub async fn refused_sign_ins(
+    store: &impl RecordStore,
+    project: &ProjectId,
+    issuer: &str,
+    subject: &str,
+    seconds: u32,
+) -> Result<u32, StoreError> {
+    let person = Vouched { issuer, subject };
+    store
+        .count_about(project, EntryKind::SignInRefused, person, seconds)
+        .await
 }

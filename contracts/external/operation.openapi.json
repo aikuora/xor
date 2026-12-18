@@ -12,7 +12,7 @@
   "paths": {
     "/v1/projects": {
       "post": {
-        "summary": "Makes a project for the operator, with the invitation of its first tenant admin.",
+        "summary": "Makes a project for the operator, with the invitation of its first project admin.",
         "operationId": "createProject",
         "requestBody": {
           "content": {
@@ -36,7 +36,7 @@
             }
           },
           "400": {
-            "description": "The name or an identity provider is not valid.",
+            "description": "The name or an identity provider is not valid, or the provider is at `http://localhost` and this platform does not allow local issuers.",
             "content": {
               "application/json": {
                 "schema": {
@@ -430,7 +430,7 @@
       },
       "Project": {
         "type": "object",
-        "description": "A project just made, and the path of its first tenant admin's invitation, below the platform's\naddress; the invitation is shown only now.",
+        "description": "A project just made, and the path of its first project admin's invitation, a page of the\nproject's console below the platform's address; the invitation is shown only now.",
         "required": [
           "id",
           "invitation"
@@ -447,7 +447,7 @@
         "examples": [
           {
             "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+            "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
           }
         ]
       },
@@ -519,7 +519,7 @@
           },
           "issuer": {
             "type": "string",
-            "description": "The OIDC issuer, an `https://` URL.",
+            "description": "The OIDC issuer, an `https://` URL, or an `http://localhost` one on a platform on one\nmachine whose operator allows it.",
             "maxLength": 255,
             "minLength": 1
           }

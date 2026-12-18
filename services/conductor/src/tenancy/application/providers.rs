@@ -102,10 +102,6 @@ pub enum SignInRefusal {
 
 /// The platform's client id at `project`'s provider `issuer`, which a sign-in through it uses; a
 /// provider whose client secret is not stored is refused, named.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "console's sign-in, not served yet, is its caller")
-)]
 pub async fn sign_in_client(
     store: &impl TenancyStore,
     project: &ProjectId,
