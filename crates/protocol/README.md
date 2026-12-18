@@ -2,7 +2,7 @@
 
 The wire types of the internal contracts and of the sealed credential format, one per schema, shared by the unit that provides each
 contract and the units that consume it, so the two sides cannot drift apart. It serves flow 1, the
-governed write.
+governed write, and flow 3, where `conductor` signs tenant admins in through `egress`.
 
 ## How it works
 
@@ -19,8 +19,14 @@ flowchart LR
 examples included, and reads only that schema's fields, refusing any other; checking what the
 values mean is the receiving unit's job. The one check it shares is `is_uuid`,
 since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
-`Recorded`, `CredentialRequest`, `Credential`, `ProjectKey`, `Work`, `RunResult`, `is_uuid`, and
-`one_of`, the schema of a string with a closed set of values.
+`Recorded`, `CredentialRequest`, `Credential`, `ProjectKey`, `Work`, `RunResult`, the outbound
+requests' `OidcProviderRequest`, `OidcProvider`, `OidcTokenRequest` and `OidcToken` with their
+limits, `is_uuid`, and `one_of`, the schema of a string with a closed set of values.
+
+`OidcProvider.key_set` and `OidcToken.response` are JSON objects, the provider's key set and token
+response as it answered them; their own fields are the provider's, so `protocol` checks only that
+each is an object. `OidcTokenRequest` and `OidcToken` never derive `Debug`, so a code, a verifier or
+a token cannot be printed.
 
 `Sealed` is the sealed credential format, `{format, key, ticket, enc, ciphertext}` with its bytes
 in unpadded base64url, of at most `SEALED_MAX_BYTES`; its schema is a published JSON Schema
@@ -33,8 +39,9 @@ generated with schemars, which the credential document points to (`SEALED_SCHEMA
 
 The types of [work](../../contracts/internal/work.openapi.json),
 [signed request](../../contracts/internal/signed-request.openapi.json),
-[record](../../contracts/internal/record.openapi.json) and
-[credential](../../contracts/internal/credential.openapi.json), and the published
+[record](../../contracts/internal/record.openapi.json),
+[credential](../../contracts/internal/credential.openapi.json) and
+[outbound requests](../../contracts/internal/outbound.openapi.json), and the published
 [sealed credential](../../contracts/external/sealed.schema.json). Its test reads and writes every
 example of every one of these schemas unchanged, and every example its own schema declares.
 

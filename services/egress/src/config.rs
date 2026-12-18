@@ -5,13 +5,18 @@ use std::net::SocketAddr;
 
 use ::config::{SettingError, Settings, every_interface, invalid};
 
+use crate::oidc::{Providers, providers as read_providers};
+
 const ADDRESS: &str = "XOR_EGRESS_ADDRESS";
 const CONDUCTOR_URL: &str = "XOR_EGRESS_CONDUCTOR_URL";
 const VAULT_URL: &str = "XOR_EGRESS_VAULT_URL";
 const VAULT_KEY_FILE: &str = "XOR_EGRESS_VAULT_KEY_FILE";
 const CONNECTORS: &str = "XOR_EGRESS_CONNECTORS";
+const PROVIDERS: &str = "XOR_EGRESS_PROVIDERS";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 const EXPECTED: &str = "a JSON object of connector names to base URLs";
+const PROVIDERS_EXPECTED: &str =
+    "a JSON object of OIDC issuers to base URLs, each an http or https URL";
 
 pub struct Config {
     pub address: SocketAddr,
@@ -23,6 +28,9 @@ pub struct Config {
     pub vault_key: String,
     /// Each connector's external system, by its base URL.
     pub connectors: BTreeMap<String, String>,
+    /// Each trusted OIDC provider, by the base URL egress reaches its issuer at; none when the
+    /// setting is absent or empty.
+    pub providers: Providers,
 }
 
 impl Config {
@@ -39,8 +47,20 @@ impl Config {
             vault_url: settings.required(VAULT_URL)?,
             vault_key: settings.secret_file(VAULT_KEY_FILE)?,
             connectors,
+            providers: providers(settings)?,
         })
     }
+}
+
+/// The providers of `XOR_EGRESS_PROVIDERS`, none when it is not set or set to nothing.
+fn providers(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Providers, SettingError> {
+    if settings.optional(PROVIDERS).is_none() {
+        return Ok(Providers::default());
+    }
+    let bases: BTreeMap<String, String> = settings.json(PROVIDERS, PROVIDERS_EXPECTED)?;
+    read_providers(&bases).map_err(|_| invalid(PROVIDERS, PROVIDERS_EXPECTED))
 }
 
 #[cfg(test)]
@@ -82,6 +102,28 @@ mod tests {
         assert_eq!(config.connectors["notes"], "http://notes:8080");
         assert_eq!(config.address.port(), 8080);
         assert_eq!(config.vault_key, "egress-key");
+        assert_eq!(config.providers, Providers::default());
+    }
+
+    #[test]
+    fn providers_are_optional_and_checked() {
+        for absent in ["", "{}"] {
+            assert_eq!(
+                read(with(PROVIDERS, absent)).unwrap().providers,
+                Providers::default()
+            );
+        }
+        let bases = r#"{"http://localhost:5556/dex": "http://dex:5556"}"#;
+        let providers = read(with(PROVIDERS, bases)).unwrap().providers;
+        assert_eq!(providers.iter().count(), 1);
+        for refused in [
+            "[]",
+            r#"{"accounts.example": "http://idp"}"#,
+            r#"{"https://accounts.example": "file:///etc"}"#,
+            r#"{"https://accounts.example": 1}"#,
+        ] {
+            assert!(read(with(PROVIDERS, refused)).is_err(), "{refused}");
+        }
     }
 
     #[test]

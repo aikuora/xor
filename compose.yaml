@@ -115,6 +115,8 @@ services:
       XOR_EGRESS_VAULT_URL: http://vault:8080
       XOR_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
       XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
+      # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
+      XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
     secrets: [egress-key]
     depends_on: [conductor, vault]
 

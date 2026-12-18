@@ -2,8 +2,9 @@
 
 The schemas of what crosses between Xor's units. They serve flow 1, the governed write: a tool
 call, its approval, the run handed to `sandbox`, the call recorded by `conductor` before `egress`
-sends it, the credentials `conductor` stores sealed in `vault` and the one `vault` gives `egress`; and the start of flow 2, the deploy: projects,
-deploy credentials, versions, their builds and the project format.
+sends it, the credentials `conductor` stores sealed in `vault` and the one `vault` gives `egress`; the start of flow 2, the deploy: projects,
+deploy credentials, versions, their builds and the project format; and, for flow 3, the requests
+`egress` makes to a project's OIDC providers for `conductor`.
 
 ## How it works
 
@@ -48,3 +49,4 @@ OpenAPI 3.1, formats included.
 | Signed request, not signed yet, and `egress`'s call endpoint | [internal/signed-request.openapi.json](internal/signed-request.openapi.json) | `conductor` issues the request, `egress` serves the endpoint and generates the document | `sandbox`, `egress`, `vault` |
 | Record before sending | [internal/record.openapi.json](internal/record.openapi.json) | `conductor` | `egress` |
 | Credential: a project's key, sealed credentials stored and deleted one per request, and one credential opened, each route for its own caller's service key | [internal/credential.openapi.json](internal/credential.openapi.json) | `vault` | `conductor`, `egress` |
+| Outbound requests: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, each provider reached only at its configured base URL | [internal/outbound.openapi.json](internal/outbound.openapi.json) | `egress` | `conductor` |

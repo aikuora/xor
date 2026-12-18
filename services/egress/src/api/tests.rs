@@ -1,5 +1,9 @@
-//! egress's document is the committed contract, and every answer its served route gives is one it
-//! declares. A fake on 127.0.0.1 plays `conductor`, `vault` and the notes connector.
+//! egress's documents are the committed contracts, and every answer its served routes give is one
+//! they declare. A fake on 127.0.0.1 plays `conductor`, `vault` and the notes connector; the OIDC
+//! routes' fakes, a provider and `vault`, are in `outbound`, and their attacks in `attacks`.
+
+mod attacks;
+mod outbound;
 
 use std::collections::BTreeMap;
 
@@ -14,9 +18,10 @@ use tokio::net::TcpListener;
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
 
-use super::calls;
+use super::{calls, outbound};
 
 const SIGNED_REQUEST: &str = "internal/signed-request.openapi.json";
+const OUTBOUND: &str = "internal/outbound.openapi.json";
 
 const SEND_CALL: Operation = Operation {
     contract: SIGNED_REQUEST,
@@ -31,6 +36,8 @@ const NOWHERE: &str = "http://127.0.0.1:1";
 fn its_documents_are_committed() {
     let document = calls().into_openapi().to_pretty_json().unwrap();
     committed(SIGNED_REQUEST, &document).unwrap();
+    let document = outbound().into_openapi().to_pretty_json().unwrap();
+    committed(OUTBOUND, &document).unwrap();
 }
 
 /// The service key egress sends `vault`.

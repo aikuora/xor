@@ -7,12 +7,17 @@
 
 mod builds;
 mod credentials;
+mod oidc;
 mod sealed;
 
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
 };
 pub use credentials::{Credential, CredentialRequest, ISSUER_MAX_CHARS, ProjectKey};
+pub use oidc::{
+    CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
+    OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS, VERIFIER_MIN_CHARS,
+};
 pub use sealed::{
     Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
 };
@@ -196,6 +201,10 @@ mod tests {
         declares_its_examples::<Build>();
         declares_its_examples::<BuildResult>();
         declares_its_examples::<ProjectsWithWork>();
+        declares_its_examples::<OidcProviderRequest>();
+        declares_its_examples::<OidcProvider>();
+        declares_its_examples::<OidcTokenRequest>();
+        declares_its_examples::<OidcToken>();
     }
 
     #[test]
@@ -221,6 +230,39 @@ mod tests {
             .iter()
             .find_map(|variant| variant["properties"]["issuer"]["maxLength"].as_u64());
         assert_eq!(issuer, as_u64(ISSUER_MAX_CHARS));
+        assert_eq!(
+            limit(OidcProviderRequest::schema(), "issuer"),
+            as_u64(ISSUER_MAX_CHARS)
+        );
+        assert_eq!(
+            limit(OidcProviderRequest::schema(), "kid"),
+            as_u64(KID_MAX_CHARS)
+        );
+        for (field, chars) in [
+            ("issuer", ISSUER_MAX_CHARS),
+            ("client_id", CLIENT_ID_MAX_CHARS),
+            ("code", CODE_MAX_CHARS),
+            ("verifier", VERIFIER_MAX_CHARS),
+            ("redirect_uri", REDIRECT_URI_MAX_CHARS),
+        ] {
+            assert_eq!(limit(OidcTokenRequest::schema(), field), as_u64(chars));
+        }
+        let token = serde_json::to_value(OidcTokenRequest::schema()).unwrap();
+        assert_eq!(
+            token["properties"]["verifier"]["minLength"].as_u64(),
+            as_u64(VERIFIER_MIN_CHARS)
+        );
+    }
+
+    #[test]
+    fn a_provider_answer_and_a_token_answer_hold_objects_only() {
+        for refused in [
+            serde_json::json!({"authorization_endpoint": "https://a.example/auth", "key_set": []}),
+            serde_json::json!({"authorization_endpoint": "https://a.example/auth", "key_set": {}, "surprise": 1}),
+        ] {
+            assert!(serde_json::from_value::<OidcProvider>(refused).is_err());
+        }
+        assert!(serde_json::from_value::<OidcToken>(serde_json::json!({"response": "t"})).is_err());
     }
 
     #[test]
@@ -261,6 +303,11 @@ mod tests {
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
+        let outbound = "internal/outbound.openapi.json";
+        round_trip::<OidcProviderRequest>(outbound, "OidcProviderRequest").unwrap();
+        round_trip::<OidcProvider>(outbound, "OidcProvider").unwrap();
+        round_trip::<OidcTokenRequest>(outbound, "OidcTokenRequest").unwrap();
+        round_trip::<OidcToken>(outbound, "OidcToken").unwrap();
     }
 
     #[test]

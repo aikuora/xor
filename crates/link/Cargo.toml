@@ -12,7 +12,8 @@ publish.workspace = true
 tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
-reqwest.workspace = true
+# `form` sends an OAuth grant to a token endpoint, form-encoded.
+reqwest = { workspace = true, features = ["form"] }
 # Only with `tls`: rustls on the aws-lc-rs provider, with post-quantum key exchange, verified
 # against the system's certificate store.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }

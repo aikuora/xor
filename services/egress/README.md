@@ -1,32 +1,48 @@
 # egress
 
-The only way out of the platform: it sends a run's call to its external system with the
+The only way out of the platform. It sends a run's call to its external system with the
 connector's credential, only after `conductor` recorded the call, and strikes the credential from
 what it answers, in every form an external system may echo it: raw (also in JSON that escapes `/`), base64 (also inside a Basic
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
-write.
+write. It also reaches the OIDC providers a project trusts for `conductor`, which signs tenant admins
+in with them in flow 3: each provider's authorization endpoint and key set, and the exchange of an
+authorization code with the project's client secret, which never leaves `egress`.
 
 ## How it works
 
 `egress` listens on `XOR_EGRESS_ADDRESS` (`0.0.0.0:8080` by default). It reaches `conductor`'s
 internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_URL` with the service
-key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential, and each
+key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential, each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
-names to base URLs; it refuses to start when any is missing or invalid. Every connection goes
+names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
+object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`.
+`XOR_EGRESS_PROVIDERS` may be absent or empty, for a platform with no provider; each issuer and each
+base must be an http or https URL, and an issuer has no query or fragment. It refuses to start when
+any setting is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
-no proxy, and reads at most 64 KiB of an external system's answer.
+no proxy, and reads at most 64 KiB of an external system's or a provider's answer.
 
 ```mermaid
 flowchart LR
+  conductor_in["conductor"]
+  sandbox["sandbox"]
   http["calls http adapter: POST /v1/calls"]
   calls["calls: send_call"]
+  oidc_http["oidc http adapter: POST /v1/oidc/provider, POST /v1/oidc/token"]
+  oidc["oidc: provider, exchange"]
   conductor["conductor adapter: record before sending"]
-  vault["vault adapter: the connector's credential"]
+  vault["vault adapters: the connector's credential, the client secret"]
   external["connectors adapter: the external systems"]
-  http -- "a run's call" --> calls
+  providers["providers adapter: each provider at its configured base URL"]
+  sandbox -- "a run's call" --> http
+  http --> calls
   calls -- "1. record" --> conductor
   calls -- "2. credential" --> vault
   calls -- "3. send" --> external
+  conductor_in -- "a provider, a code exchange" --> oidc_http
+  oidc_http --> oidc
+  oidc -- "discovery, key set, token" --> providers
+  oidc -- "client secret" --> vault
 ```
 
 **calls** owns nothing persistent. `send_call` records the call, then opens the credential of its
@@ -35,25 +51,62 @@ the credential in the answer's body with `[credential]`. If `conductor` refuses 
 be asked, nothing is sent. A `Secret` never prints itself in a debug form. Interface: `router`,
 `Ports`, `EgressPorts`, and the adapters `ConductorRecorder`, `VaultCredentials` and `Connectors`.
 
+**oidc** owns, in memory only, what it keeps of each provider. It reaches a provider only at the
+base URL configured for its issuer: it reads the discovery document at `<base URL><issuer's
+path>/.well-known/openid-configuration`, believes it only when its `issuer` is exactly the
+configured issuer and its `authorization_endpoint`, `token_endpoint` and `jwks_uri` each have the
+issuer's origin (scheme, host and port), and then reaches the key set and the token endpoint at
+their path under the base URL, never at the address the document gives. It keeps a provider's
+endpoints and key set 5 minutes per issuer; asked with a key id the kept set lacks, it asks the
+provider again only when it last asked at least a minute ago, and otherwise answers the kept set; a
+provider that failed is asked again only after a minute too. One request at a time asks a given
+provider. Every address, each configured issuer and base URL and each endpoint a discovery
+document names, is read at the edge with `link`'s `Url` (http or https only, and an issuer or base
+without a query or fragment), so the domain compares origins without parsing. The domain reads no
+clock: the time comes through the `Clock` port, a monotonic clock in `SystemClock` and a clock the
+tests move by hand. A code exchange opens the project's client secret
+from `vault` (`purpose: "oidc-client"`) and posts the authorization-code grant
+(`application/x-www-form-urlencoded`, with the code, the redirect URI and the PKCE verifier) to the
+token endpoint. The client authenticates with `client_secret_basic`, the HTTP Basic pair whose id
+and secret `link` form-encodes first as RFC 6749 section 2.3.1 says, when the provider's
+`token_endpoint_auth_methods_supported` lists it or is absent, since every provider must support it,
+`OpenID` Connect makes it the default and it keeps the secret out of a form a provider may log; with
+`client_secret_post` otherwise. The provider's token response is answered as it came, unless it
+holds the secret raw, JSON-escaped or form-encoded, which egress refuses. `ClientSecret` and the
+grant never print themselves in a debug form, and no error names the secret. Interface: `router`,
+`Oidc`, `Ports`, `OidcPorts`, `Providers`, `providers` (the configured map read at the edge),
+`Clock`, and the adapters `ProviderLinks`,
+`VaultSecrets` and `SystemClock`.
+
 ## Contracts
 
 Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
 contract: `{request, body}` answers `200 {status, body}` or `502 {error}` when nothing was sent.
+Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, for
+`conductor`: `POST /v1/oidc/provider` takes `{issuer, kid?}` and answers
+`200 {authorization_endpoint, key_set}`; `POST /v1/oidc/token` takes `{project_id, issuer,
+client_id, code, verifier, redirect_uri}` and answers `200 {response}`, the provider's token
+response. An issuer `egress` is not configured for is `404`, a project with no client secret for
+the provider `409`, the provider refusing the code exchange `422`, and a provider that cannot be
+reached or believed `502`; a request outside the contract is `400`, or `413` over 16 KiB.
 Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
 [credential](../../contracts/internal/credential.openapi.json) APIs; it asks `vault` with
-`purpose: "connector"`. The request is not signed yet,
-so `egress` does not check who issued it.
+`purpose: "connector"` for a call and `purpose: "oidc-client"` for a code exchange. Requests are not
+signed yet, so `egress` does not check who issued them.
 
-The module `api` builds the signed-request document from that route's own declaration (utoipa and
-utoipa-axum), with the request `conductor` issues taken from `crates/protocol`; its tests fail
-when the document differs byte for byte from the committed file, or when the served route answers
-a status or body the document does not declare, against a local fake of `conductor`, `vault` and a
-connector.
+The module `api` builds both documents from their routes' own declarations (utoipa and
+utoipa-axum), with the wire types taken from `crates/protocol`; its tests fail when a document
+differs byte for byte from its committed file, or when a served route answers a status or body the
+document does not declare, against local fakes of `conductor`, `vault`, a connector and an OIDC
+provider served in-process.
 
 ## Sensitive zones
 
-External calls and credentials, whose attack lists are `security/external-calls.md` and
-`security/credentials.md` in the system's direction repository.
+External calls, credentials and identity, whose attack lists are `security/external-calls.md`,
+`security/credentials.md` and `security/identity.md` in the system's direction repository. Each
+attack the OIDC requests defend (unknown key ids forcing key-set fetches, a discovery document
+pointing at another origin or naming another issuer, a key-set address used to reach another host,
+and the client secret leaving `egress`) has its own test in `src/api/tests/attacks.rs`.
 
 ## Use cases
 
@@ -73,5 +126,51 @@ sequenceDiagram
     A->>X: method and path below the base URL, with the credential
     X-->>A: status and body
     A-->>H: the answer with the credential struck, 200
+  end
+```
+
+```mermaid
+sequenceDiagram
+  participant H as oidc http adapter
+  participant O as Oidc
+  participant K as kept provider
+  participant P as ProviderLinks
+  H->>O: provider(issuer, kid)
+  alt issuer not configured
+    O-->>H: 404
+  end
+  O->>K: fresh, and holds kid?
+  alt kept and fresh, holding kid, or asked less than a minute ago
+    K-->>O: the kept endpoints and key set
+  else nothing fresh, asked less than a minute ago
+    O-->>H: 502
+  else ask the provider
+    O->>P: discovery document at the base URL
+    O->>O: issuer equal, every endpoint at the issuer's origin, or 502
+    O->>P: key set at its path under the base URL
+    O->>K: keep them, 5 minutes
+  end
+  O-->>H: authorization endpoint and key set, 200
+```
+
+```mermaid
+sequenceDiagram
+  participant H as oidc http adapter
+  participant O as Oidc
+  participant V as VaultSecrets
+  participant P as ProviderLinks
+  H->>O: exchange(project, issuer, client id, code, verifier, redirect URI)
+  O->>O: the provider's endpoints, as above
+  O->>V: the client secret, purpose oidc-client
+  alt vault has none
+    O-->>H: 409
+  end
+  O->>P: authorization-code grant, form-encoded, Basic or in the form, at the token path under the base URL
+  alt the provider refuses
+    O-->>H: 422
+  else the response holds the secret, or cannot be read
+    O-->>H: 502
+  else
+    O-->>H: the provider's token response, 200
   end
 ```

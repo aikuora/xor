@@ -60,7 +60,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
 | [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call or a code exchange needs |
-| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it |
+| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
 | [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, whose only way out is their run's call |
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
