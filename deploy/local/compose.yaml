@@ -1,0 +1,38 @@
+# The local run's own part, over the platform's compose.yaml and the end-to-end fixture's overlay:
+# Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it.
+# A browser must reach the platform listener and Dex at addresses fixed in Dex's configuration (its
+# issuer and the sign-in callback), so `deploy/local/run.sh` takes those two host ports once per
+# Compose project, keeps them in XOR_SECRETS_DIR beside Dex's configuration, which it writes, and
+# passes them here; Docker still picks every other host port. Compose reads every path from the
+# first file's folder, the repository's root.
+
+services:
+  # Its static client is the platform's, and its two users sign in with the password each Compose
+  # project gets; it keeps nothing across restarts.
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1
+    # Dex itself, without the image's entrypoint, which would read the configuration as a template.
+    entrypoint: ["dex"]
+    command: ["serve", "/etc/xor/config.yaml"]
+    volumes:
+      - ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which writes Dex's configuration}/dex:/etc/xor:ro
+    ports:
+      - "127.0.0.1:${XOR_DEX_PORT:-}:5556"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5556/dex/.well-known/openid-configuration"]
+      interval: 1s
+      retries: 60
+
+  conductor:
+    environment:
+      # Only the operator of a platform on one machine lets a project trust an `http://localhost`
+      # issuer, such as this Dex.
+      XOR_CONDUCTOR_LOCAL_ISSUERS: "true"
+      XOR_CONDUCTOR_PUBLIC_URL: http://localhost:${XOR_PLATFORM_PORT:-}
+
+  egress:
+    environment:
+      # A browser reaches Dex at its issuer on this machine, egress at its name on the Compose
+      # network; Dex answers by path, so its discovery document names the issuer either way.
+      XOR_EGRESS_PROVIDERS: '{"http://localhost:${XOR_DEX_PORT:-}/dex": "http://dex:5556"}'
+    depends_on: [dex]

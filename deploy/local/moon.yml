@@ -7,7 +7,8 @@ project:
   description: 'The governed chain on this machine, in Docker, isolated per worktree.'
 
 tasks:
-  # Builds the tool, then builds and starts the platform and the end-to-end fixture.
+  # Builds the tool, then builds and starts the platform, the end-to-end fixture and Dex, and prints
+  # how to sign in.
   up:
     command: 'sh run.sh up'
     options:
@@ -15,7 +16,7 @@ tasks:
       runInCI: false
       outputStyle: 'stream'
 
-  # The host ports of the platform listener, the notes API and PostgreSQL.
+  # The host ports of the platform listener, Dex, the notes API and PostgreSQL.
   ports:
     command: 'sh run.sh ports'
     options:

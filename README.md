@@ -23,14 +23,34 @@ moon run repo:check
 ```
 
 Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
-service and the end-to-end test's notes API, isolated per worktree), print its host ports, and
-remove it:
+service, Dex as the test OIDC provider and the end-to-end test's notes API, isolated per worktree),
+print its host ports, and remove it:
 
 ```sh
 moon run local:up
 moon run local:ports
 moon run local:down
 ```
+
+`moon run local:up` prints, as `label: value` lines, the platform's address, Dex's issuer, the
+platform's client id and secret at Dex, and Dex's two test users with their passwords:
+`admin@xor.example`, who redeems a project's invitation and so becomes its project admin, and
+`visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in. The first
+time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+kept in `target/local/<Compose project>/`, never committed; the platform's and Dex's host ports are
+kept there too, since Dex's configuration names them, and every other host port is left to Docker.
+`moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
+the printed values:
+
+```sh
+xor login --operator <platform>
+xor projects create <name> --oidc <issuer> --client-id xor-console
+```
+
+`xor login` asks for the operator credential and `xor projects create` for the client secret. Open
+the invitation link `xor projects create` prints, and sign in at Dex as `admin@xor.example`; after
+that, the project's console address, `<platform>/console/<project id>/`, signs the project admin in
+again. `conductor` serves `console`'s build from `web/console/dist` once it holds one.
 
 Format the Rust and TypeScript code:
 

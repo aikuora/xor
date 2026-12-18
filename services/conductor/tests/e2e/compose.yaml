@@ -29,11 +29,6 @@ services:
       conductor-migrate: { condition: service_completed_successfully }
     restart: "no"
 
-  # A platform on one machine may trust an `http://localhost` issuer, such as a local Dex.
-  conductor:
-    environment:
-      XOR_CONDUCTOR_LOCAL_ISSUERS: "true"
-
   vault:
     environment:
       XOR_VAULT_CREDENTIALS: '{"0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01": {"notes": "${XOR_NOTES_KEY:-}"}}'
