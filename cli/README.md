@@ -13,7 +13,7 @@ templates.
 | `xor init -T <name>` | Copies that template without asking |
 | `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, and makes that platform the one later commands use |
 | `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
-| `xor projects create <name> --oidc <issuer>...` | Creates the project, prints its id and its first tenant admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
+| `xor projects create <name> --oidc <issuer> --client-id <id>...` | Creates the project trusting each `--oidc` issuer with the `--client-id` that follows it (1 to 8 pairs), reads each provider's client secret, seals it so only the platform's `vault` opens it and stores it once, prints the project's id and its first tenant admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
 | `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a tenant admin |
 
 `--platform <address>` picks another platform than the one `xor login` chose, and `xor deploy
@@ -31,6 +31,8 @@ flowchart LR
   folder["folder adapter: files"]
   session["session: login, logout, session"]
   projects["projects: create, project_id"]
+  secrets["secrets adapter: stdin or dialoguer"]
+  sealer["sealer adapter: hpke"]
   deploy["deploy: deploy, answer"]
   keychain["keychain adapter: keyring-core"]
   config["config adapter: a file"]
@@ -48,6 +50,8 @@ flowchart LR
   session --> config
   session --> prompt
   projects --> api
+  projects --> secrets
+  projects --> sealer
   deploy --> api
   deploy --> pnpm
   deploy -- "the project's id" --> projects
@@ -75,10 +79,23 @@ platform is always kept under one name. Interface: `login`, `logout`, `session`,
 Linux keyutils or the Windows Credential Manager), `ConfigFolder` and `TerminalPrompt`.
 
 **projects** owns `xor/.xor/project.json`, `{"projects": {"<address>": "<id>"}}`: creating a
-project adds its id for that platform and keeps the others'. When the platform made the project but
-the file cannot be written, the error still shows the id and the invitation, which is shown only
-once. Interface: `create`, `project_id`, `NewProject`, the `Files` port and the adapters
-`OperationApi` and `LocalFiles`.
+project adds its id for that platform and keeps the others'. Each `--oidc` takes the `--client-id`
+that follows it, by their positions among the arguments; an issuer without its client id, or a
+client id before any issuer, is refused before anything is asked. Each provider's client secret is
+read before the project is made, so a missing or invalid one makes nothing: at a terminal, a
+hidden prompt per provider; otherwise one line of standard input per provider, in the order of the
+`--oidc` options, without the spaces around it, at most 1 KiB, without control characters. Once
+the project is made, for each provider in turn it gets the project's key and a ticket from the
+sealing route, seals the secret through the `Sealer` port for that key with the sealed format's
+`info` (`protocol`'s `sealed_info` of the project, the purpose `oidc-client`, the issuer and the
+ticket), drops it, and stores the sealed bytes through the client-secret route. The secret is
+never printed, logged or kept: its type hides it from `Debug` and cannot be copied. When the
+platform made the project but a secret was not stored, the error names each such provider and
+why, and still shows the id and the invitation, which is shown only once; when the file cannot be
+written, it shows them too. Interface: `create`, `project_id`, `pair`, `NewProject`, `Ports`, the
+`Files` port and the adapters `OperationApi`, `LocalFiles`, `TerminalSecrets` and `HpkeSealer`
+(the `hpke` crate with the suite `vault` opens: base mode, DHKEM(X25519, HKDF-SHA256),
+HKDF-SHA256 and AES-128-GCM, no additional data, bytes in unpadded base64url).
 
 **deploy** checks that the folder holds a `package.json`, finds the project's id, checks that pnpm
 is installed and runs `pnpm install --config.engine-strict=true`, so pnpm refuses a Node outside
@@ -94,19 +111,25 @@ and `Sleep`.
 
 ## Contracts
 
-It reads the operation and deploy APIs; it owns none.
+It reads the operation and deploy APIs and writes the
+[sealed credential](../contracts/external/sealed.schema.json) format; it owns none.
 
 ## Tests
 
 `cargo nextest run -p cli`: the use cases with in-memory keychains, choices, files, platforms,
-templates and folders; the archive adapter against a stand-in serving archives built in the test
+templates, folders, secrets and sealers; the pairing of `--oidc` with `--client-id` through clap's
+own parsing; the sealer adapter, whose sealed bytes open with the `hpke` crate and the suite
+`vault`'s adapter opens with, only with the same `info`
+(`a_sealed_secret_opens_as_the_credential_store_opens_it_and_only_with_its_info`), and are of the
+published format; the archive adapter against a stand-in serving archives built in the test
 (unsafe paths, links, limits, another answer); the folder adapter in a scratch folder;
 the configuration folder in a scratch folder; the keychain entries' names; the
 answer's text and `project.json`; the wire types against the documents' examples; the API adapters
 against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`
-runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` and three
-deploys of the end-to-end project (first, unchanged, host changed), then one project and its first
-deploy per example in `examples/`. It points `XDG_CONFIG_HOME` at
+runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` with a client
+secret made for the run on standard input, which `conductor` marks stored, `vault` holds sealed
+and neither database holds in clear, and three deploys of the end-to-end project (first,
+unchanged, host changed), then one project and its first deploy per example in `examples/`. It points `XDG_CONFIG_HOME` at
 a scratch folder, and its `xor login` keeps a credential in the system's keychain under the stack's
 address, new each run, which `xor logout` removes when the test ends, even when it fails: the
 binary that made the entry, which the keychain never asks about.

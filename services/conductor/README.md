@@ -1,10 +1,11 @@
 # conductor
 
 The decider: it governs tool calls, hands each approved run to `sandbox` once, and records every
-external call before `egress` sends it. It also makes the operator's projects and the credentials
-that let a builder deploy one, keeps each version a builder deploys with the manifest its build
-read, and answers what waits for a tenant admin. It serves flow 1, the governed write, and the start
-of flow 2, the deploy.
+external call before `egress` sends it. It also makes the operator's projects with the OIDC
+providers they trust, passes each provider's client secret, sealed by the operator's tool, to
+`vault` unopened, makes the credentials that let a builder deploy a project, keeps each version a
+builder deploys with the manifest its build read, and answers what waits for a tenant admin. It
+serves flow 1, the governed write, and the start of flow 2, the deploy.
 
 ## How it works
 
@@ -15,7 +16,9 @@ serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by def
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
 connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
 bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
-only its project's rows. It refuses to start with a missing or invalid setting.
+only its project's rows. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
+from the file `XOR_CONDUCTOR_VAULT_KEY_FILE` (a Compose secret), never from the environment
+itself. It refuses to start with a missing or invalid setting.
 
 ```mermaid
 flowchart LR
@@ -27,9 +30,11 @@ flowchart LR
   governance -- "record the approval" --> record
   runs -- "record how a run ended" --> record
   record -- "is this the running run's call?" --> runs
-  tenancy["tenancy: operator, projects, deploy credentials"]
+  tenancy["tenancy: operator, projects, providers, deploy credentials"]
   deploys["deploys: versions, builds, what waits"]
+  vault(["vault"])
   deploys -- "may this credential deploy? how many tenant admins?" --> tenancy
+  tenancy -- "project key, sealed client secret" --> vault
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
@@ -48,9 +53,21 @@ public interface; the `layers` check keeps it so.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation` and
   `deploy_credential`. Every credential and invitation is a random value from PostgreSQL's
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
-  issuers it trusts and the invitation of its first tenant admin; a deploy credential lets a
-  builder deploy one project for an hour, and another operator's project is not found. Interface:
-  `install`, `deploy_allowed`, `tenant_admins` and the operation routes.
+  providers it trusts, each an `https://` issuer and the platform's client id there (1 to 255
+  printable characters without whitespace), set only then, and the invitation of its first tenant
+  admin; a deploy credential lets a builder deploy one project for an hour, and another operator's
+  project is not found. Each provider's client secret is sealed by the operator's tool for the
+  project's key and stored once: the sealing route answers the project's key, which tenancy reads
+  from `vault` through its `CredentialStore` port, with a fresh random ticket kept on the
+  provider's row, replacing any earlier one; the client-secret route accepts a sealed secret only
+  while that provider has none stored and only with its ticket, spends the ticket whatever `vault`
+  answers, passes the sealed bytes to `vault` unopened, and marks the secret stored only once
+  `vault` stored it. Both routes hold the provider's row (`FOR UPDATE`) from the check until the
+  ticket is issued or spent, so two requests about one secret never interleave, and a stored
+  secret is never replaced, so the operator cannot lock the tenant admins out. Interface:
+  `install`, `deploy_allowed`, `tenant_admins`, `sign_in_client` (the client id a sign-in through
+  a provider uses, refusing, by name, a provider whose secret is not stored), `VaultApi` and the
+  operation routes.
 - **deploys** owns `version`. An upload with a deploy credential of the project adds a version that
   starts building, numbered one past the last; a credential of another project is not found, since
   it is looked up inside the path's project. `sandbox` takes the oldest building version, and
@@ -77,8 +94,8 @@ stateDiagram-v2
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and approvals), the
-[operation API](../../contracts/external/operation.openapi.json) (projects and deploy credentials,
-with the operator's credential as a bearer token) and the
+[operation API](../../contracts/external/operation.openapi.json) (projects, each provider's sealed
+client secret and deploy credentials, with the operator's credential as a bearer token) and the
 [deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, the
@@ -92,9 +109,17 @@ store failure answers `500`, and axum itself answers a malformed, oversized or n
 `400`, `413`, `415` or `422`. `api`'s tests fail when a document
 differs byte for byte from its committed file, and call every operation through the served routes,
 at least once per declared status, failing on an answer the document does not declare; those that
-need the store end in `_in_postgres`. The platform API's wire types are its own, and its response
+need the store end in `_in_postgres`, and those of each provider's client secret run against a
+fake of `vault` served on 127.0.0.1. The platform API's wire types are its own, and its response
 types accept fields they do not know, so adding one is not a breaking change; the internal
 contracts' come from `crates/protocol`.
+
+Consumes the [credential](../../contracts/internal/credential.openapi.json) API of `vault`, with
+its service key as a bearer token: a project's key, and storing a provider's client secret in the
+[sealed credential](../../contracts/external/sealed.schema.json) format, its issuer
+percent-encoded as one path segment. `vault`'s refusals become the operation API's own answers:
+not of the format `400`, a spent ticket `409`, over 4 KiB `413`, not opening `422`, and anything
+else, a wrong key included, `502`.
 
 ## Data
 
@@ -120,9 +145,11 @@ erDiagram
   for a privacy erasure, a function no code calls yet.
 
 - **operator_credential:** the hash of the operator's credential; no project can read it.
-- **project, trusted_provider, invitation, deploy_credential:** a project, the OIDC issuers it
-  trusts, the hash of its first tenant admin's invitation, and the hash of each deploy credential
-  with when it expires.
+- **project, trusted_provider, invitation, deploy_credential:** a project; each OIDC issuer it
+  trusts with the platform's client id there, the ticket issued to seal its client secret and
+  whether `vault` stores that secret (a provider trusted before client ids were kept has none);
+  the hash of its first tenant admin's invitation; and the hash of each deploy credential with
+  when it expires. `xor_conductor` may update only a provider's ticket and stored mark.
 
 - **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
   manifest its build read with that text's `sha256()`, or the refusal, and the changes that wait.
@@ -142,9 +169,11 @@ policy. `catalog.json` names the roles and the work function the `catalog` check
 Approvals, the action record and organization isolation, whose attack lists are
 `security/approvals.md`, `security/action-record.md` and `security/organization-isolation.md` in
 the system's direction repository: a deploy credential is checked inside its project, so one of
-another project is not found. Identity, rejection and expiry,
-the hash chain and its seal are not built yet: the platform API takes requests and approvals without
-identity.
+another project is not found, and a provider's stored client secret is never replaced, so an
+operator cannot lock a project's tenant admins out
+(`an_operator_replacing_a_stored_client_secret_is_refused_in_postgres`). Identity, rejection and
+expiry, the hash chain and its seal are not built yet: the platform API takes requests and
+approvals without identity.
 
 ## Use cases
 
@@ -209,5 +238,26 @@ sequenceDiagram
   else its own call
     A->>S: content and external_call entry, one transaction
     A-->>H: 201 with the entry's id
+  end
+```
+
+Storing a provider's client secret, the operation API's route, after the sealing route issued its
+ticket:
+
+```mermaid
+sequenceDiagram
+  participant H as tenancy http adapter
+  participant A as tenancy application
+  participant S as PgTenancy
+  participant V as vault
+  H->>A: store_client_secret(operator, project, issuer, sealed)
+  A->>S: the operator made the project?
+  A->>S: hold the provider's row, its ticket and stored mark
+  alt untrusted, stored, or another ticket
+    A-->>H: refused, 404 or 409, nothing changed
+  else its ticket, nothing stored
+    A->>V: PUT the sealed bytes, unopened
+    A->>S: spend the ticket, mark stored only if vault stored it
+    A-->>H: 201, or vault's refusal as 400, 409, 413, 422 or 502
   end
 ```

@@ -10,7 +10,7 @@ governed write, and flow 3, where `conductor` signs tenant admins in through `eg
 flowchart LR
   schemas["contracts/internal: the schemas and their examples"]
   protocol["protocol: one type per schema"]
-  units["conductor, vault, egress, sandbox"]
+  units["conductor, vault, egress, sandbox, cli"]
   protocol -- "tested against every example of" --> schemas
   units -- "read and write with" --> protocol
 ```
@@ -30,7 +30,8 @@ a token cannot be printed.
 
 `Sealed` is the sealed credential format, `{format, key, ticket, enc, ciphertext}` with its bytes
 in unpadded base64url, of at most `SEALED_MAX_BYTES`; its schema is a published JSON Schema
-generated with schemars, which the credential document points to (`SEALED_SCHEMA_REF`).
+generated with schemars, which the credential and operation documents point to
+(`SEALED_SCHEMA_REF`); `cli` writes it when it seals an OIDC client secret.
 `sealed_info` gives the HPKE `info` a credential is sealed and opened with: the canonical JSON of
 `{format, name, project, purpose, ticket}`, keys sorted, without whitespace. The AAD is empty.
 `Purpose` names what a sealed credential is for: `connector` or `oidc-client`.

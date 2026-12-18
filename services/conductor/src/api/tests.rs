@@ -6,7 +6,7 @@ use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 
 use crate::database::testing::{Database, PROJECT, database, run};
-use crate::platform::Platform;
+use crate::platform::{self, Platform};
 use crate::{internal_api, platform_api};
 
 use super::{deploy, operation, platform, record, work};
@@ -82,7 +82,7 @@ async fn without_store() -> (Served, Served) {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://nobody@127.0.0.1:1/none")
         .unwrap();
-    serve(Platform::new(&pool)).await
+    serve(platform::without_vault(&pool)).await
 }
 
 async fn status(
@@ -189,7 +189,7 @@ async fn platform_answers_are_declared_in_postgres() {
     let database = database().await;
     grant(&database, "add_note", "write").await;
     grant(&database, "count_notes", "read").await;
-    let (platform, _) = serve(Platform::new(&database.app)).await;
+    let (platform, _) = serve(platform::without_vault(&database.app)).await;
     let input = json!({"text": "hello"});
     let write = Some(tool_call("add_note", &input));
     let accepted: Value = platform
@@ -241,7 +241,7 @@ async fn platform_answers_are_declared_in_postgres() {
 #[tokio::test]
 async fn internal_answers_are_declared_in_postgres() {
     let database = database().await;
-    let (_, internal) = serve(Platform::new(&database.app)).await;
+    let (_, internal) = serve(platform::without_vault(&database.app)).await;
     let queued = run(&database, PROJECT, "queued").await;
     assert_eq!(
         status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,

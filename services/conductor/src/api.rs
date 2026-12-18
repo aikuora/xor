@@ -30,8 +30,8 @@ impl Modify for Bearer {
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.1.0",
-        description = "What an operator asks of the platform, with the credential `conductor install` made: projects, and the credentials that let a builder deploy one for an hour."
+        version = "0.2.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, and the credentials that let a builder deploy a project for an hour."
     ),
     modifiers(&OPERATOR)
 )]

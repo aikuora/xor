@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Operation API",
-    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects, and the credentials that let a builder deploy one for an hour.",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, and the credentials that let a builder deploy a project for an hour.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/v1/projects": {
@@ -116,10 +116,242 @@
           }
         ]
       }
+    },
+    "/v1/projects/{project}/providers/client-secret": {
+      "put": {
+        "summary": "Stores one provider's sealed client secret in the credential store, unopened, only while that provider has none stored and only with the ticket issued for it, accepted once.",
+        "operationId": "storeProviderSecret",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored; it is never replaced."
+          },
+          "400": {
+            "description": "The issuer is not valid, or the sealed secret is not of the format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or it does not trust that provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That provider's client secret is stored, or the ticket is not the one issued for it, or was already used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The sealed secret is over 4 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The sealed secret does not open as that provider's of this project with the project's key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The credential store failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project}/providers/sealing": {
+      "post": {
+        "summary": "Answers the project's key and a fresh ticket to seal one provider's client secret, while that secret is not stored.",
+        "operationId": "sealProviderSecret",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SealingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The key and a ticket for that provider's secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sealing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The issuer is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or it does not trust that provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "That provider's client secret is stored, and is never replaced.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The credential store failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "ClientSecret": {
+        "type": "object",
+        "description": "A provider's client secret, sealed for the project's key with the provider's ticket.",
+        "required": [
+          "issuer",
+          "sealed"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "sealed": {
+            "$ref": "../external/sealed.schema.json"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example",
+            "sealed": {
+              "ciphertext": "36_qrdYi1t-s3hkVQmXJw8WBR5e28Ac4KcVDkkk-Mlzmug",
+              "enc": "ZIScMTQ3ByCSFmZU51a5DQMpelsVPXzP9nAVK3zW6ts",
+              "format": 1,
+              "key": "00000000-0000-4000-8000-000000000001",
+              "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+            }
+          }
+        ]
+      },
       "DeployCredential": {
         "type": "object",
         "description": "A credential that lets a builder deploy one project until it expires, shown only now.",
@@ -162,7 +394,7 @@
       },
       "NewProject": {
         "type": "object",
-        "description": "A project to make: its name and the identity providers it trusts to sign its people in.",
+        "description": "A project to make: its name and the identity providers it trusts to sign its people in, each set only now.",
         "required": [
           "name",
           "oidc"
@@ -176,9 +408,9 @@
           "oidc": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/TrustedProvider"
             },
-            "description": "The OIDC issuers the project trusts, each an `https://` URL.",
+            "description": "The OIDC providers the project trusts, each issuer named once.",
             "maxItems": 8,
             "minItems": 1
           }
@@ -188,7 +420,10 @@
           {
             "name": "acme-notes",
             "oidc": [
-              "https://accounts.acme.example"
+              {
+                "client_id": "xor-acme-notes",
+                "issuer": "https://accounts.acme.example"
+              }
             ]
           }
         ]
@@ -213,6 +448,87 @@
           {
             "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+          }
+        ]
+      },
+      "Sealing": {
+        "type": "object",
+        "description": "The project's public key to seal a provider's client secret for, its id, and the one-use ticket to seal it with, which replaces any earlier ticket of that provider.",
+        "required": [
+          "key",
+          "public_key",
+          "ticket"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The X25519 public key: 32 bytes, unpadded base64url.",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "ticket": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "examples": [
+          {
+            "key": "00000000-0000-4000-8000-000000000001",
+            "public_key": "Hq0b6M6eN0UOm3S5Gm5xP3yE0y3Q4bFq9mZ8wK1c2Dk",
+            "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+          }
+        ]
+      },
+      "SealingRequest": {
+        "type": "object",
+        "description": "The provider whose client secret is about to be sealed.",
+        "required": [
+          "issuer"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example"
+          }
+        ]
+      },
+      "TrustedProvider": {
+        "type": "object",
+        "description": "An identity provider a project trusts: its issuer, and the platform's client id there.",
+        "required": [
+          "issuer",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The platform's client id at that provider: printable, without whitespace.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The OIDC issuer, an `https://` URL.",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "client_id": "xor-acme-notes",
+            "issuer": "https://accounts.acme.example"
           }
         ]
       }

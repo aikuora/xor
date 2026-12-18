@@ -53,14 +53,22 @@ impl Stack {
         Ok(line.trim().parse()?)
     }
 
-    /// Runs SQL as PostgreSQL's superuser, which bypasses row-level security.
+    /// Runs SQL in conductor's database as PostgreSQL's superuser, which bypasses row-level
+    /// security.
     pub fn sql(&self, statement: &str) -> Result<String> {
+        self.sql_in("postgres", statement)
+    }
+
+    /// Runs SQL in `database`, such as `vault`'s, as PostgreSQL's superuser.
+    pub fn sql_in(&self, database: &str, statement: &str) -> Result<String> {
         let output = Command::new("docker")
             .args(["exec", &format!("{}-postgres-1", self.name)])
             .args([
                 "psql",
                 "-U",
                 "postgres",
+                "-d",
+                database,
                 "-X",
                 "-A",
                 "-t",

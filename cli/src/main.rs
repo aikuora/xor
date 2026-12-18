@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 /// Deploys Xor projects: the tools an AI can call and the connectors they call.
 #[derive(Parser)]
@@ -72,22 +72,40 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ProjectsCommand {
-    /// Creates a project, prints its id and its first tenant admin's invitation, and writes the id
-    /// to `xor/.xor/project.json`.
+    /// Creates a project trusting each `--oidc` issuer with the `--client-id` that follows it,
+    /// stores each provider's client secret sealed so only the platform's credential store opens
+    /// it, prints the project's id and its first tenant admin's invitation, and writes the id to
+    /// `xor/.xor/project.json`. Each client secret is read at a hidden prompt, or, when standard
+    /// input is not a terminal, one per line in the order of the `--oidc` options.
     Create {
         name: String,
-        /// An OIDC issuer the project trusts to sign its people in; give it once per issuer.
-        #[arg(long = "oidc", value_name = "ISSUER", required = true, num_args = 1..)]
+        /// An OIDC issuer the project trusts to sign its people in; give it once per issuer,
+        /// each followed by its `--client-id`.
+        #[arg(long = "oidc", value_name = "ISSUER", required = true)]
         oidc: Vec<String>,
+        /// The platform's client id at the `--oidc` issuer just before it.
+        #[arg(long = "client-id", value_name = "ID", required = true)]
+        client_id: Vec<String>,
         /// The platform to create it on, instead of the one `xor login` chose.
         #[arg(long, value_name = "ADDRESS")]
         platform: Option<String>,
     },
 }
 
+/// The values of the option `id` of `xor projects create`, each with its position among the
+/// arguments, so each `--oidc` is paired with the `--client-id` that follows it.
+fn positioned(matches: &ArgMatches, id: &str, values: Vec<String>) -> Vec<(usize, String)> {
+    let create = matches
+        .subcommand_matches("projects")
+        .and_then(|projects| projects.subcommand_matches("create"));
+    let positions = create.and_then(|create| create.indices_of(id));
+    positions.into_iter().flatten().zip(values).collect()
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    let arguments = Arguments::parse();
+    let matches = Arguments::command().get_matches();
+    let arguments = Arguments::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let outcome = match arguments.command {
         Command::Init { folder, template } => {
             let folder = folder.unwrap_or_else(|| PathBuf::from("."));
@@ -105,9 +123,14 @@ async fn main() -> ExitCode {
                 ProjectsCommand::Create {
                     name,
                     oidc,
+                    client_id,
                     platform,
                 },
-        } => commands::create_project(&name, &oidc, platform.as_deref()).await,
+        } => {
+            let issuers = positioned(&matches, "oidc", oidc);
+            let client_ids = positioned(&matches, "client_id", client_id);
+            commands::create_project(&name, &issuers, &client_ids, platform.as_deref()).await
+        }
         Command::Deploy {
             folder,
             platform,
@@ -129,6 +152,77 @@ async fn main() -> ExitCode {
         Err(error) => {
             let _ = writeln!(std::io::stderr().lock(), "xor: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The issuers and client ids `xor projects create` was given, paired as the command pairs them.
+    fn paired(arguments: &[&str]) -> Result<Vec<(String, String)>, String> {
+        let words = ["xor", "projects", "create", "notes"]
+            .iter()
+            .chain(arguments);
+        let matches = Arguments::command()
+            .try_get_matches_from(words)
+            .map_err(|error| error.to_string())?;
+        let parsed = Arguments::from_arg_matches(&matches).map_err(|error| error.to_string())?;
+        let Command::Projects {
+            command: ProjectsCommand::Create {
+                oidc, client_id, ..
+            },
+        } = parsed.command
+        else {
+            return Err("not `projects create`".to_owned());
+        };
+        let issuers = positioned(&matches, "oidc", oidc);
+        let client_ids = positioned(&matches, "client_id", client_id);
+        projects::pair(&issuers, &client_ids).map_err(|refusal| refusal.to_string())
+    }
+
+    #[test]
+    fn each_oidc_takes_the_client_id_that_follows_it() {
+        let given = [
+            "--oidc",
+            "https://a.example",
+            "--client-id",
+            "a-client",
+            "--platform",
+            "http://127.0.0.1:8080",
+            "--oidc",
+            "https://b.example",
+            "--client-id",
+            "b-client",
+        ];
+        let pairs = paired(&given).unwrap();
+        assert_eq!(
+            pairs,
+            [
+                ("https://a.example".to_owned(), "a-client".to_owned()),
+                ("https://b.example".to_owned(), "b-client".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn options_out_of_their_pairs_are_refused() {
+        for given in [
+            &["--client-id", "a-client", "--oidc", "https://a.example"][..],
+            &[
+                "--oidc",
+                "https://a.example",
+                "--oidc",
+                "https://b.example",
+                "--client-id",
+                "a-client",
+                "--client-id",
+                "b-client",
+            ][..],
+            &["--oidc", "https://a.example"][..],
+        ] {
+            assert!(paired(given).is_err(), "{given:?}");
         }
     }
 }

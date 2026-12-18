@@ -1,11 +1,15 @@
 //! Tenancy's use cases: making the first operator, making a project, giving a builder an hour to
-//! deploy it, and checking that credential.
+//! deploy it and checking that credential, and storing each provider's client secret once.
+
+mod providers;
+
+pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
 use crate::database::StoreError;
 use crate::ids::{OperatorId, ProjectId};
 
 use super::domain::{DEPLOY_CREDENTIAL_SECONDS, NewProject};
-use super::ports::{Created, DeployCredential, TenancyStore};
+use super::ports::{Created, DeployCredential, TenancyStore, VaultError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TenancyError {
@@ -15,6 +19,14 @@ pub enum TenancyError {
     NotFound,
     #[error("{0}")]
     Invalid(String),
+    #[error("the project does not trust that identity provider")]
+    Untrusted,
+    #[error("the provider's client secret is stored, and is never replaced")]
+    SecretStored,
+    #[error("the ticket is not the one issued for this provider's secret, or was already used")]
+    OtherTicket,
+    #[error(transparent)]
+    Vault(#[from] VaultError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -31,15 +43,31 @@ async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId,
         .ok_or(TenancyError::Unauthorized)
 }
 
-/// Makes a project for the operator whose credential `secret` is.
+/// That the operator whose credential `secret` is made `project`; another operator's project is not
+/// found.
+async fn owned(
+    store: &impl TenancyStore,
+    secret: &str,
+    project: &ProjectId,
+) -> Result<(), TenancyError> {
+    let operator = operator(store, secret).await?;
+    if store.made_by(project, &operator).await? {
+        Ok(())
+    } else {
+        Err(TenancyError::NotFound)
+    }
+}
+
+/// Makes a project for the operator whose credential `secret` is, trusting each provider, an
+/// issuer and the platform's client id there.
 pub async fn create_project(
     store: &impl TenancyStore,
     secret: &str,
     name: &str,
-    issuers: &[String],
+    providers: &[(String, String)],
 ) -> Result<Created, TenancyError> {
     let operator = operator(store, secret).await?;
-    let project = NewProject::parse(name, issuers).map_err(TenancyError::Invalid)?;
+    let project = NewProject::parse(name, providers).map_err(TenancyError::Invalid)?;
     Ok(store.create_project(&operator, &project).await?)
 }
 
@@ -50,10 +78,7 @@ pub async fn issue_deploy_credential(
     secret: &str,
     project: &ProjectId,
 ) -> Result<DeployCredential, TenancyError> {
-    let operator = operator(store, secret).await?;
-    if !store.made_by(project, &operator).await? {
-        return Err(TenancyError::NotFound);
-    }
+    owned(store, secret, project).await?;
     Ok(store
         .make_deploy_credential(project, DEPLOY_CREDENTIAL_SECONDS)
         .await?)

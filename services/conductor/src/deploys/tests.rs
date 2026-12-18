@@ -5,7 +5,7 @@ use schema::{Operation, Served};
 use serde_json::{Value, json};
 
 use crate::database::testing::{Database, database};
-use crate::platform::Platform;
+use crate::platform;
 use crate::tenancy::{PgTenancy, install};
 use crate::{internal_api, platform_api};
 
@@ -70,13 +70,15 @@ async fn deployer(database: &Database) -> Deployer {
         .await
         .unwrap()
         .unwrap();
-    let platform = Served::start(platform_api(Platform::new(&database.app)))
+    let platform = Served::start(platform_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
-    let internal = Served::start(internal_api(Platform::new(&database.app)))
+    let internal = Served::start(internal_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
-    let new = json!({"name": "acme-notes", "oidc": ["https://accounts.acme.example"]});
+    let new = json!({"name": "acme-notes", "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
     let made = operation(&platform, &operator, "/v1/projects", &[], Some(&new)).await;
     let project = made["id"].as_str().unwrap().to_owned();
     let path = "/v1/projects/{project}/deploy-credentials";
@@ -191,7 +193,9 @@ async fn deploy_answers_are_declared_in_postgres() {
 async fn a_credential_of_another_project_is_not_found_in_postgres() {
     let database = database().await;
     let first = deployer(&database).await;
-    let new = json!({"name": "other", "oidc": ["https://accounts.acme.example"]});
+    let new = json!({"name": "other", "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
     // A second project of the same operator, with a credential of its own: neither opens the other.
     let second = deployer_of_second(&database, &first, &new).await;
     let answer = first

@@ -1,11 +1,14 @@
 //! Tenancy against conductor's own migrations in PostgreSQL 18, through the operation API as
-//! `conductor serve` serves it, so every answer is one the contract declares.
+//! `conductor serve` serves it, so every answer is one the contract declares. Each provider's
+//! client secret has its own tests, in `providers`, with a fake of `vault`.
+
+mod providers;
 
 use schema::{Operation, Served};
 use serde_json::{Value, json};
 
 use crate::database::testing::database;
-use crate::platform::Platform;
+use crate::platform;
 use crate::platform_api;
 
 use super::{PgTenancy, install};
@@ -23,7 +26,9 @@ const DEPLOY_CREDENTIAL: Operation = Operation {
 };
 
 fn new_project(name: &str) -> Value {
-    json!({"name": name, "oidc": ["https://accounts.acme.example"]})
+    json!({"name": name, "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]})
 }
 
 async fn status(
@@ -60,7 +65,7 @@ async fn operation_answers_are_declared_in_postgres() {
         .await
         .unwrap()
         .unwrap();
-    let api = Served::start(platform_api(Platform::new(&database.app)))
+    let api = Served::start(platform_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
     let made: Value = api
@@ -81,11 +86,12 @@ async fn operation_answers_are_declared_in_postgres() {
             .unwrap()
             .starts_with("/invitations/")
     );
-    let unnamed = Some(new_project(""));
-    assert_eq!(
-        status(&api, &CREATE, &[], Some(&operator), unnamed).await,
-        400
-    );
+    let spaced =
+        json!({"name": "x", "oidc": [{"issuer": "https://a.example", "client_id": "a b"}]});
+    for invalid in [new_project(""), spaced] {
+        let refused = status(&api, &CREATE, &[], Some(&operator), Some(invalid)).await;
+        assert_eq!(refused, 400);
+    }
     let wrong = Some("3c9e1f70-2b4d-4e8a-a1c5-7d6f0e2b9a83");
     assert_eq!(
         status(&api, &CREATE, &[], wrong, Some(new_project("x"))).await,
@@ -131,7 +137,7 @@ async fn a_project_of_another_operator_is_not_found_in_postgres() {
     .execute(&database.admin)
     .await
     .unwrap();
-    let api = Served::start(platform_api(Platform::new(&database.app)))
+    let api = Served::start(platform_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
     let made: Value = api

@@ -87,7 +87,7 @@ fn the_answer_names_each_file_and_the_next_commands() {
         created(Path::new("."), &name, &files),
         "Created xor from the notes template:\n  xor/index.ts\n  xor/package.json\nNext:\n  \
          pnpm --dir xor install\n  xor login --operator <address>\n  \
-         xor projects create <name> --oidc <issuer>\n  xor deploy\n"
+         xor projects create <name> --oidc <issuer> --client-id <id>\n  xor deploy\n"
     );
     let elsewhere = created(Path::new("acme"), &name, &files);
     assert!(

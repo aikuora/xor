@@ -45,8 +45,13 @@ services:
     command: ["serve"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+      XOR_CONDUCTOR_VAULT_URL: http://vault:8080
+      XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
+    # Its key to vault, which stores each OIDC client secret it passes on sealed.
+    secrets: [conductor-key]
     depends_on:
       conductor-install: { condition: service_completed_successfully }
+      vault: { condition: service_started }
     ports:
       - "127.0.0.1::8080"
 
@@ -100,7 +105,7 @@ services:
       XOR_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
       XOR_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
       XOR_VAULT_CREDENTIALS: ${XOR_VAULT_CREDENTIALS:-}
-    # Both callers' keys, to know each by its own; conductor does not send its key yet.
+    # Both callers' keys, to know each by its own.
     secrets: [conductor-key, egress-key]
     volumes:
       - openbao-token:/run/openbao:ro

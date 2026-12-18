@@ -32,6 +32,8 @@ enum ServeError {
     Io(#[from] std::io::Error),
     #[error("the migrations failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("vault cannot be reached at its URL: {0}")]
+    Vault(#[from] link::ClientError),
 }
 
 /// Runs the embedded migrations as the role that owns the tables.
@@ -79,8 +81,9 @@ fn internal_api(platform: Platform) -> Router {
 
 /// Serves both APIs; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
+    let vault = tenancy::VaultApi::new(&config.vault_url, &config.vault_key)?;
     let pool = database::connect(&config.database_url).await?;
-    let platform = Platform::new(&pool);
+    let platform = Platform::new(&pool, vault);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TcpListener::bind(config.internal_address).await?;
     let public = axum::serve(public, platform_api(platform.clone()));

@@ -6,7 +6,7 @@ use std::time::Duration;
 use link::Link;
 
 use crate::deploy::{self, PlatformApi, Pnpm, Sleep};
-use crate::projects::{self, LocalFiles, NewProject, OperationApi};
+use crate::projects::{self, HpkeSealer, LocalFiles, NewProject, OperationApi, TerminalSecrets};
 use crate::session::{self, ConfigFolder, Session, SystemKeychain, TerminalPrompt};
 use crate::templates::{
     self, GitHubArchive, LocalFolder, Outcome, Pick, TemplateName, TerminalChoose,
@@ -83,23 +83,26 @@ fn signed_in(platform: Option<&str>) -> anyhow::Result<(Session, Link)> {
     Ok((session, link))
 }
 
+/// Creates a project trusting each issuer with the client id that follows it, given with their
+/// positions among the arguments.
 pub async fn create_project(
     name: &str,
-    oidc: &[String],
+    issuers: &[(usize, String)],
+    client_ids: &[(usize, String)],
     platform: Option<&str>,
 ) -> anyhow::Result<Done> {
-    let project = NewProject::parse(name, oidc)?;
+    let project = NewProject::parse(name, &projects::pair(issuers, client_ids)?)?;
     let (session, link) = signed_in(platform)?;
-    let made = projects::create(
-        &OperationApi::new(link),
-        &LocalFiles,
-        &session,
-        &project,
-        Path::new("xor"),
-    )
-    .await?;
+    let ports = projects::Ports {
+        operation: OperationApi::new(link),
+        files: LocalFiles,
+        secrets: TerminalSecrets,
+        sealer: HpkeSealer,
+    };
+    let made = projects::create(&ports, &session, &project, Path::new("xor")).await?;
     Ok(Done::success(format!(
         "Project {} created on {}; its id is in {}.\n\
+         Each provider's client secret is stored, sealed so only the platform's credential store opens it.\n\
          Its first tenant admin accepts this invitation, shown only now:\n  {}\n",
         made.id,
         session.address,
