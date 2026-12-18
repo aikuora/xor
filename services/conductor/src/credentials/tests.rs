@@ -58,7 +58,7 @@ async fn stored_anywhere(platform: &Platformed, text: &str) -> bool {
 }
 
 #[tokio::test]
-async fn a_credential_entered_never_appears_in_clear_in_any_answer_log_or_table_in_postgres() {
+async fn a_credential_entered_never_appears_in_clear_in_any_answer_or_table_in_postgres() {
     let platform = platformed().await;
     let session = platform.admin(ADMIN).await;
     let act = entering(&platform, &session, "notes").await;
@@ -254,6 +254,10 @@ async fn conductor_never_asks_vault_for_a_credential_in_postgres() {
     );
     assert_eq!(platform.vault.sent("PUT"), vec![entry.clone()]);
     assert_eq!(platform.vault.sent("DELETE"), vec![entry]);
+    assert!(
+        platform.vault.sent("POST").is_empty(),
+        "conductor asked to open a credential"
+    );
 }
 
 #[tokio::test]

@@ -162,6 +162,8 @@ pub async fn fake_vault(vault: Vault) -> String {
             "/v1/projects/{project}/credentials/{purpose}/{name}",
             put(store).delete(delete),
         )
+        // Any other request is remembered too, and answered as `vault` answers an unknown route.
+        .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(vault.clone(), remembered))
         .with_state(vault);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -103,3 +103,32 @@ async fn the_master_key_wraps_and_unwraps_a_private_key_in_openbao() {
     assert!(stranger.unwrap(&wrapped).await.is_err());
     assert!(stranger.wrap(&private).await.is_err());
 }
+
+fn get(path: &str) -> link::Outgoing<'_> {
+    link::Outgoing {
+        method: "GET",
+        path,
+        bearer: Some(ROOT_TOKEN),
+        body: None,
+    }
+}
+
+/// The master key is made as the local run makes it, with Transit's defaults, so it never leaves
+/// `OpenBao`: not exportable, and asking for it is refused even with the root token.
+#[tokio::test]
+async fn the_master_key_can_never_be_exported_in_openbao() {
+    let (_container, base) = openbao().await;
+    let client = link::Link::new(&base).unwrap();
+    let key = client
+        .send(get("/v1/transit/keys/xor-master"))
+        .await
+        .unwrap();
+    assert_eq!(key.status, 200);
+    let key: serde_json::Value = serde_json::from_slice(&key.body).unwrap();
+    assert_eq!(key["data"]["exportable"], false, "{key}");
+    for kind in ["encryption-key", "signing-key", "hmac-key"] {
+        let path = format!("/v1/transit/export/{kind}/xor-master");
+        let answer = client.send(get(&path)).await.unwrap();
+        assert!(answer.status >= 400, "{path}: {}", answer.status);
+    }
+}
