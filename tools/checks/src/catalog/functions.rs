@@ -55,7 +55,7 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
         .map_err(database_failed)?;
     let mut found: Vec<Finding> = definers
         .into_iter()
-        .filter(|name| *name != params.erasure_function)
+        .filter(|name| params.erasure_function.as_ref() != Some(name))
         .filter(|name| work.is_none_or(|work| *name != work.name))
         .map(|name| {
             finding(

@@ -1,11 +1,12 @@
 //! Every contract under `contracts/` is consistent: the folder keeps its layout, each `$ref`
-//! resolves inside its own document, each example of a schema conforms to it, and what is
-//! published accepts fields added later while what is internal refuses any it does not know.
+//! resolves inside its own document or a published JSON Schema beside it, each example of a schema
+//! conforms to it, and what is published accepts fields added later while what is internal refuses
+//! any it does not know.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use schema::{Schemas, contracts};
+use schema::{Schemas, contracts, references};
 use serde_json::Value;
 
 /// The folders of `contracts/`: what each release publishes, and what is never published.
@@ -30,19 +31,6 @@ fn documents() -> anyhow::Result<Vec<PathBuf>> {
         .into_iter()
         .filter(|path| path.to_string_lossy().ends_with(".openapi.json"))
         .collect())
-}
-
-fn references(value: &Value, found: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => {
-            if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-                found.push(reference.to_owned());
-            }
-            object.values().for_each(|inner| references(inner, found));
-        }
-        Value::Array(items) => items.iter().for_each(|inner| references(inner, found)),
-        _ => {}
-    }
 }
 
 fn read(path: &Path) -> anyhow::Result<Value> {
@@ -86,21 +74,30 @@ fn contracts_are_two_flat_folders_of_named_files() {
     }
 }
 
+/// Where a reference to another file may point: a published JSON Schema.
+const PUBLISHED_SCHEMA: (&str, &str) = ("../external/", ".schema.json");
+
 #[test]
-fn every_reference_resolves_inside_its_document() {
+fn every_reference_resolves_inside_its_document_or_a_published_schema() {
     for document in documents().unwrap() {
         let value = read(&document).unwrap();
-        let mut found = Vec::new();
-        references(&value, &mut found);
-        for reference in found {
-            let pointer = reference.strip_prefix('#').unwrap_or_else(|| {
-                panic!(
-                    "{}: {reference} points into another file",
+        for reference in references(&value) {
+            let (path, pointer) = reference.split_once('#').unwrap_or((&reference, ""));
+            let target = if path.is_empty() {
+                value.clone()
+            } else {
+                let (folder, format) = PUBLISHED_SCHEMA;
+                assert!(
+                    path.strip_prefix(folder)
+                        .and_then(|name| name.strip_suffix(format))
+                        .is_some_and(|name| !name.is_empty() && !name.contains('/')),
+                    "{}: {reference} points into a file that is not a published schema",
                     document.display()
-                )
-            });
+                );
+                read(&document.parent().unwrap().join(path)).unwrap()
+            };
             assert!(
-                value.pointer(pointer).is_some(),
+                target.pointer(pointer).is_some(),
                 "{}: {reference} does not resolve",
                 document.display()
             );
@@ -148,41 +145,43 @@ fn objects(value: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(serde_json::Map::values)
 }
 
-/// Every schema reached from `schema`, through `$ref` inside `document`, `properties`, `items`,
-/// `oneOf`, `anyOf` and `allOf`.
-fn reached(document: &Value, schema: &Value, found: &mut Vec<Value>) {
+/// Every schema reached from `schema`, through `$ref` inside `document` or into a published schema
+/// beside it in `folder`, `properties`, `items`, `oneOf`, `anyOf` and `allOf`.
+fn reached(folder: &Path, document: &Value, schema: &Value, found: &mut Vec<Value>) {
     if found.contains(schema) {
         return;
     }
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        // A reference that does not resolve fails `every_reference_resolves_inside_its_document`.
-        let target = document
-            .pointer(reference.trim_start_matches('#'))
-            .unwrap_or(&Value::Null);
-        return reached(document, target, found);
+        // A reference that does not resolve fails
+        // `every_reference_resolves_inside_its_document_or_a_published_schema`.
+        let (path, pointer) = reference.split_once('#').unwrap_or((reference, ""));
+        let other = (!path.is_empty()).then(|| read(&folder.join(path)).unwrap_or_default());
+        let document = other.as_ref().unwrap_or(document);
+        let target = document.pointer(pointer).unwrap_or(&Value::Null);
+        return reached(folder, document, target, found);
     }
     found.push(schema.clone());
     for property in objects(&schema["properties"]) {
-        reached(document, property, found);
+        reached(folder, document, property, found);
     }
     if let Some(items) = schema.get("items") {
-        reached(document, items, found);
+        reached(folder, document, items, found);
     }
     for keyword in ["oneOf", "anyOf", "allOf"] {
         for choice in schema[keyword].as_array().into_iter().flatten() {
-            reached(document, choice, found);
+            reached(folder, document, choice, found);
         }
     }
 }
 
-/// Every schema the document's answers reach.
-fn answers(document: &Value) -> Vec<Value> {
+/// Every schema the answers of the document in `folder` reach.
+fn answers(folder: &Path, document: &Value) -> Vec<Value> {
     let mut found = Vec::new();
     for operation in objects(&document["paths"]).flat_map(objects) {
         for content in
             objects(&operation["responses"]).flat_map(|response| objects(&response["content"]))
         {
-            reached(document, &content["schema"], &mut found);
+            reached(folder, document, &content["schema"], &mut found);
         }
     }
     found
@@ -197,11 +196,9 @@ fn published_answers_accept_unknown_fields() {
     let mut checked = 0;
     for document in documents().unwrap() {
         let value = read(&document).unwrap();
-        let published = document
-            .parent()
-            .is_some_and(|folder| folder.ends_with("external"));
-        if published {
-            for schema in answers(&value) {
+        let folder = document.parent().unwrap();
+        if folder.ends_with("external") {
+            for schema in answers(folder, &value) {
                 assert!(
                     !closed(&schema),
                     "{}: an answer refuses unknown fields: {schema}",
@@ -212,7 +209,7 @@ fn published_answers_accept_unknown_fields() {
         } else {
             let mut found = Vec::new();
             for schema in objects(&value["components"]["schemas"]) {
-                reached(&value, schema, &mut found);
+                reached(folder, &value, schema, &mut found);
             }
             for schema in found
                 .iter()

@@ -12,6 +12,12 @@ publish = false
 [workspace.dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
+# Sealed bytes in JSON and the bytes OpenBao's Transit API takes and gives, as unpadded base64url
+# and base64.
+base64 = "0.23.1"
+# HPKE seals and opens credentials, pinned exactly since its suite is part of the published sealed
+# format: only X25519, HKDF-SHA256 and AES-128-GCM, with the operating system's random source.
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "aes"] }
 link = { path = "crates/link" }
 # Contract tests only; without its default features it fetches no schema over the network or
 # from files.

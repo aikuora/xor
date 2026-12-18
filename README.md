@@ -22,8 +22,9 @@ Run every check, changed or not:
 moon run repo:check
 ```
 
-Start the governed chain on this machine (the four units, PostgreSQL and the end-to-end test's
-notes API, isolated per worktree), print its host ports, and remove it:
+Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
+service and the end-to-end test's notes API, isolated per worktree), print its host ports, and
+remove it:
 
 ```sh
 moon run local:up
@@ -43,7 +44,7 @@ moon run repo:format
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
-| Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
+| Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
 | Run the end-to-end tests of the governed write and of deploys, the examples included, in Docker | `moon run repo:e2e` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
@@ -58,7 +59,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 |---|---|---|
 | [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
-| [vault](services/vault/README.md) | `services/vault` | Gives `egress` the one credential a request's connector needs |
+| [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call or a code exchange needs |
 | [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it |
 | [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, whose only way out is their run's call |
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |

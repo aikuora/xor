@@ -1,0 +1,7 @@
+{
+  "migration_role": "xor_vault_migrator",
+  "application_role": "xor_vault",
+  "restricted_tables": {},
+  "project_setting": "xor.project_id",
+  "org_setting": "xor.org_id"
+}

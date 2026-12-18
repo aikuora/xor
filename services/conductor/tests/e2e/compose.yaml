@@ -1,5 +1,6 @@
 # The end-to-end fixture over the platform's compose.yaml: the notes API, the project's Grant for
-# `add_note`, the tool's component, and the `notes` connector with its key. The key comes from
+# `add_note`, the tool's component, and the `notes` connector with its key, configured in vault for
+# the fixture's project only. The key comes from
 # `deploy/local/run.sh`, which makes one per worktree and keeps it in target/local/. Compose reads
 # every path from the first file's folder, the repository's root.
 
@@ -30,7 +31,7 @@ services:
 
   vault:
     environment:
-      XOR_VAULT_CREDENTIALS: '{"notes": "${XOR_NOTES_KEY:-}"}'
+      XOR_VAULT_CREDENTIALS: '{"0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01": {"notes": "${XOR_NOTES_KEY:-}"}}'
 
   egress:
     environment:

@@ -8,7 +8,8 @@
 #   run.sh down     stops and removes everything, volumes included
 #
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set, and Docker
-# picks every published host port, so two worktrees never share a project or a port.
+# picks every published host port, so two worktrees never share a project or a port. Each project
+# has its own service keys, in target/local/<project>/, removed with it.
 set -eu
 cd "$(dirname "$0")/../.."
 root=$(pwd)
@@ -17,8 +18,10 @@ state=target/local
 e2e=services/conductor/tests/e2e
 e2e_project=0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01
 
+secrets=$state/$project
+
 compose() {
-  XOR_NOTES_KEY=$(cat "$state/notes-key" 2>/dev/null || true) \
+  XOR_NOTES_KEY=$(cat "$state/notes-key" 2>/dev/null || true) XOR_SECRETS_DIR="$root/$secrets" \
     docker compose -p "$project" -f compose.yaml -f "$e2e/compose.yaml" "$@"
 }
 
@@ -28,6 +31,19 @@ notes_key() {
   if [ ! -s "$state/notes-key" ]; then
     od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$state/notes-key"
   fi
+}
+
+# conductor's and egress's service keys, made once per Compose project. The containers' users
+# read them through Compose's secrets, which are bind mounts, so they are readable by all on
+# this machine, in a folder only this project uses.
+service_keys() {
+  mkdir -p "$secrets"
+  for caller in conductor egress; do
+    if [ ! -s "$secrets/$caller-key" ]; then
+      od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$secrets/$caller-key"
+      chmod 0644 "$secrets/$caller-key"
+    fi
+  done
 }
 
 # The end-to-end project's component, named after the project: the SDK, the project's bundle with
@@ -63,14 +79,15 @@ port() {
 case "${1:-}" in
   up)
     notes_key
+    service_keys
     build_tool
     prune
     compose up --build --detach --wait --wait-timeout 600
     # The operator's credential, printed by the install only at first start.
     compose logs --no-log-prefix conductor-install
-    # The migrations, the install and the seed have done their work; their stopped containers
-    # would only make the project look half up.
-    compose rm --force conductor-migrate conductor-install seed >/dev/null
+    # The migrations, the install, OpenBao's preparation and the seed have done their work; their
+    # stopped containers would only make the project look half up.
+    compose rm --force conductor-migrate conductor-install vault-migrate openbao-init seed >/dev/null
     ;;
   ports)
     platform=$(port conductor 8080)
@@ -80,6 +97,7 @@ case "${1:-}" in
     ;;
   down)
     compose down --volumes --remove-orphans
+    rm -rf "$secrets"
     ;;
   *)
     echo "usage: run.sh up|ports|down" >&2

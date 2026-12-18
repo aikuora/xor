@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
 use schema::{Operation, Served, committed};
@@ -32,6 +33,26 @@ fn its_documents_are_committed() {
     committed(SIGNED_REQUEST, &document).unwrap();
 }
 
+/// The service key egress sends `vault`.
+const VAULT_KEY: &str = "egress-key";
+
+/// `vault` gives the key only to egress's service key, for a connector's call.
+async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode, Json<Value>) {
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if bearer != Some(&format!("Bearer {VAULT_KEY}")) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
+    }
+    if asked["purpose"] != "connector" || asked["request"]["connector"] != "notes" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "not a call"})),
+        );
+    }
+    (StatusCode::OK, Json(json!({"secret": "a-key"})))
+}
+
 /// `conductor` records, `vault` gives a key and the notes API creates a note, all at one base URL.
 async fn fake() -> String {
     let routes = Router::new()
@@ -39,10 +60,7 @@ async fn fake() -> String {
             "/internal/v1/records",
             post(|| async { (StatusCode::CREATED, Json(json!({"entry_id": 1}))) }),
         )
-        .route(
-            "/v1/credentials",
-            post(|| async { Json(json!({"secret": "a-key"})) }),
-        )
+        .route("/v1/credentials", post(credential))
         .route(
             "/notes",
             post(|| async { (StatusCode::CREATED, "{\"id\":1}") }),
@@ -57,7 +75,7 @@ fn ports(conductor: &str, others: &str) -> EgressPorts {
     let connectors = BTreeMap::from([("notes".to_owned(), others.to_owned())]);
     Ports {
         recorder: ConductorRecorder::new(conductor).unwrap(),
-        credentials: VaultCredentials::new(others).unwrap(),
+        credentials: VaultCredentials::new(others, VAULT_KEY).unwrap(),
         external: Connectors::new(&connectors).unwrap(),
     }
 }

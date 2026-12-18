@@ -140,10 +140,11 @@ tasks:
     inputs: ['examples/*/xor/package.json', '@group(checks)']
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
-  # units' tests in PostgreSQL, named `..._in_postgres`, need containers and run apart. The
+  # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
+  # containers and run apart. The
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
-    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres)'"
+    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
@@ -192,7 +193,7 @@ tasks:
 
   # Line coverage of every test, measured nightly.
   coverage:
-    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres)'"
+    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'tools/checks/tests/**/*']
     options:
       runInCI: false
@@ -219,11 +220,11 @@ tasks:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
 
-  # The units' tests against their own migrations in PostgreSQL containers.
+  # The units' tests against their own migrations in PostgreSQL containers, and against OpenBao.
   integration:
     script: |
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
-      sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres)'
+      sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres) or test(~in_openbao)'
     inputs: ['@group(rust)', 'services/*/migrations/**/*', 'services/*/database/**/*']
 
   # The governed write and a deploy end to end, each in Docker under a Compose project of its own:

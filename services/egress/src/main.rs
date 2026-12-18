@@ -25,7 +25,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::read(&::config::environment())?;
     let ports = calls::Ports {
         recorder: ConductorRecorder::new(&config.conductor_url)?,
-        credentials: VaultCredentials::new(&config.vault_url)?,
+        credentials: VaultCredentials::new(&config.vault_url, &config.vault_key)?,
         external: Connectors::new(&config.connectors)?,
     };
     let listener = TcpListener::bind(config.address).await?;

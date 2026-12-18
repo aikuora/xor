@@ -17,21 +17,35 @@ pub struct Params {
     /// The role the unit's application connects with.
     pub application_role: String,
     /// The only role allowed to delete record entries, and only once their retention expires.
-    pub retention_role: String,
+    /// This and the next three are given only by a unit that keeps the action record, all four
+    /// together.
+    #[serde(default)]
+    pub retention_role: Option<String>,
     /// Tables without `project_id`, each readable by a single role.
     pub restricted_tables: BTreeMap<String, String>,
     /// How long a record entry is kept, as a PostgreSQL interval.
-    pub retention_period: String,
+    #[serde(default)]
+    pub retention_period: Option<String>,
     /// The column of `record_entry` that holds when the entry was written.
-    pub entry_time_column: String,
+    #[serde(default)]
+    pub entry_time_column: Option<String>,
     /// The function that erases a person's personal data and content from the record.
-    pub erasure_function: String,
+    #[serde(default)]
+    pub erasure_function: Option<String>,
     /// The settings the row-level security policies read the current project and organization from.
     pub project_setting: String,
     pub org_setting: String,
     /// The function that tells which projects have work waiting, when the unit has one.
     #[serde(default)]
     pub work_function: Option<WorkFunction>,
+}
+
+/// What the check needs to know about a unit's action record.
+pub struct Record<'a> {
+    pub retention_role: &'a str,
+    pub retention_period: &'a str,
+    pub entry_time_column: &'a str,
+    pub erasure_function: &'a str,
 }
 
 /// A function that runs with its owner's rights across every project, so it must stay narrow:
@@ -56,15 +70,32 @@ impl Params {
         Ok(params)
     }
 
+    /// The action record's parameters, when the unit keeps one.
+    pub fn record(&self) -> Option<Record<'_>> {
+        Some(Record {
+            retention_role: self.retention_role.as_deref()?,
+            retention_period: self.retention_period.as_deref()?,
+            entry_time_column: self.entry_time_column.as_deref()?,
+            erasure_function: self.erasure_function.as_deref()?,
+        })
+    }
+
     /// Names are written into SQL, so each must be a plain identifier.
     fn validate(&self) -> Result<(), String> {
-        let identifiers = [
-            &self.migration_role,
-            &self.application_role,
+        let record = [
             &self.retention_role,
+            &self.retention_period,
             &self.entry_time_column,
             &self.erasure_function,
         ];
+        if record.iter().any(|value| value.is_some()) && self.record().is_none() {
+            return Err("the record's four parameters come together or not at all".to_owned());
+        }
+        let identifiers = [&self.migration_role, &self.application_role]
+            .into_iter()
+            .chain(&self.retention_role)
+            .chain(&self.entry_time_column)
+            .chain(&self.erasure_function);
         let restricted = self
             .restricted_tables
             .iter()
@@ -75,7 +106,6 @@ impl Params {
                 .chain(&function.columns)
         });
         if let Some(name) = identifiers
-            .into_iter()
             .chain(restricted)
             .chain(work)
             .find(|name| !is_identifier(name))
@@ -103,16 +133,13 @@ impl Params {
 
     /// Every role the migrations may grant to, each once.
     pub fn roles(&self) -> Vec<&str> {
-        let mut roles: Vec<&str> = [
-            &self.migration_role,
-            &self.application_role,
-            &self.retention_role,
-        ]
-        .into_iter()
-        .chain(self.restricted_tables.values())
-        .chain(self.work_function.iter().map(|function| &function.owner))
-        .map(String::as_str)
-        .collect();
+        let mut roles: Vec<&str> = [&self.migration_role, &self.application_role]
+            .into_iter()
+            .chain(&self.retention_role)
+            .chain(self.restricted_tables.values())
+            .chain(self.work_function.iter().map(|function| &function.owner))
+            .map(String::as_str)
+            .collect();
         roles.sort_unstable();
         roles.dedup();
         roles
@@ -133,5 +160,49 @@ fn invalid(path: &Path, detail: &str) -> CheckError {
     CheckError::InvalidConfig {
         path: path.display().to_string(),
         detail: detail.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::Params;
+
+    fn parsed(extra: &serde_json::Value) -> Result<Params, String> {
+        let mut text = json!({
+            "migration_role": "xor_migrator",
+            "application_role": "xor_app",
+            "restricted_tables": {},
+            "project_setting": "xor.project_id",
+            "org_setting": "xor.org_id"
+        });
+        text.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let params: Params = serde_json::from_value(text).map_err(|error| error.to_string())?;
+        params.validate().map(|()| params)
+    }
+
+    #[test]
+    fn a_unit_without_a_record_gives_none_of_its_parameters() {
+        let params = parsed(&json!({})).unwrap();
+        assert!(params.record().is_none());
+        assert_eq!(params.roles(), ["xor_app", "xor_migrator"]);
+    }
+
+    #[test]
+    fn the_record_parameters_come_together() {
+        let record = json!({
+            "retention_role": "xor_retention",
+            "retention_period": "1 year",
+            "entry_time_column": "recorded_at",
+            "erasure_function": "erase_record_content"
+        });
+        let params = parsed(&record).unwrap();
+        assert_eq!(params.record().unwrap().retention_role, "xor_retention");
+        assert!(params.roles().contains(&"xor_retention"));
+        let partial = json!({"retention_role": "xor_retention"});
+        assert!(parsed(&partial).is_err());
     }
 }

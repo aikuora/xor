@@ -1,8 +1,9 @@
 //! Test support for the contracts of `contracts/`: validates JSON values against their schemas with
 //! jsonschema, as JSON Schema Draft 2020-12, the dialect of `OpenAPI` 3.1, formats included; checks
 //! that a generated document is the committed one and that a unit's answers are declared; and
-//! serves a unit's router for those checks. A document holds every schema it uses, so a `$ref` to
-//! another file does not resolve.
+//! serves a unit's router for those checks. A document holds every schema it uses, but for the
+//! published JSON Schemas it names by a `$ref` to their file, such as
+//! `../external/sealed.schema.json`, which resolve as they do on disk.
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,8 +22,9 @@ mod tests;
 pub use documents::{committed, declared};
 pub use served::{Operation, Served};
 
-/// The name a document takes while it is validated.
-const DOCUMENT: &str = "urn:contract";
+/// Where every document is while it is validated: `file:///contracts/<folder>/<file>`, so a
+/// reference to a file beside it resolves to the file it names on disk.
+const BASE: &str = "file:///contracts";
 /// The digits of a percent-encoded byte.
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
@@ -102,10 +104,10 @@ impl Schemas {
             SchemaError::Invalid(format!("{}{pointer}: {error}", file.display()))
         };
         let registry = Registry::new()
-            .add(DOCUMENT, self.document(file)?.clone())
+            .extend(self.resources(file)?)
             .and_then(jsonschema::RegistryBuilder::prepare)
             .map_err(|error| invalid(&error))?;
-        let reference = json!({"$ref": format!("{DOCUMENT}{}", fragment(pointer))});
+        let reference = json!({"$ref": format!("{}{}", uri(file), fragment(pointer))});
         let validator = jsonschema::draft202012::options()
             .with_registry(&registry)
             .should_validate_formats(true)
@@ -130,6 +132,22 @@ impl Schemas {
             .ok_or_else(|| SchemaError::Unresolved(format!("{}{pointer}", file.display())))
     }
 
+    /// `file` and every file its references name, each by its URI.
+    fn resources(&mut self, file: &Path) -> Result<Vec<(String, Value)>, SchemaError> {
+        let document = self.document(file)?.clone();
+        let folder = file.parent().unwrap_or(Path::new(""));
+        let mut found = Vec::new();
+        for reference in references(&document) {
+            let path = reference.split('#').next().unwrap_or_default();
+            if !path.is_empty() {
+                let named = folder.join(path);
+                found.push((uri(&named), self.document(&named)?.clone()));
+            }
+        }
+        found.push((uri(file), document));
+        Ok(found)
+    }
+
     fn document(&mut self, file: &Path) -> Result<&Value, SchemaError> {
         let key = file.to_path_buf();
         if !self.documents.contains_key(&key) {
@@ -148,6 +166,36 @@ impl Schemas {
             .get(&key)
             .ok_or_else(|| SchemaError::Unresolved(file.display().to_string()))
     }
+}
+
+/// Every `$ref` in `value`, as written.
+#[must_use]
+pub fn references(value: &Value) -> Vec<String> {
+    let mut found = Vec::new();
+    collect(value, &mut found);
+    found
+}
+
+fn collect(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => {
+            if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+                found.push(reference.to_owned());
+            }
+            object.values().for_each(|inner| collect(inner, found));
+        }
+        Value::Array(items) => items.iter().for_each(|inner| collect(inner, found)),
+        _ => {}
+    }
+}
+
+/// The URI of the document at `file` while it is validated: its folder and its name below `BASE`.
+fn uri(file: &Path) -> String {
+    let name = |path: Option<&Path>| {
+        path.and_then(Path::file_name)
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    };
+    format!("{BASE}/{}/{}", name(file.parent()), name(Some(file)))
 }
 
 /// `pointer`, a JSON pointer after `#`, as a URI fragment: every character a fragment may not hold

@@ -6,9 +6,15 @@
 //! the format every id shares.
 
 mod builds;
+mod credentials;
+mod sealed;
 
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
+};
+pub use credentials::{Credential, CredentialRequest, ISSUER_MAX_CHARS, ProjectKey};
+pub use sealed::{
+    Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,7 +45,7 @@ fn outcomes() -> Object {
 }
 
 /// The request every example shares: the notes connector's one endpoint.
-fn request_example() -> Value {
+pub(crate) fn request_example() -> Value {
     serde_json::json!({
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
@@ -108,26 +114,6 @@ pub struct Error {
 pub struct Recorded {
     #[schema(minimum = 1)]
     pub entry_id: i64,
-}
-
-/// What `egress` asks `vault` for: the credential of the request's connector.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!({
-    "request": request_example()
-})))]
-pub struct CredentialRequest {
-    pub request: Request,
-}
-
-/// A connector's credential.
-// It never derives `Debug`, so it cannot be printed whole.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!({"secret": "example-credential"})))]
-pub struct Credential {
-    #[schema(min_length = 1)]
-    pub secret: String,
 }
 
 /// One run handed out to `sandbox`, with the request for its one exact call.
@@ -204,6 +190,7 @@ mod tests {
         declares_its_examples::<Recorded>();
         declares_its_examples::<CredentialRequest>();
         declares_its_examples::<Credential>();
+        declares_its_examples::<ProjectKey>();
         declares_its_examples::<Work>();
         declares_its_examples::<RunResult>();
         declares_its_examples::<Build>();
@@ -227,6 +214,37 @@ mod tests {
             limit(BuildResult::schema(), "refusal"),
             as_u64(REFUSAL_MAX_CHARS)
         );
+        let request = serde_json::to_value(CredentialRequest::schema()).unwrap();
+        let issuer = request["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|variant| variant["properties"]["issuer"]["maxLength"].as_u64());
+        assert_eq!(issuer, as_u64(ISSUER_MAX_CHARS));
+    }
+
+    #[test]
+    fn a_credential_request_names_its_purpose_and_refuses_unknown_fields() {
+        let connector = serde_json::json!({"purpose": "connector", "request": request_example()});
+        assert!(matches!(
+            serde_json::from_value(connector.clone()).unwrap(),
+            CredentialRequest::Connector { .. }
+        ));
+        for refused in [
+            serde_json::json!({"request": request_example()}),
+            serde_json::json!({"purpose": "model", "request": request_example()}),
+            serde_json::json!({"purpose": "oidc-client", "request": request_example()}),
+            {
+                let mut surprise = connector;
+                surprise["surprise"] = true.into();
+                surprise
+            },
+        ] {
+            assert!(
+                serde_json::from_value::<CredentialRequest>(refused.clone()).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -240,6 +258,7 @@ mod tests {
         let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
         round_trip::<Credential>(credential, "Credential").unwrap();
+        round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
     }

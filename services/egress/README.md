@@ -9,7 +9,8 @@ write.
 ## How it works
 
 `egress` listens on `XOR_EGRESS_ADDRESS` (`0.0.0.0:8080` by default). It reaches `conductor`'s
-internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_URL`, and each
+internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_URL` with the service
+key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential, and each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs; it refuses to start when any is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
@@ -39,7 +40,8 @@ be asked, nothing is sent. A `Secret` never prints itself in a debug form. Inter
 Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
 contract: `{request, body}` answers `200 {status, body}` or `502 {error}` when nothing was sent.
 Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
-[credential](../../contracts/internal/credential.openapi.json) APIs. The request is not signed yet,
+[credential](../../contracts/internal/credential.openapi.json) APIs; it asks `vault` with
+`purpose: "connector"`. The request is not signed yet,
 so `egress` does not check who issued it.
 
 The module `api` builds the signed-request document from that route's own declaration (utoipa and

@@ -16,7 +16,7 @@ what its row says.
 | `lint-config` | lint configuration below the root, or a crate that does not inherit the workspace's lints |
 | `complexity` | a function with a cyclomatic complexity over 10 (lizard) |
 | `duplication` | a duplicated block over 50 tokens (jscpd) |
-| `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed, or a function with its owner's rights other than the erasure function and a work function that returns only project ids, read by a role that sees only the columns it names, and called only by the application role |
+| `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed (in a unit whose catalog names its record), or a function with its owner's rights other than the erasure function and a work function that returns only project ids, read by a role that sees only the columns it names, and called only by the application role |
 | `layers` | in a module of a unit or of `cli`, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
 | `published` | an example in `examples/` without a version of its own, or whose range of `@aikuora/xor` no published version satisfies, as the registry answers |
 | `osv` | a known vulnerability in a lockfile |
@@ -35,10 +35,10 @@ GitHub Actions runs the same moon tasks, at four moments:
 
 | When | Workflow | What runs | What it holds back |
 |---|---|---|---|
-| Every push to a pull request | `pull-request.yml` | `moon ci` over what the change affects: every check above but `catalog`, plus `test` and `sdk-test`; `catalog` and the units' tests in PostgreSQL, in containers, only when the change affects them. No end-to-end test | The pull request: its four jobs must pass before it enters `main` |
+| Every push to a pull request | `pull-request.yml` | `moon ci` over what the change affects: every check above but `catalog`, plus `test` and `sdk-test`; `catalog` and the units' tests in PostgreSQL or OpenBao, in containers, only when the change affects them. No end-to-end test | The pull request: its four jobs must pass before it enters `main` |
 | Every pull request, when opened, pushed to or its title edited | `pull-request-title.yml` | `committed` over the subject the squash will write on `main`: the title followed by ` (#N)` | The pull request, like the four jobs above |
 | Every push to `main` | `main.yml` | Saves the build cache, runs the end-to-end test (`e2e`), and lets release-please update its release pull request and, once that pull request merges, tag each component and draft its Release | Nothing: the change is already on `main`, and a failure shows on its commit |
-| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
+| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
 | A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end test included | The publication: the only place where the end-to-end test blocks anything |
 
 The pre-commit hook formats the staged Rust and TypeScript files, runs the checks the staged files affect and scans

@@ -25,6 +25,7 @@ CMD ["serve"]
 FROM runtime AS vault
 COPY --from=build /out/vault /usr/local/bin/vault
 ENTRYPOINT ["vault"]
+CMD ["serve"]
 
 FROM runtime AS egress
 COPY --from=build /out/egress /usr/local/bin/egress
