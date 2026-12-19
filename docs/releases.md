@@ -17,16 +17,19 @@ component of this repository released so far.
 The tags start the workflow because release-please pushes them with the App's token: a tag pushed
 with a workflow's own `GITHUB_TOKEN` would start no workflow. Each tag is its own push, so when one
 merge tags several components, each tag starts its own run, which runs the whole suite and
-publishes only the component its tag names. Runs of the same tag wait for each other and are never
-cancelled, and npm refuses a version that is already published, so no version is published twice.
+publishes only the component its tag names. Runs of the same tag never overlap and a run in
+progress is never cancelled, and npm refuses a version that is already published, so no version is
+published twice. `sdk` also checks that the tag's draft Release exists before it publishes anything.
 
 If the suite fails, nothing is published and the Release stays a draft; the fix ships as the next
 version.
 
 A component released later adds its tag pattern to the `tags` of `release.yml` and its own publish
 job, which runs only after `suite` and only on its own tag. The CLI's cargo-dist jobs are such a
-job: they upload its binaries to the draft Release release-please created, and dist generates no
-workflow of its own, which would be a second trigger, and creates no Release.
+job: they upload its binaries to the draft Release release-please created, and dist creates no
+Release (`create-release = false`). dist's `ci` setting stays unset, so it generates no workflow of
+its own: that workflow would also be named `release.yml`, replacing this one and the trusted
+publisher's match, and would be a second trigger on the tags.
 
 ## Versions and the changelog
 
