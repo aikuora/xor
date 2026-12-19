@@ -5,8 +5,9 @@
 # its tag names. It runs the whole suite, and only if every check and test passes does it publish
 # that component and its draft Release. A failure publishes nothing, and its draft Release stays a
 # draft. The TypeScript SDK is the one component released so far. A component released later adds
-# its tag below and its publish job after `suite`; the CLI's cargo-dist jobs upload its binaries
-# to its draft Release, and dist adds no workflow or Release of its own.
+# its tag below and its publish job after `suite`. The CLI's cargo-dist jobs are written here and
+# upload its binaries to its draft Release: dist's `ci` stays unset, since the workflow it would
+# generate is also named release.yml and would replace this one, and it creates no Release.
 name: release
 
 on:
@@ -17,8 +18,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time for each tag, never cancelled, so two runs never publish the same version at
-# once, and npm refuses a version already published.
+# Runs of the same tag never overlap and a run in progress is never cancelled, so two runs never
+# publish the same version at once, and npm refuses a version already published.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -83,6 +84,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @aikuora/xor
       # The version published is the one release-please tagged, or nothing is.
       - run: test "sdk-typescript-v$(node -p "require('./sdk/typescript/package.json').version")" = "$TAG"
+      # The tag's draft Release must exist before anything is published, so a release-please run
+      # that pushed the tag but never drafted its Release publishes nothing.
+      - run: test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+        env:
+          GH_TOKEN: ${{ github.token }}
       # prepublishOnly builds dist/ first.
       - run: npm publish --access public --provenance
         working-directory: sdk/typescript
