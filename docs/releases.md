@@ -1,25 +1,32 @@
 # How is the TypeScript SDK released?
 
 `@aikuora/xor`, the SDK in `sdk/typescript`, is released by release-please and published to npm by
-the `release` workflow, which a maintainer starts by hand. The repository holds no npm token: npm
-trusts that workflow, and every version it publishes carries npm provenance that ties it to the run
-that built it. It is the only component of this repository released so far.
+the `release` workflow, which the SDK's release tag starts on its own: merging the release pull
+request is the only step. The repository holds no npm token: npm trusts that workflow, and every
+version it publishes carries npm provenance that ties it to the run that built it. It is the only
+component of this repository released so far.
 
 ## From a merged change to a published version
 
 | Step | Who | What happens |
 |---|---|---|
 | A pull request touching `sdk/typescript` merges into `main` | A maintainer | The `release-please` job of `main.yml`, acting as a GitHub App, opens or updates the one release pull request, `chore: release main`, with the SDK's next version in `package.json` and its entry in `sdk/typescript/CHANGELOG.md`. The App's token makes the pull request's CI run |
-| The release pull request merges | A maintainer | release-please tags the commit `sdk-typescript-v<version>` and creates its GitHub Release as a draft. Nothing is published, since no workflow runs on a tag or a Release |
-| The `release` workflow runs | A maintainer starts it from that tag | `suite` stops at once if the commit carries no `sdk-typescript-v*` tag, then runs every check and test, the containers' and end-to-end tests included; only if it passes, `sdk` checks that `package.json` holds the tag's version, runs `npm publish` with npm's trusted publishing and provenance, and publishes the draft Release |
+| The release pull request merges | A maintainer | release-please, acting as the same App, tags the commit `sdk-typescript-v<version>` and creates its GitHub Release as a draft. Nothing is published yet |
+| The `release` workflow runs | The tag push starts it, once for each tag | `suite` runs every check and test, the containers' and end-to-end tests included; only if it passes, `sdk` checks that `package.json` holds the tag's version, runs `npm publish` with npm's trusted publishing and provenance, and publishes the draft Release |
+
+The tags start the workflow because release-please pushes them with the App's token: a tag pushed
+with a workflow's own `GITHUB_TOKEN` would start no workflow. Each tag is its own push, so when one
+merge tags several components, each tag starts its own run, which runs the whole suite and
+publishes only the component its tag names. Runs of the same tag wait for each other and are never
+cancelled, and npm refuses a version that is already published, so no version is published twice.
 
 If the suite fails, nothing is published and the Release stays a draft; the fix ships as the next
-version. To find out before a release whether the suite passes on its runner, a maintainer starts
-the `release` workflow from a branch instead of a tag: the same suite runs, and `sdk` is skipped.
+version.
 
-```sh
-gh workflow run release.yml --repo aikuora/xor --ref main
-```
+A component released later adds its tag pattern to the `tags` of `release.yml` and its own publish
+job, which runs only after `suite` and only on its own tag. The CLI's cargo-dist jobs are such a
+job: they upload its binaries to the draft Release release-please created, and dist generates no
+workflow of its own, which would be a second trigger, and creates no Release.
 
 ## Versions and the changelog
 

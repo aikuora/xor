@@ -39,7 +39,7 @@ GitHub Actions runs the same moon tasks, at four moments:
 | Every pull request, when opened, pushed to or its title edited | `pull-request-title.yml` | `committed` over the subject the squash will write on `main`: the title followed by ` (#N)` | The pull request, like the four jobs above |
 | Every push to `main` | `main.yml` | Saves the build cache, runs the end-to-end test (`e2e`), and lets release-please update its release pull request | Nothing: the change is already on `main`, and a failure shows on its commit |
 | Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
-| A release, started by hand from a release tag, or from a branch to rehearse one | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end test included | The publication: the only place where the end-to-end test blocks anything; a rehearsal publishes nothing |
+| A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end test included | The publication: the only place where the end-to-end test blocks anything |
 
 The pre-commit hook formats the staged Rust and TypeScript files, runs the checks the staged files affect and scans
 them for secrets; the commit-msg hook validates the message with `committed.toml`.
