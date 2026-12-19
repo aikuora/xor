@@ -1,7 +1,8 @@
-//! The platform API's route for `console` about deploys: the version that waits for a project
-//! admin, with the changes it makes to what was approved. Every text a builder deployed, such as a
-//! tool's description, comes back as a JSON string, data the console shows as text and never reads
-//! as markup or instructions.
+//! The platform API's routes for `console` about deploys: the version that waits for a project
+//! admin, with the changes it makes to what was approved, and the project's versions, each with the
+//! changes it waited on and who approved them. Every text a builder deployed, such as a tool's
+//! description, comes back as a JSON string, data the console shows as text and never reads as
+//! markup or instructions.
 
 use axum::Json;
 use axum::extract::State;
@@ -12,10 +13,11 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::http::{PlatformError, internal, platform_error};
-use crate::identity::ProjectAdmin;
+use crate::identity::{self, ApprovalMade, ProjectAdmin};
 use crate::platform::Platform;
 
-use super::super::application::{WaitingView, waiting_changes};
+use super::super::application::{Listed, WaitingView, versions, waiting_changes};
+use super::http::version_states;
 use super::wire::ChangeBody;
 
 /// A tool of the version as the builder deployed it.
@@ -75,8 +77,104 @@ impl From<WaitingView> for WaitingBody {
     }
 }
 
+/// One version of the project: whether it builds, runs or was refused and why, when it was
+/// deployed, the changes it waited on for a project admin as its deploy reported them, and who
+/// approved them and when, `null` while no one has.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DeployedVersion, examples(json!({
+    "version_id": "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8",
+    "version": 1,
+    "state": "active",
+    "refusal": null,
+    "deployed_at": "2026-12-18T09:30:00Z",
+    "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}],
+    "approved_by": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+    "approved_at": "2026-12-18T09:46:00Z"
+})))]
+pub struct DeployedVersionBody {
+    #[schema(format = "uuid")]
+    pub version_id: String,
+    #[schema(minimum = 1)]
+    pub version: u32,
+    #[schema(schema_with = version_states)]
+    pub state: String,
+    /// Why the version was refused, in the platform's words; `null` unless it was.
+    #[schema(required = true)]
+    pub refusal: Option<String>,
+    #[schema(format = "date-time")]
+    pub deployed_at: String,
+    /// What the version waited on for a project admin when it was deployed; empty when nothing.
+    pub changes: Vec<ChangeBody>,
+    /// The person who approved the version's changes.
+    #[schema(required = true, format = "uuid")]
+    pub approved_by: Option<String>,
+    #[schema(required = true, format = "date-time")]
+    pub approved_at: Option<String>,
+}
+
+/// The project's newest versions, newest first.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DeployedVersions, examples(json!({"versions": []})))]
+pub struct DeployedVersionsBody {
+    pub versions: Vec<DeployedVersionBody>,
+}
+
+impl DeployedVersionBody {
+    /// `listed`, with the first approval of its changes among `approvals`.
+    fn new(listed: Listed, approvals: &[ApprovalMade]) -> Self {
+        let approval = approvals
+            .iter()
+            .find(|approval| approval.version == listed.version);
+        Self {
+            version_id: listed.version.to_string(),
+            version: listed.number,
+            state: listed.state.as_str().to_owned(),
+            refusal: listed.refusal,
+            deployed_at: listed.deployed_at,
+            changes: listed.changes.into_iter().map(ChangeBody::from).collect(),
+            approved_by: approval.map(|approval| approval.by.to_string()),
+            approved_at: approval.map(|approval| approval.at.clone()),
+        }
+    }
+}
+
 pub fn router() -> OpenApiRouter<Platform> {
-    OpenApiRouter::new().routes(routes!(waiting_handler))
+    OpenApiRouter::new()
+        .routes(routes!(waiting_handler))
+        .routes(routes!(versions_handler))
+}
+
+/// The project's versions, newest first: what each waited on and who approved it.
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/deployed-versions",
+    operation_id = "listVersions",
+    security(("session" = [])),
+    params(("project_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The project's newest versions, at most 100.", body = DeployedVersionsBody),
+        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+    ),
+)]
+async fn versions_handler(
+    State(platform): State<Platform>,
+    ProjectAdmin(admin): ProjectAdmin,
+) -> Response {
+    let project = &admin.project;
+    let (Ok(listed), Ok(approvals)) = (
+        versions(&platform.deploys, project).await,
+        identity::approvals(&platform.identity, project).await,
+    ) else {
+        return internal();
+    };
+    Json(DeployedVersionsBody {
+        versions: listed
+            .into_iter()
+            .map(|listed| DeployedVersionBody::new(listed, &approvals))
+            .collect(),
+    })
+    .into_response()
 }
 
 /// The version that waits for a project admin, and its changes.
@@ -109,11 +207,14 @@ async fn waiting_handler(
 mod tests {
     use crate::http::contract::round_trips;
 
-    use super::{ToolBody, WaitingBody};
+    use super::{DeployedVersionBody, DeployedVersionsBody, ToolBody, WaitingBody};
 
     #[test]
     fn its_bodies_match_the_platform_contract() {
-        round_trips::<WaitingBody>("external/platform.openapi.json", "WaitingChanges");
-        round_trips::<ToolBody>("external/platform.openapi.json", "DeployedTool");
+        const PLATFORM: &str = "external/platform.openapi.json";
+        round_trips::<WaitingBody>(PLATFORM, "WaitingChanges");
+        round_trips::<ToolBody>(PLATFORM, "DeployedTool");
+        round_trips::<DeployedVersionBody>(PLATFORM, "DeployedVersion");
+        round_trips::<DeployedVersionsBody>(PLATFORM, "DeployedVersions");
     }
 }

@@ -1,0 +1,18 @@
+/* console's look: Tailwind's utilities for its layout, with `@aikuora/ui`'s theme mapped into them,
+   the package's components and Aikuora's theme. Every look comes from the package. */
+@import "tailwindcss" source(none);
+@import "@aikuora/ui/theme.css";
+@import "@aikuora/ui/styles.css";
+@import "@aikuora/ui/themes/aikuora.css";
+
+@source "./";
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}

@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::identity::tests::governed::{
-    ADMIN, CHANGES, CONNECTORS, GRANTS, REVOCATION, REVOKE_GRANT, governed, notes,
+    ADMIN, CHANGES, CONNECTORS, GRANTS, REVOCATION, REVOKE_GRANT, VERSIONS, governed, notes,
 };
 use crate::identity::tests::{Call, platformed};
 use crate::platform::testing::ORIGIN;
@@ -90,6 +90,39 @@ async fn approvals_of_unchanged_parts_carry_over_in_postgres() {
         (json!(true), json!("api2.notes.example"))
     );
     assert_eq!(platform.tool_call("add_note").await.status, 202);
+}
+
+#[tokio::test]
+async fn each_version_is_listed_with_what_it_waited_on_and_who_approved_it_in_postgres() {
+    let (platform, session) = governed().await;
+    platform
+        .deploy(&notes(NOTES, "Adds a note, now in other words."))
+        .await;
+    let answer = platform
+        .read(&session, VERSIONS, &[&platform.project])
+        .await;
+    assert_eq!(answer.status, 200);
+    let versions = answer.json()["versions"].as_array().unwrap().clone();
+    assert_eq!(versions.len(), 2);
+    let (newest, first) = (&versions[0], &versions[1]);
+    assert_eq!(
+        (newest["version"].clone(), first["version"].clone()),
+        (json!(2), json!(1))
+    );
+    assert_eq!(newest["state"], "active");
+    assert_eq!(newest["changes"], json!([]));
+    assert_eq!(newest["approved_by"], Value::Null);
+    assert_eq!(first["changes"].as_array().unwrap().len(), 3);
+    let (person, version): (String, String) = sqlx::query_as(
+        "SELECT person_id::text, version_id::text FROM act WHERE kind = 'approve_changes'",
+    )
+    .fetch_one(&platform.database.admin)
+    .await
+    .unwrap();
+    assert_eq!(first["version_id"], version.as_str());
+    assert_eq!(first["approved_by"], person.as_str());
+    assert!(first["approved_at"].as_str().unwrap().ends_with('Z'));
+    assert!(first["deployed_at"].as_str().unwrap() <= first["approved_at"].as_str().unwrap());
 }
 
 #[tokio::test]
@@ -246,6 +279,7 @@ async fn someone_no_longer_a_project_admin_is_refused_on_every_governance_route_
         (CHANGES, vec![project.as_str()]),
         (GRANTS, vec![project.as_str()]),
         (CONNECTORS, vec![project.as_str()]),
+        (VERSIONS, vec![project.as_str()]),
         (REVOCATION, vec![project.as_str(), grant.as_str()]),
     ];
     for (path, values) in &reads {

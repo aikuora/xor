@@ -56,6 +56,15 @@ pub struct Tokens {
     pub access_token: Option<String>,
 }
 
+/// A version's changes a project admin approved: the version, the person who approved them, and
+/// when, in RFC 3339 in UTC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalMade {
+    pub version: VersionId,
+    pub by: PersonId,
+    pub at: String,
+}
+
 /// An act just asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAct {
@@ -139,6 +148,12 @@ pub trait IdentityStore: Sync {
         session: &Session,
         act: &Act,
     ) -> impl Future<Output = Result<NewAct, StoreError>> + Send;
+
+    /// Every approval of a version's changes performed in `project`, oldest first.
+    fn approvals(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<ApprovalMade>, StoreError>> + Send;
 
     /// The act `act` of `session`, held until the claim ends; `None` for another session's.
     fn act(

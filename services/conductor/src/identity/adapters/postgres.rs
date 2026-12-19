@@ -10,7 +10,7 @@ use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId}
 
 use super::super::domain::{Act, ActKind, ActState, Cookie, Purpose, Target};
 use super::super::ports::{
-    ActClaim, IdentityStore, NewAct, NewSignIn, Person, Session, SignIn, Tokens,
+    ActClaim, ApprovalMade, IdentityStore, NewAct, NewSignIn, Person, Session, SignIn, Tokens,
 };
 
 /// An unexpired session's columns, then its person's, with its expiry in RFC 3339, found by the
@@ -348,6 +348,23 @@ impl IdentityStore for PgIdentity {
             act: act.clone(),
             ticket,
         })
+    }
+
+    async fn approvals(&self, project: &ProjectId) -> Result<Vec<ApprovalMade>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT version_id::text, person_id::text, to_char(performed_at AT TIME ZONE 'UTC',
+             'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM act WHERE kind = 'approve_changes'
+             AND performed_at IS NOT NULL AND version_id IS NOT NULL ORDER BY performed_at",
+        )
+        .fetch_all(&mut *transaction)
+        .await?;
+        let made = |(version, by, at): (String, String, String)| -> Result<_, StoreError> {
+            let version = VersionId::parse(&version).map_err(|error| unknown(&error.0))?;
+            let by = PersonId::parse(&by).map_err(|error| unknown(&error.0))?;
+            Ok(ApprovalMade { version, by, at })
+        };
+        rows.into_iter().map(made).collect()
     }
 
     async fn act(

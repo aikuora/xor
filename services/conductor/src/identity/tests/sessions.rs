@@ -28,6 +28,14 @@ async fn a_session_is_its_persons_in_its_project_in_postgres() {
     assert_eq!(person["project_id"], platform.project.as_str());
     assert_eq!(person["issuer"], ISSUER);
     assert_eq!(person["subject"], SUBJECT);
+    let (id, name): (String, String) = sqlx::query_as(
+        "SELECT person.id::text, project.name FROM person JOIN project USING (project_id)",
+    )
+    .fetch_one(&platform.database.admin)
+    .await
+    .unwrap();
+    assert_eq!(person["person_id"], id.as_str());
+    assert_eq!(person["project_name"], name.as_str());
     let tokens: (String, Option<String>) =
         sqlx::query_as("SELECT id_token, access_token FROM console_session")
             .fetch_one(&platform.database.admin)

@@ -4,9 +4,17 @@ packages:
   - "sdk/typescript"
   - "services/conductor/tests/e2e/add-note"
   - "examples/*/xor"
+  - "web/console"
 # Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
+# esbuild's, which only checks the binary its platform package already holds, does not run: orval,
+# which reads its configuration with esbuild, needs nothing more.
 allowBuilds:
   puppeteer: true
+  esbuild: false
+# pnpm waits a while before it installs a new release; Aikuora's own components package, which its
+# release workflow publishes with provenance, may be installed the day it is released.
+minimumReleaseAgeExclude:
+  - "@aikuora/ui@0.2.0"
 overrides:
   # The examples name the published SDK, as a builder's copy does; here they use the SDK of the
   # same commit, so the end-to-end tests deploy them with it.

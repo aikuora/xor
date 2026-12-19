@@ -68,8 +68,8 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.3.0",
-        description = "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions; and what a project admin governs in console: the version that waits with its changes, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
+        version = "0.4.0",
+        description = "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
     ),
     modifiers(&SessionCookie)
 )]

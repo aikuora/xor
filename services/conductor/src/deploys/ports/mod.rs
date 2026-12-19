@@ -45,6 +45,18 @@ pub struct Kept {
     pub manifest: String,
 }
 
+/// A version as a project admin reads it in the list of versions: its id, number and state, when it
+/// was deployed, in RFC 3339 in UTC, why it was refused, and the changes it waited on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub version: VersionId,
+    pub number: u32,
+    pub state: VersionState,
+    pub deployed_at: String,
+    pub refusal: Option<String>,
+    pub changes: Vec<Change>,
+}
+
 pub trait DeploysStore: Sync {
     /// Adds a version of `project` that starts building; its number, one past the last.
     fn add_version(
@@ -58,6 +70,13 @@ pub trait DeploysStore: Sync {
         project: &ProjectId,
         number: u32,
     ) -> impl Future<Output = Result<Option<StoredVersion>, StoreError>> + Send;
+
+    /// The project's newest versions, newest first, at most `limit` of them.
+    fn versions(
+        &self,
+        project: &ProjectId,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<Listed>, StoreError>> + Send;
 
     /// The oldest version still building; asking changes nothing.
     fn next_build(

@@ -6,7 +6,11 @@ use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
 use super::domain::{BUNDLE_MAX_BYTES, Change, Tool, VersionState, parse, uses, waiting};
+pub use super::ports::Listed;
 use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished};
+
+/// How many versions the console's list of versions holds at most: the newest ones.
+pub const VERSIONS_LISTED: u32 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeployError {
@@ -168,6 +172,14 @@ pub async fn waiting_changes(
         changes: waiting(&approvals.approved(project).await?, &manifest),
         tools: manifest.tools,
     }))
+}
+
+/// The project's newest versions, newest first, each with the changes it waited on.
+pub async fn versions(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+) -> Result<Vec<Listed>, StoreError> {
+    store.versions(project, VERSIONS_LISTED).await
 }
 
 /// The projects with work waiting, so `sandbox` starts a process for each.

@@ -89,7 +89,7 @@ jobs:
           cache: false
       - run: proto install lychee && proto install node && proto install pnpm
       - run: pnpm install --frozen-lockfile
-      - run: moon ci repo:links repo:diagrams repo:ts-format-check repo:ts-lint repo:typecheck repo:sdk-test
+      - run: moon ci repo:links repo:diagrams repo:ts-format-check repo:ts-lint repo:typecheck repo:sdk-test repo:console-test repo:console-build
 
   workflows:
     name: workflow files

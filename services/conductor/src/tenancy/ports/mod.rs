@@ -79,6 +79,12 @@ pub trait TenancyStore: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// The name the operator gave `project`; `None` for a project that does not exist.
+    fn project_name(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
+
     /// How many project admins `project` has, counting each invited one.
     fn project_admins(
         &self,

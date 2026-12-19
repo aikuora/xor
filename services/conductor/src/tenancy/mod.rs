@@ -18,5 +18,5 @@ pub use adapters::postgres::PgTenancy;
 pub use application::{
     SignInRefusal, is_project_admin, open_invitation, redeem, sign_in_client, trusted_issuers,
 };
-pub use application::{deploy_allowed, install, project_admins};
+pub use application::{deploy_allowed, install, project_admins, project_name};
 pub use domain::Issuers;

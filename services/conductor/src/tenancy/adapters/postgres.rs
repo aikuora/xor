@@ -199,6 +199,13 @@ impl TenancyStore for PgTenancy {
         .await?)
     }
 
+    async fn project_name(&self, project: &ProjectId) -> Result<Option<String>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(sqlx::query_scalar("SELECT name FROM project")
+            .fetch_optional(&mut *transaction)
+            .await?)
+    }
+
     async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM invitation WHERE role = $1")

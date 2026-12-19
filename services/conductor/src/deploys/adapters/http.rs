@@ -23,7 +23,7 @@ use super::wire::ChangeBody;
 /// The largest upload read: room for a bundle of the largest size, escaped as JSON text.
 const UPLOAD_LIMIT_BYTES: usize = BUNDLE_MAX_BYTES * 2 + 4096;
 
-fn version_states() -> Object {
+pub(super) fn version_states() -> Object {
     one_of(&VersionState::ALL.map(VersionState::as_str))
 }
 

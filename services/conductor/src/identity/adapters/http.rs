@@ -19,6 +19,7 @@ use utoipa_axum::routes;
 use crate::http::{PlatformError, cookie, internal, platform_error};
 use crate::ids::ProjectId;
 use crate::platform::Platform;
+use crate::tenancy;
 
 use super::super::application::{
     CallbackRefusal, Landing, Returned, StartRefusal, callback, providers, sign_out, start,
@@ -66,10 +67,13 @@ pub struct SignInBody {
     pub authorization_url: String,
 }
 
-/// The session's person, as their provider vouched for them, and when the session expires.
+/// The session's person, as their provider vouched for them and as the project knows them, the
+/// project with the name its operator gave it, and when the session expires.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ConsoleSession, examples(json!({
     "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+    "project_name": "notes",
+    "person_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
     "issuer": "https://accounts.acme.example",
     "subject": "248289761001",
     "expires_at": "2026-12-18T23:00:00Z"
@@ -77,6 +81,11 @@ pub struct SignInBody {
 pub struct SessionBody {
     #[schema(format = "uuid")]
     pub project_id: String,
+    /// The project's name, as the operator made it.
+    pub project_name: String,
+    /// The session's person in this project, as an act's or a credential's person names them.
+    #[schema(format = "uuid")]
+    pub person_id: String,
     pub issuer: String,
     pub subject: String,
     #[schema(format = "date-time")]
@@ -278,16 +287,24 @@ async fn session_handler(
     Path(project): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    match project_admin(&platform, &headers, &project).await {
-        Ok(admin) => Json(SessionBody {
-            project_id: admin.project.to_string(),
-            issuer: admin.session.person.issuer,
-            subject: admin.session.person.subject,
-            expires_at: admin.session.expires_at,
-        })
-        .into_response(),
-        Err(refused) => refused,
-    }
+    let admin = match project_admin(&platform, &headers, &project).await {
+        Ok(admin) => admin,
+        Err(refused) => return refused,
+    };
+    let Ok(Some(project_name)) = tenancy::project_name(&platform.tenancy, &admin.project).await
+    else {
+        return internal();
+    };
+    let person = admin.session.person;
+    Json(SessionBody {
+        project_id: admin.project.to_string(),
+        project_name,
+        person_id: person.id.to_string(),
+        issuer: person.issuer,
+        subject: person.subject,
+        expires_at: admin.session.expires_at,
+    })
+    .into_response()
 }
 
 /// Ends the session: its cookie, kept or copied, opens nothing afterwards.

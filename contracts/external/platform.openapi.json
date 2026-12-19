@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions; and what a project admin governs in console: the version that waits with its changes, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/v1/projects/{project_id}/acts": {
@@ -399,6 +399,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConnectorCredentials"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session of this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session's person is not a project admin of the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/deployed-versions": {
+      "get": {
+        "summary": "The project's versions, newest first: what each waited on and who approved it.",
+        "operationId": "listVersions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's newest versions, at most 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployedVersions"
                 }
               }
             }
@@ -1493,9 +1547,11 @@
       },
       "ConsoleSession": {
         "type": "object",
-        "description": "The session's person, as their provider vouched for them, and when the session expires.",
+        "description": "The session's person, as their provider vouched for them and as the project knows them, the\nproject with the name its operator gave it, and when the session expires.",
         "required": [
           "project_id",
+          "project_name",
+          "person_id",
           "issuer",
           "subject",
           "expires_at"
@@ -1508,9 +1564,18 @@
           "issuer": {
             "type": "string"
           },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The session's person in this project, as an act's or a credential's person names them."
+          },
           "project_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "The project's name, as the operator made it."
           },
           "subject": {
             "type": "string"
@@ -1520,7 +1585,9 @@
           {
             "expires_at": "2026-12-18T23:00:00Z",
             "issuer": "https://accounts.acme.example",
+            "person_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "project_name": "notes",
             "subject": "248289761001"
           }
         ]
@@ -1555,6 +1622,112 @@
             "uses": [
               "notes.create"
             ]
+          }
+        ]
+      },
+      "DeployedVersion": {
+        "type": "object",
+        "description": "One version of the project: whether it builds, runs or was refused and why, when it was\ndeployed, the changes it waited on for a project admin as its deploy reported them, and who\napproved them and when, `null` while no one has.",
+        "required": [
+          "version_id",
+          "version",
+          "state",
+          "refusal",
+          "deployed_at",
+          "changes",
+          "approved_by",
+          "approved_at"
+        ],
+        "properties": {
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person who approved the version's changes."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "description": "What the version waited on for a project admin when it was deployed; empty when nothing."
+          },
+          "deployed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the version was refused, in the platform's words; `null` unless it was."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "building",
+              "active",
+              "refused"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "examples": [
+          {
+            "approved_at": "2026-12-18T09:46:00Z",
+            "approved_by": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "changes": [
+              {
+                "kind": "tool",
+                "name": "add_note",
+                "uses": [
+                  "notes.create"
+                ]
+              }
+            ],
+            "deployed_at": "2026-12-18T09:30:00Z",
+            "refusal": null,
+            "state": "active",
+            "version": 1,
+            "version_id": "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8"
+          }
+        ]
+      },
+      "DeployedVersions": {
+        "type": "object",
+        "description": "The project's newest versions, newest first.",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeployedVersion"
+            }
+          }
+        },
+        "examples": [
+          {
+            "versions": []
           }
         ]
       },

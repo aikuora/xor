@@ -97,6 +97,14 @@ pub async fn deploy_allowed(
     store.deploy_credential_valid(project, secret).await
 }
 
+/// The name the operator gave `project`, as `console` shows it; `None` for no such project.
+pub async fn project_name(
+    store: &impl TenancyStore,
+    project: &ProjectId,
+) -> Result<Option<String>, StoreError> {
+    store.project_name(project).await
+}
+
 /// How many project admins `project` has, counting each invited one.
 pub async fn project_admins(
     store: &impl TenancyStore,

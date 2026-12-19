@@ -50,7 +50,8 @@ xor projects create <name> --oidc <issuer> --client-id xor-console
 `xor login` asks for the operator credential and `xor projects create` for the client secret. Open
 the invitation link `xor projects create` prints, and sign in at Dex as `admin@xor.example`; after
 that, the project's console address, `<platform>/console/<project id>/`, signs the project admin in
-again. `conductor` serves `console`'s build from `web/console/dist` once it holds one.
+again. `moon run local:up` builds `console` first, into `web/console/dist`, and `conductor` serves
+that build.
 
 Format the Rust and TypeScript code:
 
@@ -67,6 +68,7 @@ moon run repo:format
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
 | Run the end-to-end tests of the governed write and of deploys, the examples included, in Docker | `moon run repo:e2e` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
+| Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto
@@ -88,6 +90,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, and deploys them |
 | [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors and tools in TypeScript, and the build that bundles them |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
+| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key, sealed in the browser, and revokes an action or a key |
 
 `tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
 shared checks, with jsonschema.

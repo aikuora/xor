@@ -12,6 +12,7 @@ use crate::database::StoreError;
 use crate::ids::{PersonId, ProjectId};
 
 use super::domain::{Address, Cookie, Lifetime, Purpose, SIGN_IN_SECONDS};
+pub use super::ports::ApprovalMade;
 use super::ports::{
     ClientRefusal, EgressError, IdentityStore, NewSignIn, Providers, Refusals, RelyingParty,
     Request, Session, Tenants,
@@ -90,6 +91,15 @@ impl Admin {
     pub fn person(&self) -> &PersonId {
         &self.session.person.id
     }
+}
+
+/// Every approval of a version's changes made in `project`, oldest first, so each version shows who
+/// approved it and when.
+pub async fn approvals(
+    store: &impl IdentityStore,
+    project: &ProjectId,
+) -> Result<Vec<ApprovalMade>, StoreError> {
+    store.approvals(project).await
 }
 
 /// The issuers a person may sign in to `project`'s console through.

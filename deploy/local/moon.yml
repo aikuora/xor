@@ -7,10 +7,11 @@ project:
   description: 'The governed chain on this machine, in Docker, isolated per worktree.'
 
 tasks:
-  # Builds the tool, then builds and starts the platform, the end-to-end fixture and Dex, and prints
-  # how to sign in.
+  # Builds console and the tool, then builds and starts the platform, which serves console, the
+  # end-to-end fixture and Dex, and prints how to sign in.
   up:
     command: 'sh run.sh up'
+    deps: ['repo:console-build']
     options:
       cache: false
       runInCI: false
