@@ -6,8 +6,8 @@
 # that component and its draft Release. A failure publishes nothing, and its draft Release stays a
 # draft. The TypeScript SDK is the one component released so far. A component released later adds
 # its tag below and its publish job after `suite`. The CLI's cargo-dist jobs are written here and
-# upload its binaries to its draft Release: dist's `ci` stays unset, since the workflow it would
-# generate is also named release.yml and would replace this one, and it creates no Release.
+# upload its binaries to its draft Release, published only at the end: dist's `ci` stays unset,
+# since the workflow it would generate is also named release.yml and would replace this one.
 name: release
 
 on:
