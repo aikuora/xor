@@ -26,10 +26,11 @@ version.
 
 A component released later adds its tag pattern to the `tags` of `release.yml` and its own publish
 job, which runs only after `suite` and only on its own tag. The CLI's cargo-dist jobs are such a
-job: they upload its binaries to the draft Release release-please created, and dist creates no
-Release (`create-release = false`). dist's `ci` setting stays unset, so it generates no workflow of
-its own: that workflow would also be named `release.yml`, replacing this one and the trusted
-publisher's match, and would be a second trigger on the tags.
+job: written in this workflow, they build the binaries with dist and upload them to the draft
+Release release-please created, which is published only at the end of this workflow. dist's `ci`
+setting stays unset, so dist generates no workflow and creates or publishes no Release of its own:
+its workflow would also be named `release.yml`, replacing this one and the trusted publisher's
+match, and would be a second trigger on the tags.
 
 ## Versions and the changelog
 
