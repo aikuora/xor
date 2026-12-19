@@ -1,19 +1,28 @@
-# A maintainer starts a release by hand, from a tag release-please created when its pull request
-# merged; nothing starts it on its own. It runs the whole suite, and only if every check and test
-# passes does it publish the TypeScript SDK, the one component released so far, when that commit
-# carries its tag. A failure publishes nothing, and its draft Release stays a draft. Started from a
-# branch instead, it rehearses a release: the same suite on the same runner, and nothing published.
+# Merging release-please's pull request tags each component that changed, and those tags start
+# this workflow on their own: release-please pushes them with the token of a GitHub App, since a
+# tag pushed with the workflow's own token starts no workflow. Each tag starts one run, so a commit
+# that tags several components starts one run for each, and each run publishes only the component
+# its tag names. It runs the whole suite, and only if every check and test passes does it publish
+# that component and its draft Release. A failure publishes nothing, and its draft Release stays a
+# draft. The TypeScript SDK is the one component released so far. A component released later adds
+# its tag below and its publish job after `suite`. The CLI's cargo-dist jobs are written here and
+# upload its binaries to its draft Release, published only at the end: dist's `ci` stays unset,
+# since the workflow it would generate is also named release.yml and would replace this one.
 name: release
 
 on:
-  workflow_dispatch:
+  push:
+    # The release tags of the components released so far.
+    tags: ['sdk-typescript-v*']
 
 permissions:
   contents: read
 
+# Runs of the same tag never overlap and a run in progress is never cancelled, so two runs never
+# publish the same version at once, and npm refuses a version already published.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,29 +33,11 @@ jobs:
     name: every check and test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
-    outputs:
-      sdk-tag: ${{ steps.tags.outputs.sdk }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Every tag, so the run finds each component tagged on the commit it releases.
+          # The whole history, which the secrets check reads.
           fetch-depth: 0
-      # Started from a tag, a commit with no release tag has nothing to publish, so the run stops
-      # before the suite. Started from a branch, no tag is read, so a rehearsal never publishes.
-      - id: tags
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-        run: |
-          if [ "$REF_TYPE" != tag ]; then
-            echo "::notice::Started from a branch: the suite runs, and nothing is published"
-            exit 0
-          fi
-          sdk=$(git tag --points-at HEAD --list 'sdk-typescript-v*')
-          if [ -z "$sdk" ]; then
-            echo "::error::$GITHUB_SHA carries no sdk-typescript-v* tag; start the release from one"
-            exit 1
-          fi
-          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rust
       - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
@@ -69,7 +60,8 @@ jobs:
   sdk:
     name: publish @aikuora/xor
     needs: suite
-    if: needs.suite.outputs.sdk-tag != ''
+    # Only the SDK's own tag publishes it.
+    if: startsWith(github.ref_name, 'sdk-typescript-v')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
@@ -79,7 +71,7 @@ jobs:
       # and it signs the package's provenance with it.
       id-token: write
     env:
-      TAG: ${{ needs.suite.outputs.sdk-tag }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +84,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @aikuora/xor
       # The version published is the one release-please tagged, or nothing is.
       - run: test "sdk-typescript-v$(node -p "require('./sdk/typescript/package.json').version")" = "$TAG"
+      # The tag's draft Release must exist before anything is published, so a release-please run
+      # that pushed the tag but never drafted its Release publishes nothing.
+      - run: test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+        env:
+          GH_TOKEN: ${{ github.token }}
       # prepublishOnly builds dist/ first.
       - run: npm publish --access public --provenance
         working-directory: sdk/typescript

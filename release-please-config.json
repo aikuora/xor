@@ -4,7 +4,7 @@
   "separate-pull-requests": false,
   "draft": true,
   "force-tag-creation": true,
-  "pull-request-header": "Merging this pull request tags each component below and drafts its GitHub Release. Nothing is published until the release workflow is started by hand.",
+  "pull-request-header": "Merging this pull request tags each component below and drafts its GitHub Release. Each tag then starts the release workflow, which publishes only if every check and test passes.",
   "pull-request-footer": "How releases work: [docs/releases.md](https://github.com/aikuora/xor/blob/main/docs/releases.md).",
   "changelog-sections": [
     { "type": "feat", "section": "Features" },
