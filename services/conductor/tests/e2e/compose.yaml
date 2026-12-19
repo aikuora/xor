@@ -1,8 +1,9 @@
 # The end-to-end fixture over the platform's compose.yaml: the notes API, the project's Grant for
 # `add_note`, the tool's component, and the `notes` connector with its key, configured in vault for
 # the fixture's project only. The key comes from
-# `deploy/local/run.sh`, which makes one per worktree and keeps it in target/local/. Compose reads
-# every path from the first file's folder, the repository's root.
+# `deploy/local/run.sh`, which makes one per worktree and keeps it in target/local/; it also makes,
+# per Compose project, a second key the notes API accepts, which a project admin enters in console.
+# Compose reads every path from the first file's folder, the repository's root.
 
 services:
   notes:
@@ -11,6 +12,8 @@ services:
     user: node
     environment:
       NOTES_API_KEY: ${XOR_NOTES_KEY:-}
+      # The key a project admin enters in console, sealed; it never reaches vault's configuration.
+      NOTES_API_ENTERED_KEY: ${XOR_NOTES_ENTERED_KEY:-}
     volumes:
       - ./services/conductor/tests/e2e/notes-api:/app:ro
     ports:

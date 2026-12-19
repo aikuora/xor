@@ -39,9 +39,22 @@ GitHub Actions runs the same moon tasks, at four moments:
 |---|---|---|---|
 | Every push to a pull request | `pull-request.yml` | `moon ci` over what the change affects: every check above but `catalog`, plus `test` and `sdk-test`; `catalog` and the units' tests in PostgreSQL or OpenBao, in containers, only when the change affects them. No end-to-end test | The pull request: its four jobs must pass before it enters `main` |
 | Every pull request, when opened, pushed to or its title edited | `pull-request-title.yml` | `committed` over the subject the squash will write on `main`: the title followed by ` (#N)` | The pull request, like the four jobs above |
-| Every push to `main` | `main.yml` | Saves the build cache, runs the end-to-end test (`e2e`), and lets release-please update its release pull request and, once that pull request merges, tag each component and draft its Release | Nothing: the change is already on `main`, and a failure shows on its commit |
-| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
-| A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end test included | The publication: the only place where the end-to-end test blocks anything |
+| Every push to `main` | `main.yml` | Saves the build cache, installs Playwright's Chromium with the runner's libraries, runs the end-to-end tests (`e2e`), and lets release-please update its release pull request and, once that pull request merges, tag each component and draft its Release | Nothing: the change is already on `main`, and a failure shows on its commit |
+| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e` with Playwright's Chromium, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
+| A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end tests included, with Playwright's Chromium | The publication: the only place where the end-to-end tests block anything; a rehearsal publishes nothing |
 
 The pre-commit hook formats the staged Rust and TypeScript files, runs the checks the staged files affect and scans
 them for secrets; the commit-msg hook validates the message with `committed.toml`.
+
+## The end-to-end tests
+
+`moon run repo:e2e` runs three tests, one after the other, each on the local stack in Docker under a
+Compose project of its own, removed when it ends: the governed write
+(`services/conductor/tests/e2e_governed_write.rs`), deploys of the walking skeleton's project and of
+every example (`cli/tests/e2e_deploy.rs`), and a project admin governing a deployed project in
+`console` (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
+[`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console` and
+installs Playwright's Chromium (`repo:browsers`), which needs nothing more on a Mac; on Linux, the
+workflows install it with `--with-deps`, for the libraries it needs. `console`'s test fails on any
+content-security-policy violation, and on the key it entered found in any log, database row or
+answer of the platform API.

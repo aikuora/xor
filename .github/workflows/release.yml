@@ -48,6 +48,9 @@ jobs:
           shared-key: rust
           save-if: false
       - run: pnpm install --frozen-lockfile
+      # console's end-to-end test drives Chromium, which needs the runner's libraries as well as the
+      # browser.
+      - run: pnpm --filter console exec playwright install --with-deps chromium
       # Ubuntu 24.04 forbids unprivileged user namespaces through AppArmor, and Chrome's sandbox,
       # which renders the diagrams repo:diagrams compiles, needs one. The runner is thrown away
       # after the job, so lifting the restriction here touches nothing else.

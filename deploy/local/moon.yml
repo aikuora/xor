@@ -25,6 +25,16 @@ tasks:
       runInCI: false
       outputStyle: 'stream'
 
+  # Builds a project and places its component where sandbox runs that project's tools, since
+  # sandbox does not keep the component a deploy builds:
+  # `moon run local:tool -- <project id> <folder from the repository's root>`.
+  tool:
+    command: 'sh run.sh tool'
+    options:
+      cache: false
+      runInCI: false
+      outputStyle: 'stream'
+
   # Stops and removes everything this worktree started, volumes included.
   down:
     command: 'sh run.sh down'

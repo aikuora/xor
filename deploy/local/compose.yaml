@@ -29,6 +29,8 @@ services:
       # issuer, such as this Dex.
       XOR_CONDUCTOR_LOCAL_ISSUERS: "true"
       XOR_CONDUCTOR_PUBLIC_URL: http://localhost:${XOR_PLATFORM_PORT:-}
+      # 12 hours when unset; the end-to-end test of console shortens it to see a session expire.
+      XOR_CONDUCTOR_SESSION_LIFETIME: ${XOR_CONDUCTOR_SESSION_LIFETIME:-}
 
   egress:
     environment:

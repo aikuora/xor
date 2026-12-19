@@ -5,15 +5,19 @@
 #
 #   run.sh up       builds the tool, then builds and starts everything, and prints the platform's
 #                   address, how to sign in at Dex (its issuer, the platform's client id and secret,
-#                   and its two test users with their passwords) and, the first time, the operator's
-#                   credential
+#                   its two test users with their passwords, and the notes API key to enter in
+#                   console) and, the first time, the operator's credential
 #   run.sh ports    prints `platform=<port>`, `dex=<port>`, `notes=<port>` and `postgres=<port>`
+#   run.sh tool <project id> <folder>
+#                   builds the project in <folder>, absolute or from the repository's root, and
+#                   places its component where sandbox runs that project's tools
 #   run.sh down     stops and removes everything, volumes included
 #
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set. Each project
-# keeps its own files in target/local/<project>/, removed with it: the service keys, Dex's
-# configuration with the client secret and the test users' passwords, and the two host ports a
-# browser needs fixed, since Dex's configuration names them: the platform listener's and Dex's.
+# keeps its own files in target/local/<project>/, removed with it: the service keys, the notes API
+# key a project admin enters in console, Dex's configuration with the client secret and the test
+# users' passwords, and the two host ports a browser needs fixed, since Dex's configuration names
+# them: the platform listener's and Dex's.
 # Those two are free loopback ports the operating system gives once per project, checked at every
 # start; Docker picks every other host port, so two worktrees never share a project or a port.
 #
@@ -22,7 +26,9 @@
 # refused. A project trusts this Dex with
 #   xor projects create <name> --oidc <issuer> --client-id xor-console
 # and the client secret at its prompt. console's build, once web/console/dist holds one, is served
-# under /console/.
+# under /console/. A project's tools run once `run.sh tool` placed its component, as `up` places
+# the end-to-end fixture's. XOR_CONDUCTOR_SESSION_LIFETIME, when set, is how long a console session
+# lasts, as the end-to-end test of console shortens it.
 set -eu
 cd "$(dirname "$0")/../.."
 root=$(pwd)
@@ -43,6 +49,7 @@ compose() {
     set -- -f deploy/local/console.yaml "$@"
   fi
   XOR_NOTES_KEY=$(cat "$state/notes-key" 2>/dev/null || true) XOR_SECRETS_DIR="$root/$secrets" \
+    XOR_NOTES_ENTERED_KEY=$(cat "$secrets/notes-entered-key" 2>/dev/null || true) \
     XOR_PLATFORM_PORT=$(cat "$secrets/platform-port" 2>/dev/null || true) \
     XOR_DEX_PORT=$(cat "$secrets/dex-port" 2>/dev/null || true) \
     docker compose -p "$project" -f compose.yaml -f "$e2e/compose.yaml" -f deploy/local/compose.yaml "$@"
@@ -72,6 +79,13 @@ service_keys() {
     secret "$secrets/$caller-key" 32
     chmod 0644 "$secrets/$caller-key"
   done
+}
+
+# The notes API's second key, made once per Compose project: only the notes API receives it, never
+# vault's configuration, so a call carries it only once a project admin entered it in console.
+entered_key() {
+  mkdir -p "$secrets"
+  secret "$secrets/notes-entered-key" 24
 }
 
 # A loopback port the operating system gives as free now.
@@ -183,16 +197,27 @@ sign_in() {
   printf 'project admin password: %s\n' "$(cat "$secrets/admin-password")"
   printf 'never a project admin: %s\n' "$visitor"
   printf 'never a project admin password: %s\n' "$(cat "$secrets/visitor-password")"
+  printf 'notes API key, to enter in console: %s\n' "$(cat "$secrets/notes-entered-key")"
 }
 
-# The end-to-end project's component, named after the project: the SDK, the project's bundle with
-# the SDK's build, then a component.
-build_tool() {
+# A project's component where sandbox runs that project's tools, target/e2e/tools/<project id>.wasm:
+# the SDK, the folder's bundle built with it as `xor deploy` builds it, then a component. sandbox
+# does not keep the component a deploy builds, so a project's tools run only once one is placed.
+place_tool() {
+  id=$1 folder=$2
+  if ! printf '%s' "$id" | grep -Eqx '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'; then
+    echo "\`$id\` is not a project id" >&2
+    exit 2
+  fi
+  if [ ! -f "$folder/package.json" ]; then
+    echo "$folder holds no project: it has no package.json" >&2
+    exit 2
+  fi
   pnpm --filter @aikuora/xor --silent run build >/dev/null
-  (cd "$e2e/add-note" && pnpm exec vite build --logLevel warn)
+  (cd "$folder" && pnpm exec vite build --logLevel warn)
   mkdir -p target/e2e/tools
-  pnpm exec componentize-js "$e2e/add-note/.xor/build/project.js" -w contracts/external/tool.wit \
-    -n project -d stdio random clocks http fetch-event -o "target/e2e/tools/$e2e_project.wasm" >/dev/null
+  pnpm exec componentize-js "$folder/.xor/build/project.js" -w contracts/external/tool.wit \
+    -n project -d stdio random clocks http fetch-event -o "target/e2e/tools/$id.wasm" >/dev/null
 }
 
 # Removes unused Docker data once a week, noted in target/, so repeated builds do not fill the disk.
@@ -219,10 +244,11 @@ case "${1:-}" in
   up)
     notes_key
     service_keys
+    entered_key
     keep_port platform conductor 8080
     keep_port dex dex 5556
     dex_config
-    build_tool
+    place_tool "$e2e_project" "$e2e/add-note"
     prune
     compose up --build --detach --wait --wait-timeout 600
     # The operator's credential, printed by the install only at first start.
@@ -241,12 +267,20 @@ case "${1:-}" in
     printf 'platform=%s\ndex=%s\nnotes=%s\npostgres=%s\n' \
       "$platform_port" "$dex_port" "$notes_port" "$postgres_port"
     ;;
+  tool)
+    if [ "$#" -ne 3 ]; then
+      echo "usage: run.sh tool <project id> <folder>" >&2
+      exit 2
+    fi
+    place_tool "$2" "$3"
+    echo "placed the component of $3 for the project $2"
+    ;;
   down)
     compose down --volumes --remove-orphans
     rm -rf "$secrets"
     ;;
   *)
-    echo "usage: run.sh up|ports|down" >&2
+    echo "usage: run.sh up|ports|tool|down" >&2
     exit 2
     ;;
 esac

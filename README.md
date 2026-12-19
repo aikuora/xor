@@ -35,8 +35,9 @@ moon run local:down
 `moon run local:up` prints, as `label: value` lines, the platform's address, Dex's issuer, the
 platform's client id and secret at Dex, and Dex's two test users with their passwords:
 `admin@xor.example`, who redeems a project's invitation and so becomes its project admin, and
-`visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in. The first
-time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+`visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in, and the
+notes API key to enter in `console`, which the notes API accepts and `vault`'s configuration never
+holds. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
 kept in `target/local/<Compose project>/`, never committed; the platform's and Dex's host ports are
 kept there too, since Dex's configuration names them, and every other host port is left to Docker.
 `moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
@@ -53,6 +54,14 @@ that, the project's console address, `<platform>/console/<project id>/`, signs t
 again. `moon run local:up` builds `console` first, into `web/console/dist`, and `conductor` serves
 that build.
 
+`sandbox` does not keep the component a deploy builds, so a project's tools run only once its
+component is placed, as `moon run local:up` places the end-to-end project's. After `xor deploy`,
+place it with the project's id and folder, from the repository's root:
+
+```sh
+moon run local:tool -- <project id> examples/notes/xor
+```
+
 Format the Rust and TypeScript code:
 
 ```sh
@@ -66,7 +75,8 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of the governed write and of deploys, the examples included, in Docker | `moon run repo:e2e` |
+| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console`, in Docker and Chromium | `moon run repo:e2e` |
+| Install the Chromium `console`'s end-to-end test drives | `moon run repo:browsers` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |

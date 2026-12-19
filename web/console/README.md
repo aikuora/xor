@@ -76,3 +76,37 @@ moon run local:up
 `moon run local:up` builds `console` first and `conductor` serves it at
 `<platform>/console/<project id>/`; the root README says how to create a project and sign in.
 `moon run repo:typecheck` checks it against the client generated from the contract.
+
+## End-to-end test
+
+`tests/e2e/governs.test.ts` drives Chromium with Playwright over the local stack, which it starts
+with `deploy/local/run.sh` under a Compose project of its own, `xor-e2e-console-<pid>`, with console
+sessions lasting 60 seconds, and removes when it ends, whatever the outcome. `moon run repo:e2e` runs
+it after the walking skeleton's tests, with `console`'s build, `target/debug/xor` and Playwright's
+Chromium (`moon run repo:browsers`); alone, against a stack it starts itself, it runs with
+`pnpm --filter console run e2e`. It:
+
+1. signs `xor` in, creates a project trusting the stack's Dex with the client secret on standard
+   input, deploys `examples/notes` and places its component with `run.sh tool`;
+2. redeems the invitation at Dex: the page comes with its content security policy, no framing and
+   its opener policy, the browser holds only the HttpOnly session cookie and no token, and the
+   person is known by issuer and subject; the link then works no more, and Dex's user who is never a
+   project admin is refused at the console's address, without a session or a person;
+3. approves version 1's changes as shown, signing in again at Dex: the `add_note` call refused
+   before now waits for its approval, and a second deploy waits for no one;
+4. enters the notes API key `run.sh` made for the stack, signing in again, sealed in the page and
+   kept nowhere in it;
+5. makes an approved call of `add_note` through the platform API, which reaches the notes API with
+   that key, as the note the API keeps says, and the call's answer does not show it;
+6. revokes the key, signing in again, until console shows the revocation confirmed; a call approved
+   afterwards fails and reaches nothing, and the record names who redeemed, approved, entered and
+   revoked, and the revocation behind the refused call;
+7. signs out, sees the copied session cookie refused, and signs in again at the console's address;
+8. waits until the session expires, sees its cookie refused and console ask for a sign-in, and
+   signs in again;
+9. searches every container's log, OpenBao's audit log, both databases' rows and every answer of
+   the platform API for the key, and those answers for a token, and fails on any
+   content-security-policy violation a page reported, as an event or on its console.
+
+The key is one the notes API accepts and `vault`'s configuration never holds, so a call that carried
+it used the one sealed in the browser.
