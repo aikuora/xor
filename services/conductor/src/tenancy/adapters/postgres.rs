@@ -5,7 +5,7 @@
 
 use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::database::{StoreError, in_project, random as secret, unknown};
+use crate::database::{StoreError, Work, in_project, random as secret, unknown};
 use crate::ids::{InvitationId, OperatorId, ProjectId};
 
 use super::super::domain::{NewProject, ProviderClient, SecretState};
@@ -285,11 +285,11 @@ impl TenancyStore for PgTenancy {
 
     async fn redeem(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         invitation: &InvitationId,
         (issuer, subject): (&str, &str),
     ) -> Result<bool, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let redeemed = sqlx::query(
             "INSERT INTO project_admin (project_id, invitation_id, issuer, subject)
              VALUES ($1::uuid, $2::uuid, $3, $4) ON CONFLICT DO NOTHING",
@@ -298,10 +298,9 @@ impl TenancyStore for PgTenancy {
         .bind(invitation.as_str())
         .bind(issuer)
         .bind(subject)
-        .execute(&mut *transaction)
+        .execute(work.connection())
         .await?
         .rows_affected();
-        transaction.commit().await?;
         Ok(redeemed == 1)
     }
 

@@ -1,0 +1,89 @@
+//! How identity's rows in PostgreSQL read into its domain: a sign-in's purpose, a session, an
+//! act.
+
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+
+use crate::database::{StoreError, unknown};
+use crate::ids::{ActId, InvitationId, PersonId, SessionId, VersionId};
+
+use super::super::domain::{Act, ActKind, ActState, Purpose, Target};
+use super::super::ports::{Person, Session};
+
+/// A session's columns, then its person's, with its expiry in RFC 3339.
+pub type SessionRow = (String, String, String, String, String);
+
+/// The id a column holds, which must be there.
+fn id<T>(
+    text: Option<String>,
+    parse: fn(&str) -> Result<T, crate::ids::NotAnId>,
+) -> Result<T, StoreError> {
+    let text = text.ok_or_else(|| unknown("a missing id"))?;
+    parse(&text).map_err(|error| unknown(&error.0))
+}
+
+/// The purpose a sign-in's columns name.
+pub fn purpose(
+    name: &str,
+    invitation: Option<String>,
+    session: Option<String>,
+    act: Option<String>,
+) -> Result<Purpose, StoreError> {
+    match name {
+        "redeem" => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
+        "sign_in" => Ok(Purpose::SignIn),
+        "reauthenticate" => Ok(Purpose::Reauthenticate {
+            session: id(session, SessionId::parse)?,
+            act: id(act, ActId::parse)?,
+        }),
+        other => Err(unknown(other)),
+    }
+}
+
+pub fn session(
+    (id, person, issuer, subject, expires_at): SessionRow,
+) -> Result<Session, StoreError> {
+    Ok(Session {
+        id: SessionId::parse(&id).map_err(|error| unknown(&error.0))?,
+        person: Person {
+            id: PersonId::parse(&person).map_err(|error| unknown(&error.0))?,
+            issuer,
+            subject,
+        },
+        expires_at,
+    })
+}
+
+/// The act a row of `act` keeps: its kind, about what it names; `None` for an act asked before
+/// acts named what they are about, which no one can perform.
+fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
+    let kind: String = row.try_get("kind")?;
+    let kind = ActKind::parse(&kind).ok_or_else(|| unknown(&kind))?;
+    let version: Option<String> = row.try_get("version")?;
+    let hash: Option<String> = row.try_get("hash")?;
+    let connector: Option<String> = row.try_get("connector")?;
+    let target = match (version, hash, connector) {
+        (Some(version), Some(hash), _) => {
+            let version = VersionId::parse(&version).map_err(|error| unknown(&error.0))?;
+            Target::version(version, &hash)
+        }
+        (_, _, Some(connector)) => Target::connector(&connector),
+        _ => None,
+    };
+    Ok(target.and_then(|target| kind.about(target)))
+}
+
+/// An act as its row keeps it; `None` for an act about nothing.
+pub fn act_state(row: &PgRow) -> Result<Option<ActState>, StoreError> {
+    let Some(act) = act_of(row)? else {
+        return Ok(None);
+    };
+    Ok(Some(ActState {
+        act,
+        ticket: row.try_get("ticket")?,
+        created: row.try_get("created")?,
+        auth_time: row.try_get("auth_time")?,
+        performed: row.try_get("performed")?,
+        now: row.try_get("now")?,
+    }))
+}

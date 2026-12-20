@@ -106,6 +106,18 @@ fn a_sign_in_for_an_act_counts_only_after_the_act_was_asked_for() {
 }
 
 #[test]
+fn a_sign_in_for_an_act_counts_only_until_now_give_or_take_the_clocks_skew() {
+    assert_eq!(act(None, false, 1000).accepts(1060), Ok(()));
+    assert_eq!(act(None, false, 1000).accepts(1061), Err(ActRefusal::Ahead));
+    // An auth_time ahead would otherwise leave the act performable for longer than 5 minutes.
+    assert_eq!(
+        act(Some(1250), false, 1000).performable(),
+        Err(ActRefusal::Ahead)
+    );
+    assert_eq!(act(Some(1050), false, 1000).performable(), Ok(()));
+}
+
+#[test]
 fn an_act_is_about_what_its_kind_names() {
     let version = crate::ids::VersionId::parse("6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8").unwrap();
     let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";

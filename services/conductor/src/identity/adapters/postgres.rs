@@ -2,16 +2,16 @@
 //! `gen_random_uuid()`, kept only as its `sha256()`, and every row is found inside its project's
 //! row-level security. Times reach the domain as whole seconds since the Unix epoch.
 
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 
-use crate::database::{StoreError, in_project, random as secret, unknown};
-use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId};
+use crate::database::{StoreError, Work, in_project, random as secret, unknown};
+use crate::ids::{ActId, PersonId, ProjectId, SessionId, VersionId};
 
-use super::super::domain::{Act, ActKind, ActState, Cookie, Purpose, Target};
+use super::super::domain::{Act, ActState, Cookie, Purpose, Target};
 use super::super::ports::{
     ActClaim, ApprovalMade, IdentityStore, NewAct, NewSignIn, Person, Session, SignIn, Tokens,
 };
+use super::rows::{SessionRow, act_state, purpose, session};
 
 /// An unexpired session's columns, then its person's, with its expiry in RFC 3339, found by the
 /// random value its cookie holds or by its id; the other is null, and matches nothing.
@@ -20,8 +20,6 @@ const SESSION: &str = "SELECT s.id::text, p.id::text, p.issuer, p.subject,
     FROM console_session s JOIN person p ON p.id = s.person_id
     WHERE s.expires_at > now()
       AND (s.secret_hash = sha256(convert_to($1, 'UTF8')) OR s.id = $2::uuid)";
-
-type SessionRow = (String, String, String, String, String);
 
 #[derive(Clone)]
 pub struct PgIdentity {
@@ -47,78 +45,6 @@ impl PgIdentity {
             .await?;
         row.map(session).transpose()
     }
-}
-
-fn id<T>(
-    text: Option<String>,
-    parse: fn(&str) -> Result<T, crate::ids::NotAnId>,
-) -> Result<T, StoreError> {
-    let text = text.ok_or_else(|| unknown("a missing id"))?;
-    parse(&text).map_err(|error| unknown(&error.0))
-}
-
-/// The purpose a sign-in's columns name.
-fn purpose(
-    name: &str,
-    invitation: Option<String>,
-    session: Option<String>,
-    act: Option<String>,
-) -> Result<Purpose, StoreError> {
-    match name {
-        "redeem" => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
-        "sign_in" => Ok(Purpose::SignIn),
-        "reauthenticate" => Ok(Purpose::Reauthenticate {
-            session: id(session, SessionId::parse)?,
-            act: id(act, ActId::parse)?,
-        }),
-        other => Err(unknown(other)),
-    }
-}
-
-fn session((id, person, issuer, subject, expires_at): SessionRow) -> Result<Session, StoreError> {
-    Ok(Session {
-        id: SessionId::parse(&id).map_err(|error| unknown(&error.0))?,
-        person: Person {
-            id: PersonId::parse(&person).map_err(|error| unknown(&error.0))?,
-            issuer,
-            subject,
-        },
-        expires_at,
-    })
-}
-
-/// The act a row of `act` keeps: its kind, about what it names; `None` for an act asked before
-/// acts named what they are about, which no one can perform.
-fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
-    let kind: String = row.try_get("kind")?;
-    let kind = ActKind::parse(&kind).ok_or_else(|| unknown(&kind))?;
-    let version: Option<String> = row.try_get("version")?;
-    let hash: Option<String> = row.try_get("hash")?;
-    let connector: Option<String> = row.try_get("connector")?;
-    let target = match (version, hash, connector) {
-        (Some(version), Some(hash), _) => {
-            let version = VersionId::parse(&version).map_err(|error| unknown(&error.0))?;
-            Target::version(version, &hash)
-        }
-        (_, _, Some(connector)) => Target::connector(&connector),
-        _ => None,
-    };
-    Ok(target.and_then(|target| kind.about(target)))
-}
-
-/// An act as its row keeps it; `None` for an act about nothing.
-fn act_state(row: &PgRow) -> Result<Option<ActState>, StoreError> {
-    let Some(act) = act_of(row)? else {
-        return Ok(None);
-    };
-    Ok(Some(ActState {
-        act,
-        ticket: row.try_get("ticket")?,
-        created: row.try_get("created")?,
-        auth_time: row.try_get("auth_time")?,
-        performed: row.try_get("performed")?,
-        now: row.try_get("now")?,
-    }))
 }
 
 /// An act's row, locked `FOR UPDATE` in its project's transaction until the claim ends.
@@ -233,13 +159,16 @@ impl IdentityStore for PgIdentity {
         .transpose()
     }
 
+    async fn begin(&self, project: &ProjectId) -> Result<Work, StoreError> {
+        Work::begin(&self.pool, project).await
+    }
+
     async fn person(
         &self,
+        work: &mut Work,
         project: &ProjectId,
-        issuer: &str,
-        subject: &str,
+        (issuer, subject): (&str, &str),
     ) -> Result<Person, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         sqlx::query(
             "INSERT INTO person (project_id, issuer, subject) VALUES ($1::uuid, $2, $3)
              ON CONFLICT (project_id, issuer, subject) DO NOTHING",
@@ -247,15 +176,14 @@ impl IdentityStore for PgIdentity {
         .bind(project.as_str())
         .bind(issuer)
         .bind(subject)
-        .execute(&mut *transaction)
+        .execute(work.connection())
         .await?;
         let id: String =
             sqlx::query_scalar("SELECT id::text FROM person WHERE issuer = $1 AND subject = $2")
                 .bind(issuer)
                 .bind(subject)
-                .fetch_one(&mut *transaction)
+                .fetch_one(work.connection())
                 .await?;
-        transaction.commit().await?;
         Ok(Person {
             id: PersonId::parse(&id).map_err(|error| unknown(&error.0))?,
             issuer: issuer.to_owned(),
@@ -271,6 +199,11 @@ impl IdentityStore for PgIdentity {
         seconds: u32,
     ) -> Result<String, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
+        // An expired session opens nothing, yet would keep the provider's tokens; deleting it
+        // keeps them no longer than the session lasts, even for someone who never signs out.
+        sqlx::query("DELETE FROM console_session WHERE expires_at <= now()")
+            .execute(&mut *transaction)
+            .await?;
         let secret = secret(&mut transaction).await?;
         sqlx::query(
             "INSERT INTO console_session

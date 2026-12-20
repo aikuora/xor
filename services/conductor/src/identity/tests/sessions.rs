@@ -145,6 +145,23 @@ async fn an_expired_session_is_refused_in_postgres() {
 }
 
 #[tokio::test]
+async fn an_expired_session_keeps_no_token_once_a_session_opens_in_postgres() {
+    let platform = platformed().await;
+    platform.admin(SUBJECT).await;
+    sqlx::query("UPDATE console_session SET expires_at = now() - interval '1 second'")
+        .execute(&platform.database.admin)
+        .await
+        .unwrap();
+    let answer = platform.sign_in(ISSUER, SUBJECT, None).await;
+    assert!(session_cookie(&answer).is_some());
+    let sessions: Vec<bool> = sqlx::query_scalar("SELECT expires_at > now() FROM console_session")
+        .fetch_all(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(sessions, [true], "only the new session is kept");
+}
+
+#[tokio::test]
 async fn a_session_lasts_the_configured_lifetime_in_postgres() {
     let lifetime = Lifetime::new(90).unwrap();
     let platform = platformed_with(|mut platform| {

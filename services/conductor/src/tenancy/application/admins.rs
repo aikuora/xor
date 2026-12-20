@@ -2,7 +2,7 @@
 //! redeems to become one, and whether someone already is one. Redeeming an invitation is the only
 //! way to become a project admin.
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{InvitationId, ProjectId};
 
 use super::super::ports::TenancyStore;
@@ -24,16 +24,16 @@ pub async fn open_invitation(
     store.open_invitation(project, token).await
 }
 
-/// Names the person `issuer` vouched for as `subject` a project admin of `project` with
-/// `invitation`, which this uses up; `false` when someone already redeemed it.
+/// Names, as part of `work`, the person `issuer` vouched for as `subject` a project admin of
+/// `project` with `invitation`, which this uses up; `false` when someone already redeemed it.
 pub async fn redeem(
     store: &impl TenancyStore,
+    work: &mut Work,
     project: &ProjectId,
     invitation: &InvitationId,
-    issuer: &str,
-    subject: &str,
+    person: (&str, &str),
 ) -> Result<bool, StoreError> {
-    store.redeem(project, invitation, (issuer, subject)).await
+    store.redeem(work, project, invitation, person).await
 }
 
 /// Whether the person `issuer` vouched for as `subject` is a project admin of `project`.

@@ -3,7 +3,7 @@
 //! platform's stores together.
 
 use crate::credentials::standing as credential_standing;
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::governance::{Endpoint, Standing, ToolName, standing};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
@@ -32,18 +32,15 @@ impl RunCheck for PgRuns {
 impl Allowance for Platform {
     async fn grant(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         tool: &ToolName,
         endpoint: &Endpoint,
     ) -> Result<Standing, StoreError> {
-        standing(&self.governance, &self.deploys, project, tool, endpoint).await
+        let stores = (&self.governance, &self.deploys);
+        standing(stores, work, tool, endpoint).await
     }
 
-    async fn credential(
-        &self,
-        project: &ProjectId,
-        connector: &str,
-    ) -> Result<Standing, StoreError> {
-        credential_standing(&self.credentials, project, connector).await
+    async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {
+        credential_standing(&self.credentials, work, connector).await
     }
 }

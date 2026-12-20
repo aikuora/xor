@@ -2,7 +2,7 @@
 //! version declares becomes a Grant with its values, so what the next version keeps carries over
 //! and what it changes waits again.
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{PersonId, ProjectId};
 
 use super::super::domain::{Approved, Endpoint, Standing, ToolName, Use, applies};
@@ -26,7 +26,8 @@ pub struct GrantView {
 }
 
 /// Approves, as `person`, the changes of the version `approved` names, only while it is the
-/// project's newest with that manifest: a Grant of each use it declares, with its values.
+/// project's newest with that manifest: a Grant of each use it declares, with its values, written
+/// together with the record of the approval.
 pub async fn approve_changes(
     store: &impl GovernanceStore,
     versions: &impl Versions,
@@ -41,10 +42,14 @@ pub async fn approve_changes(
     if newest.version != approved.version || newest.hash != approved.hash {
         return Err(ChangesRefusal::Outdated);
     }
+    let mut work = store.begin(project).await?;
     store
-        .approve(project, approved, person, &newest.uses)
+        .approve(&mut work, (project, person), approved, &newest.uses)
         .await?;
-    recorder.record_changes(project, person).await?;
+    recorder
+        .record_changes(&mut work, (project, person))
+        .await?;
+    work.commit().await?;
     Ok(())
 }
 
@@ -81,12 +86,12 @@ pub async fn grants(
         .collect())
 }
 
-/// Where `tool`'s call of `endpoint` stands: allowed only by a Grant that applies and names that
-/// very endpoint; refused for the revocation of its Grant when that ended it.
+/// Where `tool`'s call of `endpoint` stands, read as part of `work`: allowed only by a Grant that
+/// applies and names that very endpoint; refused for the revocation of its Grant when that ended
+/// it.
 pub async fn standing(
-    store: &impl GovernanceStore,
-    versions: &impl Versions,
-    project: &ProjectId,
+    (store, versions): (&impl GovernanceStore, &impl Versions),
+    work: &mut Work,
     tool: &ToolName,
     endpoint: &Endpoint,
 ) -> Result<Standing, StoreError> {
@@ -95,11 +100,11 @@ pub async fn standing(
         connector: &endpoint.connector,
         endpoint: &endpoint.name,
     };
-    let (live, revoked) = store.grant_of(project, use_of).await?;
+    let (live, revoked) = store.grant_of(work, use_of).await?;
     let Some(kept) = live else {
         return Ok(revoked.map_or(Standing::Missing, |grant| Standing::Revoked(grant.into())));
     };
-    let newest = versions.newest(project).await?;
+    let newest = versions.newest_in(work).await?;
     let declared = newest.as_ref().map(|newest| newest.uses.as_slice());
     if applies(kept.values.as_ref(), declared) && kept.grant.endpoint == *endpoint {
         Ok(Standing::Applies)

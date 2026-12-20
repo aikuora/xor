@@ -2,7 +2,7 @@
 //! project by row-level security, which every module's store uses.
 
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::ids::ProjectId;
 
@@ -38,6 +38,66 @@ pub async fn in_project(
         .execute(&mut *transaction)
         .await?;
     Ok(transaction)
+}
+
+/// Writes of several modules that commit together or not at all: one transaction confined to a
+/// project, begun by a store and handed through each module's ports, so each module still writes
+/// only its own rows. Dropped without `commit`, it writes nothing and lets go of what it holds.
+pub struct Work {
+    transaction: Transaction<'static, Postgres>,
+}
+
+/// How a work holds a connector's calls: shared by a call being recorded, so calls never wait on
+/// each other, and alone by what ends or replaces what allows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Shared,
+    Alone,
+}
+
+/// The lock of one connector's calls in a project, held until the transaction ends. Two
+/// connectors whose names hash alike only wait on each other, which changes no outcome.
+const CALLS_SHARED: &str =
+    "SELECT pg_advisory_xact_lock_shared(hashtext('xor.calls'), hashtext($1 || '/' || $2))";
+const CALLS_ALONE: &str =
+    "SELECT pg_advisory_xact_lock(hashtext('xor.calls'), hashtext($1 || '/' || $2))";
+
+impl Work {
+    pub async fn begin(pool: &PgPool, project: &ProjectId) -> Result<Self, StoreError> {
+        Ok(Self {
+            transaction: in_project(pool, project).await?,
+        })
+    }
+
+    /// Where a store writes its part of the work.
+    pub fn connection(&mut self) -> &mut PgConnection {
+        &mut self.transaction
+    }
+
+    /// Holds `connector`'s calls in `project` until the work ends. A call is recorded only while
+    /// its work holds them shared, and a revocation or an entry holds them alone, so each call is
+    /// recorded wholly before or wholly after each of them, never across.
+    pub async fn hold(
+        &mut self,
+        project: &ProjectId,
+        connector: &str,
+        hold: Hold,
+    ) -> Result<(), StoreError> {
+        let lock = match hold {
+            Hold::Shared => CALLS_SHARED,
+            Hold::Alone => CALLS_ALONE,
+        };
+        sqlx::query(lock)
+            .bind(project.as_str())
+            .bind(connector)
+            .execute(&mut *self.transaction)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn commit(self) -> Result<(), StoreError> {
+        Ok(self.transaction.commit().await?)
+    }
 }
 
 /// A new random secret, made by PostgreSQL.
@@ -99,6 +159,29 @@ pub mod testing {
             _container: container,
             admin,
             app,
+        }
+    }
+
+    /// Lets every other future of the test run until `ready` holds.
+    pub async fn until(ready: impl Fn() -> bool) {
+        while !ready() {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Returns once a transaction waits for a connector's calls that another holds, or once `done`
+    /// holds, as it does when none ever waits.
+    pub async fn until_one_waits(database: &Database, done: impl Fn() -> bool) {
+        while !done() {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)",
+            )
+            .fetch_one(&database.admin)
+            .await
+            .unwrap();
+            if waits {
+                return;
+            }
         }
     }
 

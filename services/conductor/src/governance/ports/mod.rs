@@ -5,7 +5,7 @@ use std::future::Future;
 
 use serde_json::Value;
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId};
 
 use super::domain::{ApprovalState, Approved, Grant, Newest, Scope, ToolName, Use};
@@ -29,6 +29,9 @@ pub struct UseOf<'a> {
 }
 
 pub trait GovernanceStore: Sync {
+    /// A work of `project`, for writes that commit with their record entry.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
     /// The Grants of `tool` that are not revoked.
     fn grants(
         &self,
@@ -36,10 +39,11 @@ pub trait GovernanceStore: Sync {
         tool: &ToolName,
     ) -> impl Future<Output = Result<Vec<Kept>, StoreError>> + Send;
 
-    /// The Grant of the use that is not revoked, if any, and else the newest revoked one's id.
+    /// The Grant of the use that is not revoked, if any, and else the newest revoked one's id,
+    /// read as part of `work`.
     fn grant_of(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         use_of: UseOf<'_>,
     ) -> impl Future<Output = Result<(Option<Kept>, Option<GrantId>), StoreError>> + Send;
 
@@ -49,19 +53,21 @@ pub trait GovernanceStore: Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Kept>, StoreError>> + Send;
 
-    /// Writes a Grant of each of `uses`, keyed by its tool and endpoint, with its values, as
-    /// `person` approved them in `approved`, in place of the Grant of the same use.
+    /// Writes, as part of `work`, a Grant of each of `uses`, keyed by its tool and endpoint, with
+    /// its values, as `person` approved them in `approved`, in place of the Grant of the same use.
     fn approve(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
+        acting: (&ProjectId, &PersonId),
         approved: &Approved,
-        person: &PersonId,
         uses: &[Use],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Marks the Grant `grant` revoked by `person`, if it was not; the Grant as it was.
+    /// Marks, as part of `work`, the Grant `grant` revoked by `person`, if it was not, holding its
+    /// connector's calls alone until the work ends; the Grant as it was.
     fn revoke(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         grant: &GrantId,
         person: &PersonId,
@@ -103,6 +109,12 @@ pub trait Versions: Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Option<Newest>, StoreError>> + Send;
+
+    /// The project's newest kept version, read as part of `work`.
+    fn newest_in(
+        &self,
+        work: &mut Work,
+    ) -> impl Future<Output = Result<Option<Newest>, StoreError>> + Send;
 }
 
 /// The runs an approval or a revocation moves.
@@ -132,27 +144,36 @@ pub trait ApprovalRecorder: Sync {
         run: &RunId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Records that `person` approved a version's changes.
+    /// Records, as part of `work`, that `person` approved a version's changes.
     fn record_changes(
         &self,
-        project: &ProjectId,
-        person: &PersonId,
+        work: &mut Work,
+        acting: (&ProjectId, &PersonId),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Records that `person` revoked a Grant, and each run it refused, naming the revocation.
+    /// Records, as part of `work`, that `person` revoked a Grant, naming the revocation.
     fn record_revocation(
         &self,
+        work: &mut Work,
+        acting: (&ProjectId, &PersonId),
+        revocation: &RevocationId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records each run a revocation refused, naming it.
+    fn record_refused(
+        &self,
         project: &ProjectId,
-        person: &PersonId,
         revocation: &RevocationId,
         refused: &[RunId],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Whether every call recorded through `scope` belongs to a run that ended, or was recorded
-    /// longer ago than a call may take and is marked uncertain now.
+    /// Whether every call recorded through `scope` before `revocation` belongs to a run that
+    /// ended, or was recorded longer ago than it may still take to arrive and is marked uncertain
+    /// now.
     fn settled(
         &self,
         project: &ProjectId,
         scope: &Scope,
+        revocation: &RevocationId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }

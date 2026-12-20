@@ -2,7 +2,10 @@
 
 The credential store: it keeps each project's credentials sealed for that project's own key, and
 gives `egress` the one credential a call's connector or an OIDC code exchange needs, so no tool,
-app or model ever holds one. It serves flow 1, the governed write.
+app or model ever holds one. It serves flow 1, the governed write; flow 2, where the operator makes
+a project with the client secret of each OIDC provider it trusts, sealed by the operator's tool;
+and flow 3, where a project admin enters a connector's credential, sealed in their browser, and
+`conductor` has it deleted once they revoke it.
 
 ## How it works
 

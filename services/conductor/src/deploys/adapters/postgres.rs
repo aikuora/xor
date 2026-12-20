@@ -2,9 +2,9 @@
 //! function, the one query that reads across projects, which only answers their ids.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{StoreError, in_project};
+use crate::database::{StoreError, Work, in_project};
 use crate::ids::{ProjectId, VersionId};
 
 use super::super::domain::{Change, VersionState};
@@ -64,6 +64,26 @@ impl PgDeploys {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// The newest active version `connection`'s project keeps, if any.
+async fn newest(connection: &mut PgConnection) -> Result<Option<Kept>, StoreError> {
+    let row = sqlx::query(
+        "SELECT id::text AS id, number, encode(manifest_hash, 'hex') AS hash, manifest
+         FROM version WHERE state = 'active' ORDER BY number DESC LIMIT 1",
+    )
+    .fetch_optional(connection)
+    .await?;
+    row.map(|row| {
+        let id: String = row.try_get("id")?;
+        Ok(Kept {
+            version: VersionId::parse(&id).map_err(|error| unknown(&error.0))?,
+            number: number(row.try_get("number")?)?,
+            hash: row.try_get("hash")?,
+            manifest: row.try_get("manifest")?,
+        })
+    })
+    .transpose()
 }
 
 impl DeploysStore for PgDeploys {
@@ -152,22 +172,11 @@ impl DeploysStore for PgDeploys {
 
     async fn newest(&self, project: &ProjectId) -> Result<Option<Kept>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        let row = sqlx::query(
-            "SELECT id::text AS id, number, encode(manifest_hash, 'hex') AS hash, manifest
-             FROM version WHERE state = 'active' ORDER BY number DESC LIMIT 1",
-        )
-        .fetch_optional(&mut *transaction)
-        .await?;
-        row.map(|row| {
-            let id: String = row.try_get("id")?;
-            Ok(Kept {
-                version: VersionId::parse(&id).map_err(|error| unknown(&error.0))?,
-                number: number(row.try_get("number")?)?,
-                hash: row.try_get("hash")?,
-                manifest: row.try_get("manifest")?,
-            })
-        })
-        .transpose()
+        newest(&mut transaction).await
+    }
+
+    async fn newest_in(&self, work: &mut Work) -> Result<Option<Kept>, StoreError> {
+        newest(work.connection()).await
     }
 
     async fn finish(

@@ -45,6 +45,11 @@ fn entry(kind: EntryKind) -> NewEntry<'static> {
 /// running, the call is its own, a Grant of its tool applies to it and its connector has a live
 /// credential. `egress` sends it only once this returns the entry's id. A call a revocation refuses
 /// leaves one entry naming its run and the revocation.
+///
+/// The Grant and the credential are read and the entry written in one transaction, which holds the
+/// connector's calls from before they are read until it commits: a revocation holds them alone,
+/// so it either ended before they are read, and the call is refused, or waits until the call is
+/// recorded, and counts it.
 pub async fn record_call(
     (store, runs, allowance): (&impl RecordStore, &impl RunCheck, &impl Allowance),
     project: &ProjectId,
@@ -56,40 +61,41 @@ pub async fn record_call(
     let Some((tool, own)) = running.filter(|(_, own)| may_record(Some(own), endpoint)) else {
         return Err(RecordError::NotItsCall);
     };
-    let grant = allowance.grant(project, &tool, &own).await?;
-    let credential = allowance.credential(project, &own.connector).await?;
-    match allowed(&grant, &credential) {
-        Ok(()) => {}
+    let mut work = store.hold(project, &own.connector).await?;
+    let grant = allowance.grant(&mut work, &tool, &own).await?;
+    let credential = allowance.credential(&mut work, &own.connector).await?;
+    let revoked = match allowed(&grant, &credential) {
+        Ok(()) => None,
         Err(None) => return Err(RecordError::NotAllowed),
-        Err(Some(revocation)) => {
-            refused(store, project, run, &own, &revocation).await?;
-            return Err(RecordError::Revoked);
-        }
-    }
-    let entry = NewEntry {
-        run: Some(run),
-        endpoint: Some(endpoint),
-        content: Some(body),
-        ..entry(EntryKind::ExternalCall)
+        Err(Some(revocation)) => Some(revocation),
     };
-    Ok(store.append(project, entry).await?)
+    let entry = call_entry(run, (endpoint, body), revoked.as_ref());
+    let id = store.append_in(&mut work, project, entry).await?;
+    work.commit().await?;
+    revoked.map_or(Ok(id), |_| Err(RecordError::Revoked))
 }
 
-/// Records that `run`'s call to `endpoint` was refused because of `revocation`.
-async fn refused(
-    store: &impl RecordStore,
-    project: &ProjectId,
-    run: &RunId,
-    endpoint: &Endpoint,
-    revocation: &RevocationId,
-) -> Result<(), StoreError> {
-    let entry = NewEntry {
-        run: Some(run),
-        endpoint: Some(endpoint),
-        revocation: Some(revocation),
-        ..entry(EntryKind::CallRefused)
-    };
-    store.append(project, entry).await.map(drop)
+/// The entry of `run`'s call: the call with `body` as its content, or, once `revoked` refused it,
+/// the refusal naming that revocation.
+fn call_entry<'a>(
+    run: &'a RunId,
+    (endpoint, body): (&'a Endpoint, &'a str),
+    revoked: Option<&'a RevocationId>,
+) -> NewEntry<'a> {
+    match revoked {
+        None => NewEntry {
+            run: Some(run),
+            endpoint: Some(endpoint),
+            content: Some(body),
+            ..entry(EntryKind::ExternalCall)
+        },
+        Some(revocation) => NewEntry {
+            run: Some(run),
+            endpoint: Some(endpoint),
+            revocation: Some(revocation),
+            ..entry(EntryKind::CallRefused)
+        },
+    }
 }
 
 /// Records an approval or the end of a run.

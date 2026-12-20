@@ -3,9 +3,9 @@
 
 use serde_json::Value;
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{StoreError, in_project};
+use crate::database::{Hold, StoreError, Work, in_project};
 use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RunId};
 
 use super::super::domain::{
@@ -108,17 +108,31 @@ impl PgGovernance {
         bound: &[&str],
     ) -> Result<Vec<Kept>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        let mut query = sqlx::query(text);
-        for value in bound {
-            query = query.bind(*value);
-        }
-        let rows = query.fetch_all(&mut *transaction).await?;
+        let kept = select(&mut transaction, text, bound).await?;
         transaction.commit().await?;
-        rows.iter().map(kept).collect()
+        Ok(kept)
     }
 }
 
+/// The Grants `text` selects on `connection`, with `bound` as its parameters in order.
+async fn select(
+    connection: &mut PgConnection,
+    text: &'static str,
+    bound: &[&str],
+) -> Result<Vec<Kept>, StoreError> {
+    let mut query = sqlx::query(text);
+    for value in bound {
+        query = query.bind(*value);
+    }
+    let rows = query.fetch_all(connection).await?;
+    rows.iter().map(kept).collect()
+}
+
 impl GovernanceStore for PgGovernance {
+    async fn begin(&self, project: &ProjectId) -> Result<Work, StoreError> {
+        Work::begin(&self.pool, project).await
+    }
+
     async fn grants(&self, project: &ProjectId, tool: &ToolName) -> Result<Vec<Kept>, StoreError> {
         self.select(
             project,
@@ -130,32 +144,28 @@ impl GovernanceStore for PgGovernance {
 
     async fn grant_of(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         use_of: UseOf<'_>,
     ) -> Result<(Option<Kept>, Option<GrantId>), StoreError> {
         let bound = [use_of.tool.as_str(), use_of.connector, use_of.endpoint];
-        let live = self
-            .select(
-                project,
-                grants!(
-                    "WHERE tool = $1 AND connector = $2 AND endpoint = $3 AND revoked_at IS NULL"
-                ),
-                &bound,
-            )
-            .await?
-            .pop();
-        let revoked = self
-            .select(
-                project,
-                grants!(
-                    "WHERE tool = $1 AND connector = $2 AND endpoint = $3 AND revoked_at IS NOT NULL
-                     ORDER BY revoked_at DESC LIMIT 1"
-                ),
-                &bound,
-            )
-            .await?
-            .pop()
-            .map(|kept| kept.id);
+        let live = select(
+            work.connection(),
+            grants!("WHERE tool = $1 AND connector = $2 AND endpoint = $3 AND revoked_at IS NULL"),
+            &bound,
+        )
+        .await?
+        .pop();
+        let revoked = select(
+            work.connection(),
+            grants!(
+                "WHERE tool = $1 AND connector = $2 AND endpoint = $3 AND revoked_at IS NOT NULL
+                 ORDER BY revoked_at DESC LIMIT 1"
+            ),
+            &bound,
+        )
+        .await?
+        .pop()
+        .map(|kept| kept.id);
         Ok((live, revoked))
     }
 
@@ -172,12 +182,11 @@ impl GovernanceStore for PgGovernance {
 
     async fn approve(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
+        (project, person): (&ProjectId, &PersonId),
         approved: &Approved,
-        person: &PersonId,
         uses: &[Use],
     ) -> Result<(), StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         for each in uses {
             let facts =
                 serde_json::to_string(&each.facts).map_err(|error| unknown(&error.to_string()))?;
@@ -195,20 +204,31 @@ impl GovernanceStore for PgGovernance {
                 .bind(&each.credential)
                 .bind(facts)
                 .bind(person.as_str())
-                .execute(&mut *transaction)
+                .execute(work.connection())
                 .await?;
         }
-        transaction.commit().await?;
         Ok(())
     }
 
     async fn revoke(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         grant: &GrantId,
         person: &PersonId,
     ) -> Result<Option<Kept>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+        let connector: Option<String> = sqlx::query_scalar(
+            "SELECT connector FROM tool_grant WHERE id = $1::uuid AND revoked_at IS NULL",
+        )
+        .bind(grant.as_str())
+        .fetch_optional(work.connection())
+        .await?;
+        let Some(connector) = connector else {
+            return Ok(None);
+        };
+        // Held before the Grant is marked: a call being recorded through the connector commits
+        // first and is counted, or reads the Grant revoked.
+        work.hold(project, &connector, Hold::Alone).await?;
         let row = sqlx::query(
             "UPDATE tool_grant SET revoked_at = now(), revoked_by = $2::uuid
              WHERE id = $1::uuid AND revoked_at IS NULL
@@ -217,9 +237,8 @@ impl GovernanceStore for PgGovernance {
         )
         .bind(grant.as_str())
         .bind(person.as_str())
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(work.connection())
         .await?;
-        transaction.commit().await?;
         row.as_ref().map(kept).transpose()
     }
 

@@ -4,7 +4,7 @@
 
 use protocol::{Purpose, Sealed};
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_uses};
 use crate::governance::Scope;
 use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
@@ -45,36 +45,52 @@ impl Connectors for PgDeploys {
     }
 }
 
+/// The calls a connector's credential allowed: every call through the connector.
+fn scope(connector: &str) -> Scope {
+    Scope {
+        connector: connector.to_owned(),
+        use_of: None,
+    }
+}
+
 impl Revocations for Platform {
     async fn record_entered(
         &self,
-        project: &ProjectId,
-        person: &PersonId,
+        work: &mut Work,
+        (project, person): (&ProjectId, &PersonId),
     ) -> Result<(), StoreError> {
-        record_act(
-            &self.record,
-            project,
-            EntryKind::CredentialEntered,
-            person,
-            None,
-        )
-        .await
+        let act = (EntryKind::CredentialEntered, person);
+        record_act(&self.record, work, project, act, None).await
     }
 
-    async fn revoked(
+    async fn record_revoked(
         &self,
+        work: &mut Work,
         (project, person): (&ProjectId, &PersonId),
         revocation: &RevocationId,
-        scope: &Scope,
+    ) -> Result<(), StoreError> {
+        let act = (EntryKind::CredentialRevoked, person);
+        record_act(&self.record, work, project, act, Some(revocation)).await
+    }
+
+    async fn fail(
+        &self,
+        project: &ProjectId,
+        revocation: &RevocationId,
+        connector: &str,
     ) -> Result<Vec<RunId>, StoreError> {
-        let failed = fail(&self.runs, project, scope, REVOKED).await?;
-        let kind = EntryKind::CredentialRevoked;
-        record_act(&self.record, project, kind, person, Some(revocation)).await?;
+        let failed = fail(&self.runs, project, &scope(connector), REVOKED).await?;
         record_failed_runs(&self.record, project, revocation, &failed).await?;
         Ok(failed)
     }
 
-    async fn settled(&self, project: &ProjectId, scope: &Scope) -> Result<bool, StoreError> {
-        settled(&self.record, &self.runs, project, scope).await
+    async fn settled(
+        &self,
+        project: &ProjectId,
+        connector: &str,
+        revocation: &RevocationId,
+    ) -> Result<bool, StoreError> {
+        let scope = scope(connector);
+        settled(&self.record, &self.runs, project, (&scope, revocation)).await
     }
 }

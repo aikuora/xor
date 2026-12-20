@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::governance::Use;
 use crate::ids::{ProjectId, VersionId};
 
@@ -95,6 +95,12 @@ pub trait DeploysStore: Sync {
     fn newest(
         &self,
         project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
+
+    /// The project's newest active version, if any, read as part of `work`.
+    fn newest_in(
+        &self,
+        work: &mut Work,
     ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
     /// Ends a building version's build; false when it was no longer building.

@@ -5,7 +5,7 @@
 use protocol::{ProjectKey, Sealed};
 
 use crate::credentials::{EntryRefusal, enter, revoke};
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::governance::{Approved, ChangesRefusal, approve_changes};
 use crate::ids::{InvitationId, PersonId, ProjectId, RevocationId, VersionId};
 use crate::platform::Platform;
@@ -43,11 +43,11 @@ impl Tenants for PgTenancy {
 
     async fn redeem(
         &self,
-        project: &ProjectId,
-        invitation: &InvitationId,
-        (issuer, subject): (&str, &str),
+        work: &mut Work,
+        (project, invitation): (&ProjectId, &InvitationId),
+        person: (&str, &str),
     ) -> Result<bool, StoreError> {
-        redeem(self, project, invitation, issuer, subject).await
+        redeem(self, work, project, invitation, person).await
     }
 
     async fn is_admin(
@@ -77,8 +77,14 @@ impl Refusals for PgRecord {
         record_refused_sign_in(self, project, issuer, subject).await
     }
 
-    async fn redeemed(&self, project: &ProjectId, person: &PersonId) -> Result<(), StoreError> {
-        record_act(self, project, EntryKind::InvitationRedeemed, person, None).await
+    async fn redeemed(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        person: &PersonId,
+    ) -> Result<(), StoreError> {
+        let act = (EntryKind::InvitationRedeemed, person);
+        record_act(self, work, project, act, None).await
     }
 }
 

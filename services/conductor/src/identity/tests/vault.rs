@@ -33,6 +33,10 @@ pub struct Held {
     pub spent: BTreeSet<String>,
     /// The status every delete answers instead, when set.
     pub delete_status: Option<u16>,
+    /// Whether a store that kept a credential waits to answer until this is unset.
+    pub stores_wait: bool,
+    /// Whether a store kept a credential and waits to answer.
+    pub store_waiting: bool,
 }
 
 #[derive(Clone, Default)]
@@ -58,6 +62,31 @@ impl Vault {
     /// Answers every delete with `status`, or deletes again when `None`.
     pub fn answer_delete(&self, status: Option<u16>) {
         self.0.lock().unwrap().delete_status = status;
+    }
+
+    /// Has each store that keeps a credential wait to answer until `answer_stores`.
+    pub fn hold_store_answers(&self) {
+        self.0.lock().unwrap().stores_wait = true;
+    }
+
+    pub fn answer_stores(&self) {
+        self.0.lock().unwrap().stores_wait = false;
+    }
+
+    /// Whether a store kept a credential and waits to answer.
+    pub fn store_waits(&self) -> bool {
+        self.0.lock().unwrap().store_waiting
+    }
+
+    /// Waits, once a store kept a credential, until stores answer again.
+    async fn answer_when_told(&self) {
+        let waits = || self.0.lock().unwrap().stores_wait;
+        let waiting = waits();
+        self.0.lock().unwrap().store_waiting = waiting;
+        while waits() {
+            tokio::task::yield_now().await;
+        }
+        self.0.lock().unwrap().store_waiting = false;
     }
 }
 
@@ -124,11 +153,24 @@ fn judged(held: &Held, project: &str, body: &Bytes) -> Result<Sealed, StatusCode
 
 async fn store(
     State(vault): State<Vault>,
-    Path((project, purpose, name)): Path<(String, String, String)>,
+    Path(named): Path<(String, String, String)>,
     body: Bytes,
 ) -> StatusCode {
+    let status = kept(&vault, named, &body);
+    if status.is_success() {
+        vault.answer_when_told().await;
+    }
+    status
+}
+
+/// Keeps a sealed credential by its project, purpose and name, as `vault` would.
+fn kept(
+    vault: &Vault,
+    (project, purpose, name): (String, String, String),
+    body: &Bytes,
+) -> StatusCode {
     let mut held = vault.0.lock().unwrap();
-    let sealed = match judged(&held, &project, &body) {
+    let sealed = match judged(&held, &project, body) {
         Ok(sealed) => sealed,
         Err(status) => return status,
     };

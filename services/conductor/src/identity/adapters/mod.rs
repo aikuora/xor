@@ -5,3 +5,4 @@ pub mod http;
 pub mod modules;
 pub mod oidc;
 pub mod postgres;
+mod rows;

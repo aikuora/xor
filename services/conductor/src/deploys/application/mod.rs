@@ -1,13 +1,13 @@
 //! Deploys' use cases: uploading a version, reading how it went, handing out its build, keeping the
 //! build's verdict, and what the newest version declares and asks a project admin to approve.
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
 use super::domain::{BUNDLE_MAX_BYTES, Change, Tool, VersionState, parse, uses, waiting};
 pub use super::ports::Listed;
-use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished};
+use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished, Kept};
 
 /// How many versions the console's list of versions holds at most: the newest ones.
 pub const VERSIONS_LISTED: u32 = 100;
@@ -132,16 +132,26 @@ pub async fn newest_uses(
     store: &impl DeploysStore,
     project: &ProjectId,
 ) -> Result<Option<Newest>, StoreError> {
-    let Some(kept) = store.newest(project).await? else {
-        return Ok(None);
-    };
+    store.newest(project).await?.map(newest_of).transpose()
+}
+
+/// As `newest_uses`, read as part of `work`.
+pub async fn newest_uses_in(
+    store: &impl DeploysStore,
+    work: &mut Work,
+) -> Result<Option<Newest>, StoreError> {
+    store.newest_in(work).await?.map(newest_of).transpose()
+}
+
+/// A kept version, with each tool's use of each endpoint its manifest declares.
+fn newest_of(kept: Kept) -> Result<Newest, StoreError> {
     // A kept manifest followed the format when it was kept.
     let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
-    Ok(Some(Newest {
+    Ok(Newest {
         version: kept.version,
         hash: kept.hash,
         uses: uses(&manifest),
-    }))
+    })
 }
 
 /// The version that waits for a project admin, as the console shows it: the project's newest

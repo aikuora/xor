@@ -5,7 +5,7 @@ use std::future::Future;
 
 use protocol::{ProjectKey, Sealed};
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{InvitationId, OperatorId, ProjectId};
 pub use crate::vault::VaultError;
 
@@ -119,10 +119,11 @@ pub trait TenancyStore: Sync {
         token: &str,
     ) -> impl Future<Output = Result<Option<InvitationId>, StoreError>> + Send;
 
-    /// Names the person `issuer` vouched for as `subject` a project admin of `project` by
-    /// redeeming `invitation`; `false` when it was already redeemed.
+    /// Names, as part of `work`, the person `issuer` vouched for as `subject` a project admin of
+    /// `project` by redeeming `invitation`; `false` when it was already redeemed.
     fn redeem(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         invitation: &InvitationId,
         person: (&str, &str),

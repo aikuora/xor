@@ -3,9 +3,12 @@
 //! `vault` that keeps its credential contract. Each attack the security zones name has its own
 //! test, named as the attack.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 
-use crate::identity::tests::governed::{ADMIN, CONNECTORS, governed};
+use crate::database::testing::{until, until_one_waits};
+use crate::identity::tests::governed::{ADMIN, CONNECTORS, REVOCATION, governed};
 use crate::identity::tests::vault::{key_id, sealed};
 use crate::identity::tests::{Answer, Platformed, platformed};
 
@@ -127,6 +130,45 @@ async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queue
         platform.revoke_credential(&session, "notes").await.status,
         404
     );
+}
+
+#[tokio::test]
+async fn a_revocations_delete_never_deletes_a_credential_entered_meanwhile_in_postgres() {
+    let (platform, session) = governed().await;
+    platform.vault.answer_delete(Some(500));
+    let revoked = platform.revoke_credential(&session, "notes").await;
+    let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
+    platform.vault.answer_delete(None);
+    // The next entry's credential is kept in vault, and vault's answer waits, so it is not
+    // recorded live yet when the revocation's delete is asked again.
+    platform.vault.hold_store_answers();
+    let read = AtomicBool::new(false);
+    let stored = || platform.vault.store_waits();
+    let entering = platform.enter(&session, "notes");
+    let reading = async {
+        until(stored).await;
+        let values = [platform.project.as_str(), revocation.as_str()];
+        let answer = platform.read(&session, REVOCATION, &values).await;
+        read.store(true, Ordering::SeqCst);
+        answer
+    };
+    let answering = async {
+        until(stored).await;
+        until_one_waits(&platform.database, || read.load(Ordering::SeqCst)).await;
+        platform.vault.answer_stores();
+    };
+    let (entered, state, ()) = tokio::join!(entering, reading, answering);
+    assert_eq!(entered.status, 200);
+    assert_eq!(state.json()["state"], "confirmed");
+    assert!(
+        platform
+            .vault
+            .holds(&platform.project, "connector", "notes")
+    );
+    let connectors = platform
+        .read(&session, CONNECTORS, &[&platform.project])
+        .await;
+    assert_eq!(connectors.json()["connectors"][0]["state"], "live");
 }
 
 #[tokio::test]

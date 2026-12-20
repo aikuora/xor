@@ -5,6 +5,10 @@ use crate::ids::VersionId;
 
 /// How long after a reauthentication an act may be performed, in seconds.
 pub const REAUTHENTICATED_SECONDS: i64 = 300;
+/// How far ahead of conductor's clock a provider's may run, in seconds. An `auth_time` further
+/// ahead is refused: counted from a moment still to come, it would stretch the time an act may be
+/// performed in past `REAUTHENTICATED_SECONDS`.
+pub const CLOCK_SKEW_SECONDS: i64 = 60;
 
 /// What an admin asks to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +109,8 @@ pub enum ActRefusal {
     NotReauthenticated,
     #[error("the sign-in made for the act is over 5 minutes old; sign in again for it")]
     Stale,
+    #[error("the provider says the person authenticated later than now; its clock runs ahead")]
+    Ahead,
 }
 
 /// An act as its session finds it. Times are seconds since the Unix epoch, as an ID token's
@@ -125,13 +131,17 @@ pub struct ActState {
 
 impl ActState {
     /// A sign-in made for the act counts only if the person authenticated after it was asked for,
-    /// so a provider that reused an earlier sign-in is refused.
+    /// so a provider that reused an earlier sign-in is refused, and not later than now, give or
+    /// take the clocks' skew.
     pub fn accepts(&self, auth_time: i64) -> Result<(), ActRefusal> {
         if self.performed {
             return Err(ActRefusal::Performed);
         }
         if auth_time < self.created {
             return Err(ActRefusal::NotReauthenticated);
+        }
+        if auth_time > self.now.saturating_add(CLOCK_SKEW_SECONDS) {
+            return Err(ActRefusal::Ahead);
         }
         Ok(())
     }

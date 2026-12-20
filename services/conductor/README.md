@@ -21,7 +21,9 @@ serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by def
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
 connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
 bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
-only its project's rows. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
+only its project's rows. What a project admin does and its record entry commit together: the
+module that does it begins one transaction (`Work`), each module writes its own rows in it through
+its ports, and it commits once, so neither is ever kept without the other. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
 from the file `XOR_CONDUCTOR_VAULT_KEY_FILE` (a Compose secret), never from the environment
 itself, and `egress`'s outbound requests API at `XOR_CONDUCTOR_EGRESS_URL`, its only way to the
 OIDC providers. `XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
@@ -79,12 +81,19 @@ public interface; the `layers` check keeps it so.
   removes them stops it when it is kept, and approving that version makes it apply again; the
   walking skeleton's fixture Grant keeps no values and applies only while the project has no
   version. A tool is called only while exactly one of its Grants applies, and a write waits for the
-  approval of its exact effect (the tool and its input), which is answered once. Revoking a Grant,
-  which needs no new sign-in, marks it revoked by its person, fails the runs waiting or queued on it
-  and records the revocation; the Grant's id is the revocation's. A revocation is `pending` until
-  every call recorded through it belongs to a run that ended, or was recorded longer ago than
-  `link`'s call time limit, 30 seconds, and is then marked uncertain in the record; then
-  `confirmed`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `standing`, the
+  approval of its exact effect (the tool and its input), which is answered once; approving a
+  version's changes writes its Grants and records the approval in one transaction. Revoking a
+  Grant, which needs no new sign-in, marks it revoked by its person and records the revocation in
+  one transaction that holds its connector's calls alone (a transaction-scoped advisory lock per
+  project and connector, which a call being recorded holds shared), so each call is recorded wholly
+  before the revocation, and counted by it, or after it, and refused; then it fails the runs
+  waiting or queued on it. The Grant's id is the revocation's. A revocation is `pending` until every
+  call recorded through it before the revocation's own entry belongs to a run that ended, or was
+  recorded longer ago than three of `link`'s call time limits, 90 seconds, and is then marked
+  uncertain in the record; then `confirmed`. Three, since after a call is recorded `egress` may
+  still be waiting on the record's answer, then opens the credential in `vault`, and only then
+  sends, each an exchange `link` ends after 30 seconds. A call recorded after the revocation, once
+  the use is approved again, never moves it back to `pending`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `standing`, the
   route that approves an effect, and `console`'s routes of the waiting Grants, revoking one and a
   revocation's state.
 - **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue`, `running_call`,
@@ -98,7 +107,10 @@ public interface; the `layers` check keeps it so.
   who acted; and for a revocation and each refusal it caused, the revocation. A call is recorded
   only while its run is running, the call is its own, a Grant of its tool applies to it and its
   connector has a live credential; a running run's call refused because either was revoked leaves
-  one entry naming its run and the revocation. Interface: `record_event`, `record_act`,
+  one entry naming its run and the revocation. The Grant and the credential are read and the entry
+  written in one transaction that holds the connector's calls shared, so a revocation, which holds
+  them alone, either ended before they are read or waits until the entry commits. An entry about what a project
+  admin did is written in the transaction of what they did (`record_act`). Interface: `record_event`, `record_act`,
   `record_failed_runs`, `settled`, `record_refused_sign_in`, `refused_sign_ins` and the record
   route.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation`,
@@ -139,7 +151,8 @@ public interface; the `layers` check keeps it so.
   waits for no one, and what is removed waits for no one either. A version is `active` once kept;
   the newest active one is the project's, and its changes are what `console` shows waiting, with
   every text the builder deployed, such as a tool's description, as plain JSON data. Interface: the
-  deploy routes, `console`'s route of the waiting version, `newest_uses`, and the work routes for
+  deploy routes, `console`'s route of the waiting version, `newest_uses` and `newest_uses_in`, its
+  read in another module's transaction, and the work routes for
   builds and for the projects with work.
 - **identity** owns `person`, `sign_in`, `console_session` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
@@ -156,17 +169,19 @@ public interface; the `layers` check keeps it so.
   anyone else is refused, with a record entry naming their issuer and subject and no person kept,
   at most 5 entries per person an hour. A session, cookie `__Host-xor_session` (`SameSite=Strict`),
   keeps the provider's ID and access tokens, which never reach the browser, never a refresh token,
-  counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out.
+  counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out,
+  or, once expired, when the project's next session opens, so its tokens are not kept longer.
   An act is asked for with what it is about: approving a version's changes names the version and
   its manifest's hash, entering or revoking a credential names the connector, and entering one is
   answered with its ticket and the project's public key and its id, which `vault` makes. It is
   answered with a sign-in at the session person's issuer with `prompt=login` and `max_age=0`, and
   performed once, by the same session, only after an ID token whose `auth_time` is no older than
-  the act and within 5 minutes of it: the act's row stays held while its effect is performed, by
+  the act, no later than now give or take 60 seconds of clock skew, and within 5 minutes of it: the act's row stays held while its effect is performed, by
   governance or credentials through the `Effects` port, and is marked performed only once the
   effect succeeded, so a refused effect leaves it to perform again and none is performed twice.
   Entering a credential carries exactly one sealed credential naming the act's ticket. A redemption
-  is recorded with the person who redeemed. Every route of `console`, its own and the other
+  names the person a project admin, keeps them as a person, and records it with them in one
+  transaction. Every route of `console`, its own and the other
   modules', checks the session and the project-admin role again (`ProjectAdmin`), and every one
   that changes something the `Origin` and a JSON body (`console_admin`). Interface:
   `platform_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`, `Lifetime`, `ProjectAdmin`,
@@ -175,12 +190,15 @@ public interface; the `layers` check keeps it so.
   connector of a project, by the connector's name, so it outlives versions, who entered it and
   when, and once revoked, who revoked it, when, and when `vault` deleted it; never its bytes. An
   entry stores the sealed bytes in `vault` unopened first, where the ticket is spent, and only then
-  records the credential live, in place of a live one. Revoking marks it revoked, fails the runs
-  waiting or queued on its connector, records the revocation, whose id is the credential's, and has
-  `vault` delete it; a delete `vault` cannot make now is asked again whenever the revocation's state
-  is read, and a credential entered for the connector since replaced the revoked one in `vault`
-  already. Its revocation is `confirmed` once `vault` deleted it and every call through it is done
-  with, as governance's. Interface: `enter`, `revoke`, `revocation`, `standing`, and `console`'s
+  records the credential live, in place of a live one, with the record of its entry. Revoking marks
+  it revoked and records the revocation, whose id is the credential's, in one transaction, fails
+  the runs waiting or queued on its connector, and has `vault` delete it; a delete `vault` cannot
+  make now is asked again whenever the revocation's state is read, and a credential entered for the
+  connector since replaced the revoked one in `vault` already. An entry, a revocation and a delete
+  each hold the connector's calls alone, the entry from before `vault` stores the bytes until they
+  are recorded live, so a delete never falls in between and deletes a new credential by its name.
+  Its revocation is `confirmed` once `vault` deleted it and every call through it before the
+  revocation is done with, as governance's. Interface: `enter`, `revoke`, `revocation`, `standing`, and `console`'s
   route of each connector with where its credential stands.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
@@ -403,14 +421,15 @@ sequenceDiagram
   alt not running, or not its endpoint
     A-->>H: refused, 409
   else its own call
-    A->>G: does a Grant of its tool apply? is its connector's credential live?
+    A->>S: begin a transaction holding the connector's calls shared
+    A->>G: in it: does a Grant of its tool apply? is its connector's credential live?
     alt either revoked
       A->>S: call.refused entry naming the run and the revocation
       A-->>H: refused, 409
     else neither
       A-->>H: refused, 409
     else both
-      A->>S: content and external_call entry, one transaction
+      A->>S: content and external_call entry, in the held transaction
       A-->>H: 201 with the entry's id
     end
   end
@@ -434,7 +453,7 @@ sequenceDiagram
     G-->>H: refused, 409, the act left to perform
   else the newest
     G->>S: a Grant per tool and endpoint, with the version's values
-    G->>R: record changes.approved with the person
+    G->>R: record changes.approved with the person, in the same transaction
     I->>I: mark the act performed
     H-->>H: 200
   end
@@ -454,12 +473,13 @@ sequenceDiagram
   B->>B: seal the credential for the project's key, naming the act's ticket
   B->>H: perform(act, sealed)
   H->>C: enter(project, person, connector, sealed)
+  C->>S: hold the connector's calls alone, until the credential is live
   C->>V: PUT the sealed bytes, unopened, spending the ticket
   alt vault refuses
     C-->>H: 400, 409, 413, 422 or 502, nothing kept
   else stored
     C->>S: the connector's credential live, in place of a live one
-    C->>R: record credential.entered with the person
+    C->>R: record credential.entered with the person, in the same transaction
     H-->>H: 200
   end
 ```
@@ -475,15 +495,16 @@ sequenceDiagram
   participant R as record
   participant V as vault
   H->>A: revoke(project, person, Grant or connector)
-  A->>S: mark it revoked by the person
+  A->>S: hold its connector's calls alone and mark it revoked by the person
+  A->>R: record the revocation, in the same transaction
   A->>Q: fail the waiting and queued runs it covers, with the reason
-  A->>R: record the revocation and each failed run with it
+  A->>R: record each failed run with the revocation
   opt a credential
-    A->>V: DELETE the credential, asked again later if it fails
+    A->>V: DELETE the credential, holding the connector alone, asked again later if it fails
   end
   H-->>H: 200 with the revocation, pending
   H->>A: revocation(project, id)
-  A->>R: every call through it: its run ended, or older than the call time limit?
+  A->>R: every call through it before its entry: its run ended, or older than 90 seconds?
   A->>R: mark each older call of a run still going uncertain, once
   H-->>H: 200, confirmed once vault deleted it and no call is pending
 ```

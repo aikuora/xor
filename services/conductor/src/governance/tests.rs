@@ -4,11 +4,13 @@
 //! record keeps of each. Each attack the security zones name has its own test, named as the attack.
 
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 use crate::identity::tests::governed::{
     ADMIN, CHANGES, CONNECTORS, GRANTS, REVOCATION, REVOKE_GRANT, VERSIONS, governed, notes,
 };
-use crate::identity::tests::{Call, platformed};
+use crate::identity::tests::vault::sealed;
+use crate::identity::tests::{Call, ISSUER, platformed, session_cookie};
 use crate::platform::testing::ORIGIN;
 
 const NOTES: &str = "api.notes.example";
@@ -422,11 +424,12 @@ async fn a_revocation_is_confirmed_once_calls_through_it_end_or_are_marked_uncer
 
     let (again, session) = governed().await;
     let lingering = again.running_run().await;
-    // A call recorded a minute ago, longer than any call may take, whose run never ended.
+    // A call recorded two minutes ago, longer than any call may still take to arrive, whose run
+    // never ended.
     sqlx::query(
         "INSERT INTO record_entry (project_id, run_id, kind, connector, method, path, recorded_at)
          VALUES ($1::uuid, $2::uuid, 'external_call', 'notes', 'POST', '/notes',
-                 clock_timestamp() - interval '1 minute')",
+                 clock_timestamp() - interval '2 minutes')",
     )
     .bind(&again.project)
     .bind(&lingering)
@@ -481,4 +484,124 @@ async fn a_redemption_an_approval_each_entry_and_each_revocation_are_recorded_wi
             "{kind}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_call_recorded_after_a_revocation_leaves_it_confirmed_in_postgres() {
+    let (platform, session) = governed().await;
+    let grant = only_grant(&platform, &session).await;
+    assert_eq!(platform.revoke_grant(&session, &grant).await.status, 200);
+    let values = [platform.project.as_str(), grant.as_str()];
+    let state = |answer: crate::identity::tests::Answer| answer.json()["state"].clone();
+    assert_eq!(
+        state(platform.read(&session, REVOCATION, &values).await),
+        "confirmed"
+    );
+    // The use approved again, and a call through it whose run goes on, then one recorded long ago
+    // whose run never ended: neither is the revocation's.
+    assert_eq!(platform.approve_newest(&session).await.status, 200);
+    let later = platform.running_run().await;
+    assert_eq!(platform.record(&later).await.status, 201);
+    let lingering = platform.running_run().await;
+    sqlx::query(
+        "INSERT INTO record_entry (project_id, run_id, kind, connector, method, path, recorded_at)
+         VALUES ($1::uuid, $2::uuid, 'external_call', 'notes', 'POST', '/notes',
+                 clock_timestamp() - interval '2 minutes')",
+    )
+    .bind(&platform.project)
+    .bind(&lingering)
+    .execute(&platform.database.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        state(platform.read(&session, REVOCATION, &values).await),
+        "confirmed"
+    );
+    assert_eq!(platform.entries("external_call.uncertain").await.len(), 0);
+}
+
+/// Makes every record entry of `kind` fail, as a record that cannot be written would.
+async fn entries_fail(platform: &crate::identity::tests::Platformed, kind: &str) {
+    let refuse = format!(
+        "CREATE OR REPLACE FUNCTION entry_fails() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'the record cannot be written'; END $$;
+         DROP TRIGGER IF EXISTS entry_fails ON record_entry;
+         CREATE TRIGGER entry_fails BEFORE INSERT ON record_entry FOR EACH ROW
+             WHEN (NEW.kind = '{kind}') EXECUTE FUNCTION entry_fails();"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(refuse))
+        .execute(&platform.database.admin)
+        .await
+        .unwrap();
+}
+
+/// Asks for the act `body` names as `session`, signs in again for it as `ADMIN`, and performs it
+/// with the payload `payload` makes of the act's answer: the status, read without the contract,
+/// which declares no store's failure.
+async fn performed(
+    platform: &crate::identity::tests::Platformed,
+    session: &str,
+    body: &Value,
+    payload: impl FnOnce(&Value) -> Value,
+) -> u16 {
+    let asked = platform.ask(session, body).await;
+    platform.reauthenticate(&asked, ADMIN).await;
+    let act = asked.json();
+    let path = format!(
+        "/v1/projects/{}/acts/{}/perform",
+        platform.project,
+        act["id"].as_str().unwrap()
+    );
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("cookie", session)
+        .header("origin", ORIGIN)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(payload(&act).to_string()))
+        .unwrap();
+    let answer = platform.router.clone().oneshot(request).await.unwrap();
+    answer.status().as_u16()
+}
+
+#[tokio::test]
+async fn an_act_whose_record_entry_fails_leaves_no_effect_in_postgres() {
+    let platform = platformed().await;
+    entries_fail(&platform, "invitation.redeemed").await;
+    let refused = platform
+        .sign_in(ISSUER, ADMIN, Some(&platform.invitation.clone()))
+        .await;
+    assert!(session_cookie(&refused).is_none());
+    for table in ["project_admin", "person"] {
+        let query = format!("SELECT count(*) FROM {table}");
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_one(&platform.database.admin)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    // No kind of entry fails from here on, until the next is named.
+    entries_fail(&platform, "none").await;
+    let session = platform.admin(ADMIN).await;
+    platform.deploy(&notes(NOTES, DESCRIPTION)).await;
+    entries_fail(&platform, "changes.approved").await;
+    let waiting = platform.waiting(&session).await;
+    let approving = json!({
+        "kind": "approve_changes",
+        "version_id": waiting["version_id"],
+        "manifest_hash": waiting["manifest_hash"]
+    });
+    let status = performed(&platform, &session, &approving, |_| json!({})).await;
+    assert_eq!(status, 500);
+    assert_eq!(platform.rows("tool_grant").await, 0);
+    entries_fail(&platform, "credential.entered").await;
+    assert_eq!(platform.approve_newest(&session).await.status, 200);
+    let entering = json!({"kind": "enter_credential", "connector": "notes"});
+    let status = performed(&platform, &session, &entering, |act| {
+        let key = act["key"].as_str().unwrap();
+        json!({"sealed": sealed(key, act["ticket"].as_str().unwrap())})
+    })
+    .await;
+    assert_eq!(status, 500);
+    assert_eq!(platform.rows("connector_credential").await, 0);
 }

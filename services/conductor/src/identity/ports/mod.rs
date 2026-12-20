@@ -9,7 +9,7 @@ use std::future::Future;
 use protocol::{ProjectKey, Sealed};
 use serde_json::{Map, Value};
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{ActId, InvitationId, PersonId, ProjectId, RevocationId, SessionId, VersionId};
 use crate::vault::VaultError;
 
@@ -103,12 +103,16 @@ pub trait IdentityStore: Sync {
         state: &str,
     ) -> impl Future<Output = Result<Option<SignIn>, StoreError>> + Send;
 
-    /// The person `issuer` vouched for as `subject` in `project`, made the first time.
+    /// A work of `project`, for writes that commit with their record entry.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
+    /// The person `issuer` vouched for as `subject` in `project`, made the first time as part of
+    /// `work`.
     fn person(
         &self,
+        work: &mut Work,
         project: &ProjectId,
-        issuer: &str,
-        subject: &str,
+        person: (&str, &str),
     ) -> impl Future<Output = Result<Person, StoreError>> + Send;
 
     /// Opens a session of `person` for `seconds`, keeping `tokens`; the random value of its cookie,
@@ -300,11 +304,12 @@ pub trait Tenants: Sync {
         token: &str,
     ) -> impl Future<Output = Result<Option<InvitationId>, StoreError>> + Send;
 
-    /// Names the person project admin with `invitation`; `false` once someone redeemed it.
+    /// Names, as part of `work`, the person project admin with `invitation` of its project; `false`
+    /// once someone redeemed it.
     fn redeem(
         &self,
-        project: &ProjectId,
-        invitation: &InvitationId,
+        work: &mut Work,
+        invitation: (&ProjectId, &InvitationId),
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
@@ -331,9 +336,10 @@ pub trait Refusals: Sync {
         person: (&str, &str),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Records that `person` redeemed an invitation and became a project admin.
+    /// Records, as part of `work`, that `person` redeemed an invitation and became a project admin.
     fn redeemed(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         person: &PersonId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;

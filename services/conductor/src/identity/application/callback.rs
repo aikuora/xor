@@ -3,7 +3,7 @@
 //! person refused and recorded, or the act reauthenticated.
 
 use crate::database::StoreError;
-use crate::ids::{ActId, ProjectId, SessionId};
+use crate::ids::{ActId, InvitationId, ProjectId, SessionId};
 
 use super::super::domain::{ActRefusal, Cookie, Purpose, REFUSAL_PERIOD_SECONDS, refusal_recorded};
 use super::super::ports::{
@@ -70,8 +70,8 @@ pub async fn callback<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenant
             reauthenticated(ports, project, (session, act), &sign_in.issuer, &verified).await
         }
         Purpose::Redeem(invitation) => {
-            if ports.tenants.redeem(project, invitation, person).await? {
-                redeemed(ports, console, project, person, &tokens).await
+            if redeem(ports, project, invitation, person).await? {
+                open(ports, console, project, person, &tokens).await
             } else {
                 admit(ports, console, project, person, &tokens).await
             }
@@ -172,19 +172,30 @@ async fn admit<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
     Err(CallbackRefusal::NotAdmin)
 }
 
-/// Opens a session of the person who just redeemed an invitation, and records the redemption with
-/// them.
-async fn redeemed<S: IdentityStore, P, R, T, F: Refusals>(
+/// Names the person a project admin with `invitation`, as a person of the project, and records the
+/// redemption with them, all together; `false` when someone already redeemed it, and then nothing
+/// is kept.
+async fn redeem<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
     project: &ProjectId,
-    (issuer, subject): (&str, &str),
-    tokens: &Tokens,
-) -> Result<Landing, CallbackRefusal> {
-    let landing = open(ports, console, project, (issuer, subject), tokens).await?;
-    let person = ports.store.person(project, issuer, subject).await?;
-    ports.refusals.redeemed(project, &person.id).await?;
-    Ok(landing)
+    invitation: &InvitationId,
+    person: (&str, &str),
+) -> Result<bool, CallbackRefusal> {
+    let mut work = ports.store.begin(project).await?;
+    if !ports
+        .tenants
+        .redeem(&mut work, (project, invitation), person)
+        .await?
+    {
+        return Ok(false);
+    }
+    let named = ports.store.person(&mut work, project, person).await?;
+    ports
+        .refusals
+        .redeemed(&mut work, project, &named.id)
+        .await?;
+    work.commit().await?;
+    Ok(true)
 }
 
 /// Opens a session of the person, keeping the provider's tokens.
@@ -192,10 +203,12 @@ async fn open<S: IdentityStore, P, R, T, F>(
     ports: &Ports<'_, S, P, R, T, F>,
     console: &Console,
     project: &ProjectId,
-    (issuer, subject): (&str, &str),
+    person: (&str, &str),
     tokens: &Tokens,
 ) -> Result<Landing, CallbackRefusal> {
-    let person = ports.store.person(project, issuer, subject).await?;
+    let mut work = ports.store.begin(project).await?;
+    let person = ports.store.person(&mut work, project, person).await?;
+    work.commit().await?;
     let secret = ports
         .store
         .open_session(project, &person.id, tokens, console.lifetime.seconds())

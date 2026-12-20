@@ -27,7 +27,9 @@ fn scope(kept: &Kept) -> Scope {
 }
 
 /// Revokes `grant` as `person`: from now on no call it allowed is recorded, and the runs waiting or
-/// queued on it fail, each recorded with the revocation.
+/// queued on it fail, each recorded with the revocation. The Grant is marked and the revocation
+/// recorded together, while its connector's calls are held alone, so each call is recorded wholly
+/// before the revocation, and counted by it, or after, and refused.
 pub async fn revoke(
     store: &impl GovernanceStore,
     queue: &impl RunQueue,
@@ -35,14 +37,19 @@ pub async fn revoke(
     (project, person): (&ProjectId, &PersonId),
     grant: &GrantId,
 ) -> Result<RevocationId, RevokeRefusal> {
+    let mut work = store.begin(project).await?;
     let kept = store
-        .revoke(project, grant, person)
+        .revoke(&mut work, project, grant, person)
         .await?
         .ok_or(RevokeRefusal::NotFound)?;
-    let refused = queue.fail(project, &scope(&kept), REVOKED).await?;
-    let revocation = RevocationId::from(kept.id);
+    let revocation = RevocationId::from(kept.id.clone());
     recorder
-        .record_revocation(project, person, &revocation, &refused)
+        .record_revocation(&mut work, (project, person), &revocation)
+        .await?;
+    work.commit().await?;
+    let refused = queue.fail(project, &scope(&kept), REVOKED).await?;
+    recorder
+        .record_refused(project, &revocation, &refused)
         .await?;
     Ok(revocation)
 }
@@ -57,5 +64,10 @@ pub async fn revocation(
     let Some(kept) = store.revoked(project, grant).await? else {
         return Ok(None);
     };
-    Ok(Some(recorder.settled(project, &scope(&kept)).await?))
+    let revocation = RevocationId::from(kept.id.clone());
+    Ok(Some(
+        recorder
+            .settled(project, &scope(&kept), &revocation)
+            .await?,
+    ))
 }

@@ -4,7 +4,7 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
-use crate::database::{StoreError, in_project, unknown};
+use crate::database::{Hold, StoreError, Work, in_project, unknown};
 use crate::ids::{CredentialId, PersonId, ProjectId};
 
 use super::super::domain::CredentialState;
@@ -65,34 +65,32 @@ fn entered(row: &PgRow) -> Result<Entered, StoreError> {
 }
 
 impl CredentialsStore for PgCredentials {
+    async fn hold(&self, project: &ProjectId, connector: &str) -> Result<Work, StoreError> {
+        let mut work = Work::begin(&self.pool, project).await?;
+        work.hold(project, connector, Hold::Alone).await?;
+        Ok(work)
+    }
+
     async fn enter(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
+        (project, person): (&ProjectId, &PersonId),
         connector: &str,
-        person: &PersonId,
     ) -> Result<CredentialId, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let id: String = sqlx::query_scalar(ENTER)
             .bind(project.as_str())
             .bind(connector)
             .bind(person.as_str())
-            .fetch_one(&mut *transaction)
+            .fetch_one(work.connection())
             .await?;
-        transaction.commit().await?;
         credential(&id)
     }
 
-    async fn state(
-        &self,
-        project: &ProjectId,
-        connector: &str,
-    ) -> Result<CredentialState, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+    async fn state(&self, work: &mut Work, connector: &str) -> Result<CredentialState, StoreError> {
         let row = sqlx::query(newest!("WHERE connector = $1"))
             .bind(connector)
-            .fetch_optional(&mut *transaction)
+            .fetch_optional(work.connection())
             .await?;
-        transaction.commit().await?;
         Ok(row
             .as_ref()
             .map(entered)
@@ -111,20 +109,18 @@ impl CredentialsStore for PgCredentials {
 
     async fn revoke(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
+        (_, person): (&ProjectId, &PersonId),
         connector: &str,
-        person: &PersonId,
     ) -> Result<Option<CredentialId>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let id: Option<String> = sqlx::query_scalar(
             "UPDATE connector_credential SET revoked_at = now(), revoked_by = $2::uuid
              WHERE connector = $1 AND revoked_at IS NULL RETURNING id::text",
         )
         .bind(connector)
         .bind(person.as_str())
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(work.connection())
         .await?;
-        transaction.commit().await?;
         id.as_deref().map(credential).transpose()
     }
 
@@ -145,16 +141,14 @@ impl CredentialsStore for PgCredentials {
         Ok(row.map(|(connector, deleted)| Revoked { connector, deleted }))
     }
 
-    async fn deleted(&self, project: &ProjectId, id: &CredentialId) -> Result<(), StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+    async fn deleted(&self, work: &mut Work, id: &CredentialId) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE connector_credential SET deleted_at = now()
              WHERE id = $1::uuid AND revoked_at IS NOT NULL AND deleted_at IS NULL",
         )
         .bind(id.as_str())
-        .execute(&mut *transaction)
+        .execute(work.connection())
         .await?;
-        transaction.commit().await?;
         Ok(())
     }
 }
