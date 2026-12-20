@@ -1,11 +1,12 @@
 # sdk-typescript
 
-`@aikuora/xor`, the package a builder writes a project with: its connectors, its tools, and the
-build that bundles them into the one module the platform compiles. It serves flow 2, deploying a
+`@aikuora/xor`, the package a builder writes a project with: its connectors, its tools, its agents
+with the models and model providers they run on, and the build that bundles them into the one
+module the platform compiles. It serves flow 2, deploying a
 project; what each version holds is the project format, `contracts/external/project.schema.json`.
 
 ```ts
-import { connector, project, tool } from "@aikuora/xor";
+import { agent, connector, model, project, provider, tool } from "@aikuora/xor";
 import { z } from "zod/mini";
 
 const notes = connector({
@@ -25,20 +26,31 @@ const addNote = tool({
   run: async ({ text }, call) => call(notes.create, { body: { text } }),
 });
 
-export default project({ tools: [addNote] });
+const anthropic = provider({ name: "anthropic", kind: "anthropic" });
+const standard = model({ name: "standard", provider: anthropic, id: "claude-sonnet-4-5" });
+
+const assistant = agent({
+  name: "assistant",
+  description: "Keeps the user's notes",
+  instructions: "Add a note when the user asks for one.",
+  model: standard,
+  tools: [addNote],
+});
+
+export default project({ tools: [addNote], agents: [assistant] });
 ```
 
 The project's `package.json` names that file as its `main`, and its `vite.config.ts` is
 `export { default } from "@aikuora/xor/vite";`. `xor deploy` runs the build. The project brings
-`zod` (`^4.6.7`) and Vite (`^8.4.2`) itself, as peer dependencies: the SDK imports only their types,
-and its build uses Vite 8's Rolldown options, so any Vite 8 from 8.4.2 on builds it. Node 22.12 or
+`zod` (`^4.6.7`) and Vite (`^8.4.2`) itself, as peer dependencies: the SDK imports only Vite's
+types and `zod/mini`'s `toJSONSchema`, and its build uses Vite 8's Rolldown options, so any Vite 8 from 8.4.2 on builds it. Node 22.12 or
 later runs it: Vite 8's range without Node 20, past its end of life.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  code["the project's code: connector, tool, project"]
+  code["the project's code: connector, tool, provider, model, agent, project"]
   build["@aikuora/xor/vite: one bundle, .xor/build/project.js"]
   runtime["@aikuora/xor/runtime: manifest and run"]
   wit["xor:tool/connector@0.2.0: call"]
@@ -52,9 +64,21 @@ method, path, effect and facts; it returns one reference per endpoint, `<connect
 **tool** takes a name, a description, its input as a `zod/mini` schema, the endpoints it `uses`,
 and its `run`, whose `call` accepts only those endpoints and only their declared facts, grouped by
 where each travels: calling anything else does not type-check, and the runtime refuses it too.
-**project** lists the tools; a connector is deployed when a listed tool uses it. Nothing a project
-declares is read when its module loads: the manifest is written, and a tool's fields are read, only
-when the platform asks, so the same code always yields the same manifest.
+**provider** names a model provider and its kind, `anthropic` (the Messages API) or `openai` (the
+Responses API); its address is the kind's own or the operator's, and a project admin enters its key
+in `console`. **model** takes a name, its provider as the declared object, its `id` at the provider,
+and optionally `reasoning` (`low`, `medium` or `high`) and `output`, the most tokens per call
+(8,192 when left out). **agent** takes a name, a description, its instructions, its model and the
+tools it offers, each as the declared object, so a reference to anything undeclared, or to a name,
+does not type-check. **project** lists the tools and the agents; a connector is deployed when a
+listed tool uses it, a model when a listed agent runs on it, and a provider when such a model runs
+on it. The manifest writes each tool's input as JSON Schema (Draft 2020-12), with `toJSONSchema`
+from `zod/mini`, as the model writes it, so a field with a default may be left out; it refuses two
+different declarations of a tool, connector, provider, model or agent with one name, and an agent
+offering a tool the project does not list. The platform checks every name, count, size and
+reference again when it keeps the version. Nothing a project declares is read when its module
+loads: the manifest is written, and a declaration's fields are read, only when the platform asks,
+so the same code always yields the same manifest.
 
 **runtime** is what the bundle's entry exports through the tool interface: `manifest`, the
 project's manifest as JSON text, and `run`, which checks the tool's input against its schema, runs
@@ -78,7 +102,10 @@ interface, `contracts/external/tool.wit`; both are owned by `conductor` and `san
 
 ## Tests
 
-`moon run repo:sdk-test` runs Vitest on the manifest (the project format's own example), dispatch
-(input checks, endpoints a tool does not list, a call's failure), the environment check, and a real
-build of the fixture projects in `test/fixtures`. `moon run repo:typecheck` checks that calls to an
-endpoint a tool does not list fail to type-check.
+`moon run repo:sdk-test` runs Vitest on the manifest (the project format's own example), agents
+(models and providers found once through them, tools' inputs as JSON Schema, two declarations with
+one name, an agent offering a tool the project does not list), dispatch (input checks, endpoints a
+tool does not list, a call's failure), the environment check, and a real build of the fixture
+projects in `test/fixtures`. `moon run repo:typecheck` checks that calls to an endpoint a tool does
+not list, and references to a provider, model or tool by name or to the wrong kind of declaration,
+fail to type-check.

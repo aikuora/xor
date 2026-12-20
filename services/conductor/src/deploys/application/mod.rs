@@ -1,13 +1,17 @@
-//! Deploys' use cases: uploading a version, reading how it went, handing out its build, keeping the
-//! build's verdict, and what the newest version declares and asks a project admin to approve.
+//! Deploys' use cases: uploading a version, reading how it went and which model providers need a
+//! key, handing out its build, keeping the build's verdict, and what the newest version declares
+//! and asks a project admin to approve.
 
 use crate::database::{StoreError, Work};
 use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
-use super::domain::{BUNDLE_MAX_BYTES, Change, Tool, VersionState, parse, uses, waiting};
+use super::domain::{
+    Agent, BUNDLE_MAX_BYTES, Change, KeyState, Manifest, Model, ModelProvider, Provider, Tool,
+    VersionState, parse, running, uses, waiting,
+};
 pub use super::ports::Listed;
-use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished, Kept};
+use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished, Kept, ModelKeys};
 
 /// How many versions the console's list of versions holds at most: the newest ones.
 pub const VERSIONS_LISTED: u32 = 100;
@@ -40,6 +44,7 @@ pub struct VersionView {
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
     pub project_admins: u32,
+    pub model_providers: Vec<ModelProvider>,
 }
 
 async fn allowed(
@@ -70,10 +75,10 @@ pub async fn upload(
     Ok(store.add_version(project, bundle).await?)
 }
 
-/// Version `number` of `project`, with how many project admins the project has.
+/// Version `number` of `project`, with how many project admins the project has and each model
+/// provider it declares, with whether its key is entered.
 pub async fn read_version(
-    store: &impl DeploysStore,
-    access: &impl DeployAccess,
+    (store, access, keys): (&impl DeploysStore, &impl DeployAccess, &impl ModelKeys),
     project: &ProjectId,
     secret: &str,
     number: u32,
@@ -83,12 +88,31 @@ pub async fn read_version(
         .version(project, number)
         .await?
         .ok_or(DeployError::NotFound)?;
+    let declared = match &stored.manifest {
+        // A kept manifest followed the format when it was kept.
+        Some(text) => parse(text).map_err(StoreError::Unknown)?.providers,
+        None => Vec::new(),
+    };
+    let mut model_providers = Vec::with_capacity(declared.len());
+    for provider in declared {
+        let entered = keys.entered(project, &provider.name, provider.kind).await?;
+        model_providers.push(ModelProvider {
+            name: provider.name,
+            kind: provider.kind,
+            key: if entered {
+                KeyState::Entered
+            } else {
+                KeyState::Needed
+            },
+        });
+    }
     Ok(VersionView {
         number,
         state: stored.state,
         refusal: stored.refusal,
         changes: stored.changes,
         project_admins: access.project_admins(project).await?,
+        model_providers,
     })
 }
 
@@ -154,6 +178,56 @@ fn newest_of(kept: Kept) -> Result<Newest, StoreError> {
     })
 }
 
+/// The project's newest active version, with its manifest read into the project format.
+async fn newest_manifest(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+) -> Result<Option<(Kept, Manifest)>, StoreError> {
+    let Some(kept) = store.newest(project).await? else {
+        return Ok(None);
+    };
+    // A kept manifest followed the format when it was kept.
+    let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
+    Ok(Some((kept, manifest)))
+}
+
+/// An agent of the project's newest active version, with the model it runs on and that model's
+/// provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewestAgent {
+    pub version: VersionId,
+    pub agent: Agent,
+    pub model: Model,
+    pub provider: Provider,
+}
+
+/// The agent `name` of the project's newest active version; `None` when no active version declares
+/// it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the record route and the agent loop read it once they exist"
+    )
+)]
+pub async fn newest_agent(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+    name: &str,
+) -> Result<Option<NewestAgent>, StoreError> {
+    let Some((kept, manifest)) = newest_manifest(store, project).await? else {
+        return Ok(None);
+    };
+    Ok(
+        running(&manifest, name).map(|(agent, model, provider)| NewestAgent {
+            version: kept.version,
+            agent: agent.clone(),
+            model: model.clone(),
+            provider: provider.clone(),
+        }),
+    )
+}
+
 /// The version that waits for a project admin, as the console shows it: the project's newest
 /// active version, the changes it makes to what was approved, and its tools as deployed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,10 +245,9 @@ pub async fn waiting_changes(
     approvals: &impl Approvals,
     project: &ProjectId,
 ) -> Result<Option<WaitingView>, StoreError> {
-    let Some(kept) = store.newest(project).await? else {
+    let Some((kept, manifest)) = newest_manifest(store, project).await? else {
         return Ok(None);
     };
-    let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
     Ok(Some(WaitingView {
         version: kept.version,
         number: kept.number,

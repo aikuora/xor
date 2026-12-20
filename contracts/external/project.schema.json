@@ -1,9 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Project manifest",
-  "description": "What a project declares: every connector its tools call, and every tool.",
+  "description": "What a project declares: every connector its tools call, every tool, and its agents with the\nmodels and model providers they run on.",
   "type": "object",
   "properties": {
+    "agents": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Agent"
+      },
+      "maxItems": 16
+    },
     "connectors": {
       "type": "array",
       "items": {
@@ -16,6 +24,23 @@
       "format": "uint32",
       "minimum": 0
     },
+    "models": {
+      "description": "The models the agents run on; any number, within the manifest's size.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Model"
+      }
+    },
+    "providers": {
+      "description": "The model providers the models run on, each with its own key.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Provider"
+      },
+      "maxItems": 16
+    },
     "tools": {
       "type": "array",
       "items": {
@@ -26,6 +51,17 @@
   "additionalProperties": false,
   "examples": [
     {
+      "agents": [
+        {
+          "description": "Keeps the user's notes.",
+          "instructions": "Add a note when asked to.",
+          "model": "standard",
+          "name": "assistant",
+          "tools": [
+            "add_note"
+          ]
+        }
+      ],
       "connectors": [
         {
           "credential": {
@@ -48,9 +84,34 @@
         }
       ],
       "format": 1,
+      "models": [
+        {
+          "id": "claude-sonnet-4-5",
+          "name": "standard",
+          "provider": "anthropic"
+        }
+      ],
+      "providers": [
+        {
+          "kind": "anthropic",
+          "name": "anthropic"
+        }
+      ],
       "tools": [
         {
           "description": "Adds a note.",
+          "input": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          },
           "name": "add_note",
           "uses": [
             "notes.create"
@@ -64,8 +125,49 @@
     "connectors",
     "tools"
   ],
-  "x-version": "1.0.0",
+  "x-version": "1.1.0",
   "$defs": {
+    "Agent": {
+      "description": "An agent: what it is for, its instructions, the model it runs on and the tools it may use.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "instructions": {
+          "description": "What the model is told first, from 1 byte to 32 KiB in UTF-8.",
+          "type": "string",
+          "maxLength": 32768,
+          "minLength": 1
+        },
+        "model": {
+          "description": "The name of a model the manifest declares.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "tools": {
+          "description": "The names of the tools it offers, each declared with an input.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "instructions",
+        "model",
+        "tools"
+      ]
+    },
     "Connector": {
       "description": "Where tools may call, and the kind of credential the project admin enters for it.",
       "type": "object",
@@ -186,6 +288,77 @@
         "DELETE"
       ]
     },
+    "Model": {
+      "description": "A model an agent runs on: of which provider, its id there, how much it reasons, and the most\ntokens it writes per call.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The model's id as its provider names it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "output": {
+          "description": "The most output tokens per call.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 8192,
+          "maximum": 65536,
+          "minimum": 1
+        },
+        "provider": {
+          "description": "The name of a provider the manifest declares.",
+          "type": "string"
+        },
+        "reasoning": {
+          "$ref": "#/$defs/Reasoning"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "provider",
+        "id"
+      ]
+    },
+    "Provider": {
+      "description": "Where models run: a name the project chooses and the API it speaks, at the kind's own address\nor the one the operator sets, never one the project names.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind"
+      ]
+    },
+    "ProviderKind": {
+      "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+      "type": "string",
+      "enum": [
+        "anthropic",
+        "openai"
+      ]
+    },
+    "Reasoning": {
+      "description": "How much a model reasons before it answers.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
     "Tool": {
       "description": "What the AI can call.",
       "type": "object",
@@ -193,6 +366,11 @@
         "description": {
           "type": "string",
           "maxLength": 1024
+        },
+        "input": {
+          "description": "Its input as a JSON Schema object (Draft 2020-12), at most 16 KiB; an agent offers only a\ntool that has one.",
+          "type": "object",
+          "additionalProperties": true
         },
         "name": {
           "type": "string",

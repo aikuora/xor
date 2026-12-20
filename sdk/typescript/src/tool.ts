@@ -37,10 +37,12 @@ export interface ToolDeclaration<I extends ZodMiniType, U extends Endpoint> {
   readonly run: (input: output<I>, call: Call<U>) => unknown;
 }
 
-/** A declared tool, ready to be listed in a project. */
+/** A declared tool, ready to be listed in a project and offered by an agent. */
 export interface Tool {
   readonly name: string;
   readonly description: string;
+  /** The schema its input is checked against, which the manifest writes as JSON Schema. */
+  readonly input: ZodMiniType;
   readonly uses: readonly Endpoint[];
   /** Validates the input, given as JSON, runs the tool and returns its output as JSON. */
   readonly invoke: (input: string, call: Call) => Promise<string>;
@@ -59,6 +61,9 @@ export function tool<I extends ZodMiniType, const U extends Endpoint>(
     },
     get description() {
       return declaration.description;
+    },
+    get input() {
+      return declaration.input;
     },
     get uses() {
       return declaration.uses;

@@ -113,7 +113,8 @@ impl DeploysStore for PgDeploys {
     ) -> Result<Option<StoredVersion>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         let Some(row) = sqlx::query(
-            "SELECT state, refusal, changes::text AS changes FROM version WHERE number = $1",
+            "SELECT state, refusal, changes::text AS changes, manifest FROM version
+             WHERE number = $1",
         )
         .bind(i64::from(number))
         .fetch_optional(&mut *transaction)
@@ -127,6 +128,7 @@ impl DeploysStore for PgDeploys {
             state: VersionState::parse(&state).ok_or_else(|| unknown(&state))?,
             refusal: row.try_get("refusal")?,
             changes,
+            manifest: row.try_get("manifest")?,
         }))
     }
 

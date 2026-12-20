@@ -58,6 +58,7 @@ flowchart LR
   egress(["egress"])
   deploys -- "may this credential deploy? how many project admins?" --> tenancy
   deploys -- "what was approved" --> governance
+  deploys -- "is a model provider's key entered?" --> credentials
   tenancy -- "project key, sealed client secret" --> vault
   identity -- "client id, invitation, is a project admin?" --> tenancy
   identity -- "record a refused sign-in or a redemption" --> record
@@ -140,9 +141,15 @@ public interface; the `layers` check keeps it so.
   starts building, numbered one past the last; a credential of another project is not found, since
   it is looked up inside the path's project. `sandbox` takes the oldest building version, and
   taking it changes nothing, so a build whose process stopped is handed out again. The manifest it
-  reports is read into the project format: an unknown format or field refuses the version, naming
-  it, and so do names, hosts, paths or references outside the format's rules or counts over their
-  limits. A kept manifest, with its text's hash, is measured against what the project's admins
+  reports is read into the project format: a manifest over `sandbox`'s 262,144 bytes refuses the
+  version naming that limit, even when every field is within its own, an unknown format or field
+  refuses it, naming it, and so do names, hosts, paths or references outside the format's rules or
+  counts over their limits. Its model providers (at most 16, each `anthropic` or `openai`), models
+  (any number, each on a declared provider, its id matching `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`,
+  its output 1 to 65,536 tokens, 8,192 by default) and agents (at most 16, each with a description of
+  1 to 1,024 characters, instructions of 1 byte to 32 KiB, a declared model and at most 64 declared
+  tools, each with an input schema of at most 16 KiB) are checked so too, each name unique among its
+  kind. A kept manifest, with its text's hash, is measured against what the project's admins
   approved, the values of every Grant not revoked, for the changes that wait for a project admin: a
   connector that is new or whose host or credential kind changed, an endpoint that is new or whose
   method, path, effect or facts changed, and a tool that is new or uses an endpoint it did not use
@@ -150,10 +157,13 @@ public interface; the `layers` check keeps it so.
   called. What an earlier approval covers carries over, so a deploy that changes nothing approvable
   waits for no one, and what is removed waits for no one either. A version is `active` once kept;
   the newest active one is the project's, and its changes are what `console` shows waiting, with
-  every text the builder deployed, such as a tool's description, as plain JSON data. Interface: the
-  deploy routes, `console`'s route of the waiting version, `newest_uses` and `newest_uses_in`, its
-  read in another module's transaction, and the work routes for
-  builds and for the projects with work.
+  every text the builder deployed, such as a tool's description, as plain JSON data. A model
+  provider waits for no approval, since entering its key is the project admin's consent: the deploy
+  API's answer names each one the version declares with its kind and whether a key is entered for
+  that name and kind, as credentials answers it. Interface: the deploy routes, `console`'s route of
+  the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
+  transaction, `newest_agent`, an agent of the newest version with its model and provider, and the
+  work routes for builds and for the projects with work.
 - **identity** owns `person`, `sign_in`, `console_session` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and `openidconnect`, without an HTTP client of its own, makes
@@ -200,8 +210,10 @@ public interface; the `layers` check keeps it so.
   Calls through the connector wait meanwhile for `vault`'s answer, at most `link`'s call time limit,
   each holding a database connection.
   Its revocation is `confirmed` once `vault` deleted it and every call through it before the
-  revocation is done with, as governance's. Interface: `enter`, `revoke`, `revocation`, `standing`, and `console`'s
-  route of each connector with where its credential stands.
+  revocation is done with, as governance's. No model provider's key is entered through it yet, so
+  `model_key_live`, asked by a declared provider's name and kind, answers that none is live.
+  Interface: `enter`, `revoke`, `revocation`, `standing`, `model_key_live`, and `console`'s route of
+  each connector with where its credential stands.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its

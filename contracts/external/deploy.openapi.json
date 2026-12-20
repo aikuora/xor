@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Deploy API",
-    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a project admin.",
+    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/projects/{project}/versions": {
@@ -287,6 +287,37 @@
           }
         ]
       },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A model provider the version declares. It waits for no approval; a project admin enters its\nkey in console, and a key entered under its name for another kind counts as `needed`.",
+        "required": [
+          "name",
+          "kind",
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "entered",
+              "needed"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "key": "needed",
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
       "NewVersion": {
         "type": "object",
         "description": "A version's bundle: one ES module with every dependency inlined, as the SDK's build writes it.",
@@ -307,20 +338,38 @@
           }
         ]
       },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
       "Version": {
         "type": "object",
-        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, and how many project admins the project has, its invited first one included.",
+        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, how many project admins the project has, its invited first one included, and\neach model provider it declares, with whether its key is entered for that name and kind.",
         "required": [
           "version",
           "state",
           "changes",
-          "project_admins"
+          "project_admins",
+          "model_providers"
         ],
         "properties": {
           "changes": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Change"
+            }
+          },
+          "model_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelProvider"
             }
           },
           "project_admins": {
@@ -359,12 +408,20 @@
                 ]
               }
             ],
+            "model_providers": [
+              {
+                "key": "needed",
+                "kind": "anthropic",
+                "name": "anthropic"
+              }
+            ],
             "project_admins": 1,
             "state": "active",
             "version": 1
           },
           {
             "changes": [],
+            "model_providers": [],
             "project_admins": 1,
             "refusal": "the manifest answered differently on a second read",
             "state": "refused",

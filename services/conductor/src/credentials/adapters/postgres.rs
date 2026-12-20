@@ -1,6 +1,9 @@
 //! Connectors' credentials in conductor's PostgreSQL, each query confined to its project: whether
 //! one is live, who entered and revoked it and when, never its bytes.
 
+use std::future::{Future, ready};
+
+use protocol::ProviderKind;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
@@ -150,5 +153,15 @@ impl CredentialsStore for PgCredentials {
         .execute(work.connection())
         .await?;
         Ok(())
+    }
+
+    fn model_key_live(
+        &self,
+        _project: &ProjectId,
+        _name: &str,
+        _kind: ProviderKind,
+    ) -> impl Future<Output = Result<bool, StoreError>> {
+        // `connector_credential` keeps connectors' credentials only, so no model key is live.
+        ready(Ok(false))
     }
 }

@@ -2,7 +2,7 @@
 //! revocation until `vault` deleted it and every call through it is done with, and where each
 //! connector's credential stands.
 
-use protocol::Sealed;
+use protocol::{ProviderKind, Sealed};
 
 use crate::database::{StoreError, Work};
 use crate::governance::Standing;
@@ -123,6 +123,16 @@ pub async fn standing(
     connector: &str,
 ) -> Result<Standing, StoreError> {
     Ok(store.state(work, connector).await?.standing())
+}
+
+/// Whether a key is live for the declared model provider `name` of `kind`: one entered under that
+/// name for another kind never counts, since it does not open for this one.
+pub async fn model_key_live(
+    store: &impl CredentialsStore,
+    project: &ProjectId,
+    (name, kind): (&str, ProviderKind),
+) -> Result<bool, StoreError> {
+    store.model_key_live(project, name, kind).await
 }
 
 /// Each connector the newest version calls, and each one a credential was entered for, with where

@@ -99,8 +99,10 @@ pub fn approved_manifest(approved: &[Use]) -> Manifest {
                 name,
                 description: String::new(),
                 uses,
+                input: None,
             })
             .collect(),
+        ..Manifest::default()
     }
 }
 

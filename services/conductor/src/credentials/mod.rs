@@ -12,4 +12,4 @@ mod tests;
 
 pub use adapters::console::router as platform_router;
 pub use adapters::postgres::PgCredentials;
-pub use application::{EntryRefusal, enter, revocation, revoke, standing};
+pub use application::{EntryRefusal, enter, model_key_live, revocation, revoke, standing};

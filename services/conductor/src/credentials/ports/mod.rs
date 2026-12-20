@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use protocol::Sealed;
+use protocol::{ProviderKind, Sealed};
 
 use crate::database::{StoreError, Work};
 use crate::ids::{CredentialId, PersonId, ProjectId, RevocationId, RunId};
@@ -82,6 +82,14 @@ pub trait CredentialsStore: Sync {
         work: &mut Work,
         credential: &CredentialId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Whether a key is live for the declared model provider `name`, entered for `kind`.
+    fn model_key_live(
+        &self,
+        project: &ProjectId,
+        name: &str,
+        kind: ProviderKind,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// `vault`, which keeps each connector's credential sealed.

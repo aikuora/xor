@@ -1,10 +1,12 @@
-//! Reading a reported manifest into the project format: its format first, then every field, then
-//! the limits on names, counts and sizes, so a manifest cannot make the platform keep or show more
-//! than it should.
+//! Reading a reported manifest into the project format: its size and format first, then every
+//! field, then the limits on names, counts and sizes, so a manifest cannot make the platform keep or
+//! show more than it should.
 
+use protocol::MANIFEST_MAX_BYTES;
 use serde_json::Value;
 
-use super::manifest::{FORMAT, Manifest};
+use super::agents::check_agents;
+use super::manifest::{FORMAT, INPUT_MAX_BYTES, Manifest};
 
 /// The most connectors, endpoints of a connector, tools and endpoints a tool uses.
 pub const ITEMS_MAX: usize = 256;
@@ -17,6 +19,13 @@ pub const TEXT_MAX_CHARS: usize = 1024;
 
 /// The manifest `text` declares, or why the version is refused, naming what is wrong.
 pub fn parse(text: &str) -> Result<Manifest, String> {
+    // Each field's own limit still lets a manifest outgrow what `sandbox` reads, so the whole is
+    // measured too, whatever its fields hold.
+    if text.len() > MANIFEST_MAX_BYTES {
+        return Err(format!(
+            "the manifest is larger than {MANIFEST_MAX_BYTES} bytes"
+        ));
+    }
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("the manifest is not JSON: {error}"))?;
     match value.get("format") {
@@ -47,18 +56,23 @@ pub fn is_name(name: &str) -> bool {
         })
 }
 
-fn name(kind: &str, name: &str) -> Result<(), String> {
+/// At most the first 64 characters of a name a manifest declares, as a refusal shows it.
+pub(super) fn shown(name: &str) -> String {
+    name.chars().take(64).collect()
+}
+
+pub(super) fn name(kind: &str, name: &str) -> Result<(), String> {
     if is_name(name) {
         Ok(())
     } else {
-        let shown: String = name.chars().take(64).collect();
         Err(format!(
-            "the {kind} name `{shown}` is not a lowercase name of up to 64 characters"
+            "the {kind} name `{}` is not a lowercase name of up to 64 characters",
+            shown(name)
         ))
     }
 }
 
-fn at_most(what: &str, count: usize, limit: usize) -> Result<(), String> {
+pub(super) fn at_most(what: &str, count: usize, limit: usize) -> Result<(), String> {
     if count <= limit {
         Ok(())
     } else {
@@ -68,11 +82,18 @@ fn at_most(what: &str, count: usize, limit: usize) -> Result<(), String> {
     }
 }
 
-fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), String> {
+/// A name `names` holds more than once, if any.
+pub(super) fn twice<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let mut seen: Vec<&str> = names.collect();
     seen.sort_unstable();
-    match seen.windows(2).find(|pair| pair[0] == pair[1]) {
-        Some(pair) => Err(format!("the {kind} `{}` is declared twice", pair[0])),
+    seen.windows(2)
+        .find(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0])
+}
+
+pub(super) fn unique<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    match twice(names) {
+        Some(name) => Err(format!("the {kind} `{}` is declared twice", shown(name))),
         None => Ok(()),
     }
 }
@@ -92,7 +113,7 @@ fn check(manifest: &Manifest) -> Result<(), String> {
     for tool in &manifest.tools {
         check_tool(manifest, tool)?;
     }
-    Ok(())
+    check_agents(manifest)
 }
 
 fn check_connector(connector: &super::manifest::Connector) -> Result<(), String> {
@@ -146,6 +167,15 @@ fn check_tool(manifest: &Manifest, tool: &super::manifest::Tool) -> Result<(), S
     name("tool", &tool.name)?;
     if tool.description.chars().count() > TEXT_MAX_CHARS {
         return Err(format!("the description of `{}` is too long", tool.name));
+    }
+    if let Some(input) = &tool.input {
+        let size = serde_json::to_string(input).map_or(usize::MAX, |text| text.len());
+        if size > INPUT_MAX_BYTES {
+            return Err(format!(
+                "the input schema of `{}` has {size} bytes; at most {INPUT_MAX_BYTES} are allowed",
+                tool.name
+            ));
+        }
     }
     at_most("endpoints a tool uses", tool.uses.len(), ITEMS_MAX)?;
     for used in &tool.uses {

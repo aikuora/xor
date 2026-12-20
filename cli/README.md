@@ -14,7 +14,7 @@ templates.
 | `xor login --operator <address>` | Keeps the operator credential, from standard input or a hidden prompt at a terminal, in the system's keychain for that platform, and makes that platform the one later commands use |
 | `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
 | `xor projects create <name> --oidc <issuer> --client-id <id>...` | Creates the project trusting each `--oidc` issuer with the `--client-id` that follows it (1 to 8 pairs), reads each provider's client secret, seals it so only the platform's `vault` opens it and stores it once, prints the project's id and its first project admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
-| `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a project admin |
+| `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a project admin and which model providers need a key |
 
 `--platform <address>` picks another platform than the one `xor login` chose, and `xor deploy
 --project <id>` another project than `xor/.xor/project.json`'s, as in CI. `cargo build -p cli`
@@ -109,7 +109,9 @@ is shown as it runs, and a failure adds one line saying what failed. It reads
 credential, uploads the bundle, and reads the version every second, up to 600 times, until it runs
 or was refused. The answer is one line per change that waits for a project admin, with host,
 credential kind, endpoint, method, path, effect, facts and where each travels, or what a tool may
-call, and a warning when the project has 1 project admin. A refused version makes `xor` exit 1.
+call; beside them one line per model provider the version declares whose key a project admin has
+yet to enter in `console`, `+ provider <name>, kind <kind> (needs a key)`; and a warning when the
+project has 1 project admin. A refused version makes `xor` exit 1.
 Interface: `deploy`, `answer`, `runs`, `Ports`, `Target`, and the adapters `Pnpm`, `PlatformApi`
 and `Sleep`.
 

@@ -57,8 +57,8 @@ struct OperationDocument;
 #[openapi(
     info(
         title = "Deploy API",
-        version = "0.2.0",
-        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a project admin."
+        version = "0.3.0",
+        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key."
     ),
     modifiers(&DEPLOY)
 )]
