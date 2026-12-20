@@ -1,6 +1,6 @@
 //! A call, its answer, the credential that opens it, and striking that credential.
 
-mod forms;
+pub mod forms;
 
 use std::fmt;
 

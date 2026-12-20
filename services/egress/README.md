@@ -6,7 +6,10 @@ what it answers, in every form an external system may echo it: raw (also in JSON
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
 write. It also reaches the OIDC providers a project trusts for `conductor`, which signs project admins
 in with them in flow 3: each provider's authorization endpoint and key set, and the exchange of an
-authorization code with the project's client secret, which never leaves `egress`.
+authorization code with the project's client secret, which never leaves `egress`. And it sends an
+agent session's model call to its model provider through rig, only after `conductor` recorded it,
+with the key `vault` opens for that provider, and streams the answer back line by line with the key
+struck from every line.
 
 ## How it works
 
@@ -17,10 +20,16 @@ connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON o
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`.
 `XOR_EGRESS_PROVIDERS` may be absent or empty, for a platform with no provider; each issuer and each
-base must be an http or https URL, and an issuer has no query or fragment. It refuses to start when
-any setting is missing or invalid. Every connection goes
+base must be an http or https URL, and an issuer has no query or fragment. Each kind of model
+provider is reached at its official address, `https://api.anthropic.com` for `anthropic` and
+`https://api.openai.com/v1` for `openai`, unless `XOR_EGRESS_MODEL_PROVIDERS`, a JSON object of
+kinds to base URLs such as `{"anthropic": "http://model:8080"}`, replaces the whole table: a kind
+it leaves out is not reached at all. Each base must be an http or https URL with no query or
+fragment. It refuses to start when any setting is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
-no proxy, and reads at most 64 KiB of an external system's or a provider's answer.
+no proxy, and reads at most 64 KiB of an external system's or an OIDC provider's answer. `egress`
+turns on `link`'s `tls` feature, so it reaches model providers over HTTPS, verified against the
+system's certificate authorities, which its image carries.
 
 ```mermaid
 flowchart LR
@@ -34,6 +43,11 @@ flowchart LR
   vault["vault adapters: the connector's credential, the client secret"]
   external["connectors adapter: the external systems"]
   providers["providers adapter: each provider at its configured base URL"]
+  models_http["models http adapter: POST /v1/models/calls"]
+  models["models: call_model"]
+  records["conductor adapter: record the model call, then its outcome"]
+  keys["vault adapter: the provider's model key"]
+  rig["rig adapters: Messages or Responses, over link"]
   sandbox -- "a run's call" --> http
   http --> calls
   calls -- "1. record" --> conductor
@@ -43,6 +57,12 @@ flowchart LR
   oidc_http --> oidc
   oidc -- "discovery, key set, token" --> providers
   oidc -- "client secret" --> vault
+  conductor_in -- "a session's model call" --> models_http
+  models_http --> models
+  models -- "1. record" --> records
+  models -- "2. key" --> keys
+  models -- "3. stream" --> rig
+  models -- "4. outcome" --> records
 ```
 
 **calls** owns nothing persistent. `send_call` records the call, then opens the credential of its
@@ -78,6 +98,34 @@ grant never print themselves in a debug form, and no error names the secret. Int
 `Clock`, and the adapters `ProviderLinks`,
 `VaultSecrets` and `SystemClock`.
 
+**models** owns nothing persistent. `CallModel` reads the request at the edge, at most 8 MiB
+(`MAX_MODEL_CALL_BYTES`): ids are UUIDs, the agent and provider names are lowercase names, the
+model id is letters, digits and `.`, `_`, `:` or `-` only, so it can never carry a path, a query
+or an encoded `..` into the provider's address, and the conversation is one a provider answers.
+It refuses a kind it has no address for, then records the call in `conductor` with the SHA-256
+fingerprint of its tools, instructions and messages; only a recorded call goes on. Its answer runs
+on a task of its own, so whoever stops reading never stops the record: it opens the key from
+`vault` (`purpose: "model"`, with the provider's name and kind, so a key sealed for another kind
+under the same name never opens), then streams the call through rig 0.47.2 to the kind's API,
+chosen by the kind and never the name: `anthropic` is Anthropic's Messages API and `openai`
+OpenAI's Responses API. The cache asks for the short retention and is ignored where unsupported,
+and a reasoning effort is rig's `Reasoning::Effort`. rig's transport is `link`, through rig's
+`HttpClientExt`, so a provider's answer is cut at 16 MiB (`ANSWER_BYTES`), 600 seconds
+(`ANSWER_TOTAL`) and 120 seconds of silence (`ANSWER_SILENCE`), and the whole answer at 600 seconds
+(`ANSWER_TIME`); each limit is injectable for the tests. Text is told as it arrives; a tool choice
+only once whole, at the end of its block; usage and why the answer ended only from the end of the
+stream. The model's reasoning is never told. Every form of the key (raw, JSON-escaped,
+percent-encoded, form-encoded and base64, also inside a longer encoded text) is struck from each
+line and from the outcome, even split across pieces: at most the longest form less one byte, and
+never over 64 KiB, waits for what follows it. The outcome, the answer or its failure, is posted to
+`conductor` before the last line, `end` or `failed`. A failure is one of 11 codes:
+`key_refused`, `not_permitted`, `no_balance`, `rate_limited` (with the seconds the provider's
+`Retry-After` asked for), `model_not_found`, `input_too_long`, `reasoning_refused`,
+`provider_refused`, `provider_unavailable`, `answer_too_large` and `answer_too_slow`; each is read
+from the provider's status and its own error shape. `Key` never prints itself in a debug form.
+Interface: `router`, `CallModel`, `Ports`, `ModelPorts`, `Addresses`, `ANSWER_LIMITS`, and the
+adapters `ConductorRecords`, `VaultKeys` and `RigProviders`.
+
 ## Contracts
 
 Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
@@ -89,16 +137,26 @@ client_id, code, verifier, redirect_uri}` and answers `200 {response}`, the prov
 response. An issuer `egress` is not configured for is `404`, a project with no client secret for
 the provider `409`, the provider refusing the code exchange `422`, and a provider that cannot be
 reached or believed `502`; a request outside the contract is `400`, or `413` over 16 KiB.
+`POST /v1/models/calls` takes a `ModelCallRequest` and answers `200` with
+`application/x-ndjson`, one line each: `{"text": {"text"}}`, `{"choice": {"id", "tool",
+"input"}}`, then `{"end": {"entry_id"}}` or `{"failed": {"code", "retry_after"?}}`. A kind with no
+address is `404`, a call `conductor` refuses to record `409`, `conductor` out of reach `502`, a
+request outside the contract `400`, and one over 8 MiB `413`; in every one of those, nothing was
+sent.
 Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
 [credential](../../contracts/internal/credential.openapi.json) APIs; it asks `vault` with
-`purpose: "connector"` for a call and `purpose: "oidc-client"` for a code exchange. Requests are not
+`purpose: "connector"` for a call, `purpose: "oidc-client"` for a code exchange and
+`purpose: "model"` for a model call. It consumes each model provider's own API, Anthropic's
+Messages and OpenAI's Responses, through rig. Requests are not
 signed yet, so `egress` does not check who issued them.
 
 The module `api` builds both documents from their routes' own declarations (utoipa and
 utoipa-axum), with the wire types taken from `crates/protocol`; its tests fail when a document
 differs byte for byte from its committed file, or when a served route answers a status or body the
 document does not declare, against local fakes of `conductor`, `vault`, a connector and an OIDC
-provider served in-process.
+provider served in-process, and, for model calls, through real rig to the test model provider
+(`tools/model`) served in-process. A line of the ndjson answer is checked against its schema one
+by one.
 
 ## Sensitive zones
 
@@ -106,7 +164,17 @@ External calls, credentials and identity, whose attack lists are `security/exter
 `security/credentials.md` and `security/identity.md` in the system's direction repository. Each
 attack the OIDC requests defend (unknown key ids forcing key-set fetches, a discovery document
 pointing at another origin or naming another issuer, a key-set address used to reach another host,
-and the client secret leaving `egress`) has its own test in `src/api/tests/attacks.rs`.
+and the client secret leaving `egress`) has its own test in `src/api/tests/attacks.rs`. Each attack
+the model calls defend (two providers of one kind each sent with its own key, a kind changed under
+the same name sending nothing with the old key, the key echoed in any form even split, a model call
+and a connector call each asking only for its own credential, an answer that never ends or goes
+silent, and a model id carrying a path) has its own test in `src/api/tests/model_attacks.rs`.
+
+Accepted risk: rig keeps the key as a plain `String` for the call, which is not wiped when
+dropped, so the key stays in freed memory after the call until something overwrites it; rig's
+client is built for the call and dropped with it. Whoever dumps egress's memory may find the keys
+of recent calls; that same attacker already reads every connector credential egress holds the same
+way.
 
 ## Use cases
 
@@ -173,4 +241,32 @@ sequenceDiagram
   else
     O-->>H: the provider's token response, 200
   end
+```
+
+```mermaid
+sequenceDiagram
+  participant H as models http adapter
+  participant M as CallModel
+  participant C as ConductorRecords
+  participant V as VaultKeys
+  participant R as RigProviders
+  H->>M: the model call, at most 8 MiB, read at the edge
+  alt no address for its kind
+    M-->>H: 404, nothing sent
+  end
+  M->>C: record it, with its fingerprint
+  alt refused
+    M-->>H: 409, nothing sent
+  end
+  M-->>H: 200, the lines as they come
+  M->>V: the key, purpose model, name and kind
+  alt vault has none
+    M->>C: outcome, key_refused
+    M-->>H: failed, key_refused
+  end
+  M->>R: stream the call, within its limits
+  R-->>M: text and whole tool choices, then usage and finish
+  M-->>H: text and choice lines, the key struck
+  M->>C: outcome, the answer or its failure
+  M-->>H: end with the entry, or failed with its code
 ```

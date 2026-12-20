@@ -12,7 +12,7 @@ RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sh
     && cp target/release/conductor target/release/vault target/release/egress \
       target/release/sandbox /out/
 
-# Every unit runs as an unprivileged user with nothing but its binary.
+# Every unit runs as an unprivileged user with nothing but its binary, and what it reaches with.
 FROM debian:trixie-slim AS runtime
 RUN useradd --system --uid 10001 --no-create-home xor
 USER xor
@@ -27,7 +27,14 @@ COPY --from=build /out/vault /usr/local/bin/vault
 ENTRYPOINT ["vault"]
 CMD ["serve"]
 
+# egress reaches model providers over TLS, verified against the system's certificate authorities, so
+# its image alone carries them.
 FROM runtime AS egress
+USER root
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+USER xor
 COPY --from=build /out/egress /usr/local/bin/egress
 ENTRYPOINT ["egress"]
 

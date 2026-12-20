@@ -7,6 +7,7 @@
 
 mod builds;
 mod credentials;
+mod model_call;
 mod models;
 mod oidc;
 mod sealed;
@@ -17,6 +18,10 @@ pub use builds::{
 pub use credentials::{
     Credential, CredentialRequest, ISSUER_MAX_CHARS, ModelProvider, PROVIDER_NAME_MAX_CHARS,
     ProjectKey,
+};
+pub use model_call::{
+    MODEL_CALL_MAX_BYTES, MODEL_CALL_TOOLS_MAX, Message, ModelCall, ModelCallRequest, ModelLine,
+    OUTPUT_TOKENS_MAX, Reasoning, Returned, TextPiece, Tool, ToolError, ToolFailed, ToolResult,
 };
 pub use models::{
     Choice, FINGERPRINT_MESSAGES_MAX, FailureCode, Fingerprint, Finish, ModelAnswer,
@@ -368,6 +373,17 @@ mod tests {
         round_trip::<OidcProvider>(outbound, "OidcProvider").unwrap();
         round_trip::<OidcTokenRequest>(outbound, "OidcTokenRequest").unwrap();
         round_trip::<OidcToken>(outbound, "OidcToken").unwrap();
+        round_trip::<ModelCallRequest>(outbound, "ModelCallRequest").unwrap();
+        round_trip::<ModelCall>(outbound, "ModelCall").unwrap();
+        round_trip::<Message>(outbound, "Message").unwrap();
+        round_trip::<Tool>(outbound, "Tool").unwrap();
+        round_trip::<ToolResult>(outbound, "ToolResult").unwrap();
+        round_trip::<ToolFailed>(outbound, "ToolFailed").unwrap();
+        round_trip::<Returned>(outbound, "Returned").unwrap();
+        round_trip::<ToolError>(outbound, "ToolError").unwrap();
+        round_trip::<Reasoning>(outbound, "Reasoning").unwrap();
+        round_trip::<ModelLine>(outbound, "ModelLine").unwrap();
+        round_trip::<TextPiece>(outbound, "TextPiece").unwrap();
     }
 
     #[test]

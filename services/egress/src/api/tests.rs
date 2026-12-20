@@ -3,6 +3,8 @@
 //! routes' fakes, a provider and `vault`, are in `outbound`, and their attacks in `attacks`.
 
 mod attacks;
+mod model_attacks;
+mod model_calls;
 mod outbound;
 
 use std::collections::BTreeMap;

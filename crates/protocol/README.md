@@ -22,7 +22,7 @@ since every id in the internal contracts is a UUID. Interface: `Request`, `Call`
 `Recorded`, `CredentialRequest`, `ModelProvider` with `PROVIDER_NAME_MAX_CHARS`, `Credential`,
 `ProjectKey`, `Work`, `RunResult`, the outbound
 requests' `OidcProviderRequest`, `OidcProvider`, `OidcTokenRequest` and `OidcToken` with their
-limits, `is_uuid`, and `one_of`, the schema of a string with a closed set of values.
+limits, the model call types below, `is_uuid`, and `one_of`, the schema of a string with a closed set of values.
 
 `OidcProvider.key_set` and `OidcToken.response` are JSON objects, the provider's key set and token
 response as it answered them; their own fields are the provider's, so `protocol` checks only that
@@ -46,6 +46,16 @@ tools, instructions and at most `FINGERPRINT_MESSAGES_MAX` messages; and `Outcom
 `Finish` and `Usage`, each token count present only when the provider reported it) or
 `ModelFailure` (a `FailureCode` and, when the provider said so, the seconds to wait), at most
 `OUTCOME_MAX_BYTES`, 2 MiB.
+
+The outbound requests' model calls: `ModelCallRequest`, what `conductor` asks `egress` to send,
+naming the same project, session, step, agent, provider and model, and its `ModelCall`: the
+instructions, the `Message`s (by `role`: `user` text, an `assistant` turn with its `Choice`s and
+the `replay` its provider gave, or the `results` of each `ToolResult`, `Returned` or
+`ToolFailed` with its `ToolError`), at most `MODEL_CALL_TOOLS_MAX` `Tool`s, the output tokens
+(at most `OUTPUT_TOKENS_MAX`) and an optional `Reasoning` effort, the whole request at most
+`MODEL_CALL_MAX_BYTES`, 8 MiB. The answer is newline-delimited JSON, one `ModelLine` a line:
+`text` (a `TextPiece`), `choice`, then `end` with the recorded entry or `failed` with its
+`ModelFailure`.
 
 ## Contracts
 

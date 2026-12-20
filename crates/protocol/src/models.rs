@@ -62,33 +62,49 @@ pub struct Fingerprint {
     pub messages: Vec<String>,
 }
 
-/// A model call about to leave: the session and its session step it answers, the agent, the
-/// provider by its declared name and kind, the model's id at that provider, and what it asks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!({
-    "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-    "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
-    "session_step": "t1/a1/1",
-    "agent": "assistant",
-    "provider": {"name": "anthropic", "kind": "anthropic"},
-    "model": "claude-sonnet-4-5",
-    "fingerprint": fingerprint_example()
-})))]
-pub struct ModelCallRecord {
-    #[schema(format = "uuid")]
-    pub project_id: String,
-    #[schema(format = "uuid")]
-    pub session_id: String,
-    /// The session step of a model call: `t<turn>/a<answer>/<attempt>`.
-    #[schema(pattern = "^t[0-9]{1,9}/a[0-9]{1,9}/[0-9]{1,9}$")]
-    pub session_step: String,
-    #[schema(pattern = "^[a-z][a-z0-9_]{0,63}$")]
-    pub agent: String,
-    pub provider: ModelProvider,
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
-    pub model: String,
-    pub fingerprint: Fingerprint,
+/// Declares a model call's wire type: the fields every model call names (its project, the session
+/// and session step it answers, the agent, the provider by its declared name and kind, and the
+/// model's id at that provider), then the one field of its own, each read only as its schema says.
+macro_rules! model_call_of {
+    ($(#[$meta:meta])* $name:ident { $(#[$own_meta:meta])* $own:ident: $own_type:ty $(,)? }) => {
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+        #[serde(deny_unknown_fields)]
+        $(#[$meta])*
+        pub struct $name {
+            #[schema(format = "uuid")]
+            pub project_id: String,
+            #[schema(format = "uuid")]
+            pub session_id: String,
+            /// The session step of a model call: `t<turn>/a<answer>/<attempt>`.
+            #[schema(pattern = "^t[0-9]{1,9}/a[0-9]{1,9}/[0-9]{1,9}$")]
+            pub session_step: String,
+            #[schema(pattern = "^[a-z][a-z0-9_]{0,63}$")]
+            pub agent: String,
+            pub provider: ModelProvider,
+            #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+            pub model: String,
+            $(#[$own_meta])*
+            pub $own: $own_type,
+        }
+    };
+}
+pub(crate) use model_call_of;
+
+model_call_of! {
+    /// A model call about to leave: the session and its session step it answers, the agent, the
+    /// provider by its declared name and kind, the model's id at that provider, and what it asks.
+    #[schema(examples(json!({
+        "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+        "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+        "session_step": "t1/a1/1",
+        "agent": "assistant",
+        "provider": {"name": "anthropic", "kind": "anthropic"},
+        "model": "claude-sonnet-4-5",
+        "fingerprint": fingerprint_example()
+    })))]
+    ModelCallRecord {
+        fingerprint: Fingerprint,
+    }
 }
 
 /// A tool the model chose, whole: its id as the provider gave it, the tool, and its input as the
@@ -242,8 +258,9 @@ pub enum ModelCallOutcome {
     Failed(ModelFailure),
 }
 
-/// One way it ended: an object of `name` alone, whose value is the schema `of`.
-fn variant(name: &str, of: &str) -> ObjectBuilder {
+/// One way a value is told, among others: an object of `name` alone, whose value is the schema
+/// `of`.
+pub(crate) fn variant(name: &str, of: &str) -> ObjectBuilder {
     ObjectBuilder::new()
         .schema_type(Type::Object)
         .property(name, Ref::from_schema_name(of))

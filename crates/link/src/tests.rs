@@ -199,3 +199,187 @@ async fn posts_no_form_to_another_address_or_over_its_limit() {
         "{outcome:?}"
     );
 }
+
+/// What a raw server writes, one step at a time.
+enum Step {
+    Write(&'static str),
+    Pause(std::time::Duration),
+}
+
+/// A server on a free local port that answers one request by writing `steps` as they come, and
+/// gives back the request it read.
+async fn raw(steps: Vec<Step>) -> (String, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, request) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut read = vec![0; 4096];
+        let length = stream.read(&mut read).await.unwrap();
+        let _ = seen.send(String::from_utf8_lossy(&read[..length]).into_owned());
+        for step in steps {
+            match step {
+                Step::Write(text) => stream.write_all(text.as_bytes()).await.unwrap(),
+                Step::Pause(time) => tokio::time::sleep(time).await,
+            }
+        }
+    });
+    (base, request)
+}
+
+const HEAD: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nx-seen: yes\r\ntransfer-encoding: chunked\r\n\r\n";
+
+fn limits(bytes: usize, total_ms: u64, silence_ms: u64) -> StreamLimits {
+    StreamLimits {
+        bytes,
+        total: std::time::Duration::from_millis(total_ms),
+        silence: std::time::Duration::from_millis(silence_ms),
+    }
+}
+
+fn streamed(path: &str) -> StreamRequest<'_> {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-api-key", "a-key".parse().unwrap());
+    StreamRequest {
+        method: "POST",
+        path,
+        headers,
+        body: b"{}".to_vec(),
+    }
+}
+
+/// Every piece of `answer` until it ends or fails.
+async fn pieces(answer: &mut Streamed) -> Result<Vec<String>, ClientError> {
+    let mut read = Vec::new();
+    while let Some(piece) = answer.next().await? {
+        read.push(String::from_utf8(piece).unwrap());
+    }
+    Ok(read)
+}
+
+#[tokio::test]
+async fn streams_each_piece_as_it_comes_with_the_headers_both_ways() {
+    let steps = vec![
+        Step::Write(HEAD),
+        Step::Write("3\r\none\r\n"),
+        Step::Pause(std::time::Duration::from_millis(30)),
+        Step::Write("3\r\ntwo\r\n0\r\n\r\n"),
+    ];
+    let (base, request) = raw(steps).await;
+    let client = Link::new(&base).unwrap();
+    let mut answer = client
+        .send_streaming(streamed("/v1/messages"), limits(64, 5_000, 1_000))
+        .await
+        .unwrap();
+    assert_eq!(
+        (answer.status, &answer.headers["x-seen"]),
+        (200, &"yes".parse().unwrap())
+    );
+    assert_eq!(pieces(&mut answer).await.unwrap(), ["one", "two"]);
+    let request = request.await.unwrap();
+    assert!(
+        request.starts_with("POST /v1/messages HTTP/1.1"),
+        "{request}"
+    );
+    assert!(request.contains("x-api-key: a-key"), "{request}");
+}
+
+#[tokio::test]
+async fn cuts_an_answer_over_its_size() {
+    let steps = vec![Step::Write(HEAD), Step::Write("6\r\nsix by\r\n0\r\n\r\n")];
+    let (base, _) = raw(steps).await;
+    let mut answer = Link::new(&base)
+        .unwrap()
+        .send_streaming(streamed("/x"), limits(5, 5_000, 1_000))
+        .await
+        .unwrap();
+    let outcome = pieces(&mut answer).await;
+    assert!(
+        matches!(outcome, Err(ClientError::TooLarge(5))),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn cuts_an_endless_answer_at_its_deadline() {
+    let mut steps = vec![Step::Write(HEAD)];
+    for _ in 0..100 {
+        steps.push(Step::Write("1\r\na\r\n"));
+        steps.push(Step::Pause(std::time::Duration::from_millis(20)));
+    }
+    let (base, _) = raw(steps).await;
+    let mut answer = Link::new(&base)
+        .unwrap()
+        .send_streaming(streamed("/x"), limits(1024, 200, 1_000))
+        .await
+        .unwrap();
+    let outcome = pieces(&mut answer).await;
+    assert!(
+        matches!(outcome, Err(ClientError::TooSlow(_))),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn cuts_a_silence_before_the_head_or_between_two_pieces() {
+    let quiet = std::time::Duration::from_secs(5);
+    let (base, _) = raw(vec![Step::Pause(quiet)]).await;
+    let client = Link::new(&base).unwrap();
+    let outcome = client
+        .send_streaming(streamed("/x"), limits(64, 5_000, 100))
+        .await;
+    assert!(
+        matches!(outcome, Err(ClientError::Silent(_))),
+        "{outcome:?}"
+    );
+    let steps = vec![
+        Step::Write(HEAD),
+        Step::Write("1\r\na\r\n"),
+        Step::Pause(quiet),
+    ];
+    let (base, _) = raw(steps).await;
+    let mut answer = Link::new(&base)
+        .unwrap()
+        .send_streaming(streamed("/x"), limits(64, 5_000, 100))
+        .await
+        .unwrap();
+    assert_eq!(answer.next().await.unwrap().unwrap(), b"a");
+    let outcome = answer.next().await;
+    assert!(
+        matches!(outcome, Err(ClientError::Silent(_))),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn streams_nothing_to_another_address() {
+    let client = Link::new("http://127.0.0.1:9/v1").unwrap();
+    let outcome = client
+        .send_streaming(streamed("/v2/responses"), limits(64, 5_000, 1_000))
+        .await;
+    assert!(matches!(outcome, Err(ClientError::OtherAddress(_))));
+}
+
+#[test]
+fn an_address_below_the_base_gives_its_path_and_query() {
+    let client = Link::new("https://api.openai.com/v1").unwrap();
+    assert_eq!(
+        client
+            .path_of("https://api.openai.com/v1/responses?x=1")
+            .unwrap(),
+        "/v1/responses?x=1"
+    );
+    for elsewhere in [
+        "https://api.openai.com/v2/responses",
+        "http://api.openai.com/v1/responses",
+        "https://api.openai.com:8443/v1/responses",
+        "https://other.example/v1/responses",
+        "/v1/responses",
+    ] {
+        assert!(
+            matches!(client.path_of(elsewhere), Err(ClientError::OtherAddress(_))),
+            "{elsewhere}"
+        );
+    }
+}

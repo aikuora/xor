@@ -92,7 +92,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves; makes projects and passes each OIDC client secret to `vault` sealed; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential, sealed, and revoke a Grant or a credential |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
 | [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call, a code exchange or a model call needs |
-| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
+| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system and an agent's model call to its provider, each once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
 | [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, whose only way out is their run's call |
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
@@ -102,8 +102,9 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
 | [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key, sealed in the browser, and revokes an action or a key |
 
-`tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
-shared checks, with jsonschema.
+`tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
+shared checks, with jsonschema, and [`tools/model`](tools/model/README.md) is the test model
+provider the tests script.
 
 ## Documentation
 

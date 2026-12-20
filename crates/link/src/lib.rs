@@ -1,18 +1,24 @@
 //! The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system
 //! or an OIDC provider, and `cli` a platform or GitHub: one base URL per client, and nothing else.
 //! It refuses any address outside that base, follows no redirect, uses no proxy, and refuses any
-//! answer over its size limit.
+//! answer over its size limit. A streamed answer is read as it arrives, within its own size, total
+//! deadline and longest silence.
 
 use std::time::Duration;
 
 /// The URL type `link` parses every address with, so a unit reads addresses as `link` reaches them.
 pub use reqwest::Url;
+/// The headers a streamed request carries and its answer gives, as the `http` crate holds them.
+pub use reqwest::header::HeaderMap;
 use reqwest::{Client, Method, RequestBuilder, header, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+mod stream;
 #[cfg(test)]
 mod tests;
+
+pub use stream::{StreamLimits, StreamRequest, Streamed};
 
 /// The largest answer read unless the client says otherwise.
 pub const DEFAULT_ANSWER_LIMIT_BYTES: usize = 1024 * 1024;
@@ -30,6 +36,10 @@ pub enum ClientError {
     InvalidMethod(String),
     #[error("the answer is over {0} bytes")]
     TooLarge(usize),
+    #[error("the answer took over {0:?}")]
+    TooSlow(Duration),
+    #[error("the answer was silent for {0:?}")]
+    Silent(Duration),
     #[error("the answer is not the expected JSON: {0}")]
     InvalidAnswer(#[from] serde_json::Error),
     #[error("the exchange failed: {0}")]
