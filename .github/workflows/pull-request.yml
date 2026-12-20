@@ -1,5 +1,8 @@
 # Every pull request runs the checks a change affects, with the same moon tasks a developer runs.
 # Jobs only set up the machine and call moon. Caches are restored here and saved only from main.
+# Each job runs the tasks it names and what they need, never the tasks that depend on them
+# (`--downstream none`): `e2e`, which depends on `console-build`, runs on main, at night and at
+# release.
 name: pull request
 
 on:
@@ -37,7 +40,7 @@ jobs:
           shared-key: rust
           save-if: false
       - run: >-
-          moon ci repo:format-check repo:clippy repo:deny repo:filesize repo:reasons
+          moon ci --downstream none repo:format-check repo:clippy repo:deny repo:filesize repo:reasons
           repo:lint-config repo:complexity repo:duplication repo:layers repo:published repo:osv
           repo:secrets repo:test
 
@@ -70,7 +73,7 @@ jobs:
           shared-key: rust
           save-if: false
       - if: steps.affected.outputs.catalog == 'true'
-        run: moon ci repo:catalog repo:integration
+        run: moon ci --downstream none repo:catalog repo:integration
 
   # Rendering diagrams starts Chrome, which needs libraries ubuntu-slim lacks (libatk among them)
   # and, on Ubuntu 24.04, an unprivileged user namespace for its sandbox, which AppArmor blocks
@@ -89,7 +92,7 @@ jobs:
           cache: false
       - run: proto install lychee && proto install node && proto install pnpm
       - run: pnpm install --frozen-lockfile
-      - run: moon ci repo:links repo:diagrams repo:ts-format-check repo:ts-lint repo:typecheck repo:sdk-test repo:console-test repo:console-build
+      - run: moon ci --downstream none repo:links repo:diagrams repo:ts-format-check repo:ts-lint repo:typecheck repo:sdk-test repo:console-test repo:console-build
 
   workflows:
     name: workflow files
@@ -103,4 +106,4 @@ jobs:
         with:
           cache: false
       - run: proto install actionlint
-      - run: moon ci repo:workflows
+      - run: moon ci --downstream none repo:workflows
