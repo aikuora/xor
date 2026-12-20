@@ -197,6 +197,8 @@ public interface; the `layers` check keeps it so.
   connector since replaced the revoked one in `vault` already. An entry, a revocation and a delete
   each hold the connector's calls alone, the entry from before `vault` stores the bytes until they
   are recorded live, so a delete never falls in between and deletes a new credential by its name.
+  Calls through the connector wait meanwhile for `vault`'s answer, at most `link`'s call time limit,
+  each holding a database connection.
   Its revocation is `confirmed` once `vault` deleted it and every call through it before the
   revocation is done with, as governance's. Interface: `enter`, `revoke`, `revocation`, `standing`, and `console`'s
   route of each connector with where its credential stands.
