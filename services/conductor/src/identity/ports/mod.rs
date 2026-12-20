@@ -6,14 +6,16 @@
 
 use std::future::Future;
 
-use protocol::{ProjectKey, Sealed};
 use serde_json::{Map, Value};
 
 use crate::database::{StoreError, Work};
-use crate::ids::{ActId, InvitationId, PersonId, ProjectId, RevocationId, SessionId, VersionId};
-use crate::vault::VaultError;
+use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId};
 
 use super::domain::{Act, ActState, Cookie, Purpose};
+
+mod effects;
+
+pub use effects::{EffectRefusal, Effects};
 
 /// A sign-in about to start: the provider, what the authorization request made, and its purpose.
 pub struct NewSignIn<'a> {
@@ -343,53 +345,4 @@ pub trait Refusals: Sync {
         project: &ProjectId,
         person: &PersonId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
-}
-
-/// Why an act's effect was not performed; the act stays unperformed.
-#[derive(Debug, thiserror::Error)]
-pub enum EffectRefusal {
-    #[error(
-        "the version is not the project's newest, or its manifest is not the one shown; ask again for the newest"
-    )]
-    Outdated,
-    #[error("the connector has no live credential")]
-    NoCredential,
-    #[error("the sealed credential does not name this act's ticket")]
-    OtherTicket,
-    #[error(transparent)]
-    Vault(#[from] VaultError),
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-/// The modules that perform each act's effect, as `person` of `project`.
-pub trait Effects: Sync {
-    /// The project's public key for sealing, and its id.
-    fn project_key(
-        &self,
-        project: &ProjectId,
-    ) -> impl Future<Output = Result<ProjectKey, VaultError>> + Send;
-
-    /// Approves the changes of the version `act` names, only while it is the project's newest
-    /// with that manifest.
-    fn approve(
-        &self,
-        acting: (&ProjectId, &PersonId),
-        version: (&VersionId, &str),
-    ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
-
-    /// Stores `sealed` in `vault` as `connector`'s credential, and records it live.
-    fn enter(
-        &self,
-        acting: (&ProjectId, &PersonId),
-        connector: &str,
-        sealed: &Sealed,
-    ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
-
-    /// Revokes `connector`'s live credential; the revocation.
-    fn revoke(
-        &self,
-        acting: (&ProjectId, &PersonId),
-        connector: &str,
-    ) -> impl Future<Output = Result<RevocationId, EffectRefusal>> + Send;
 }

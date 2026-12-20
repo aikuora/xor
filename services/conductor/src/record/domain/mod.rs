@@ -1,8 +1,18 @@
 //! The rules of the record, without I/O: what kinds of entry exist, which call a run may have
-//! recorded, and which revocation, if any, refuses it.
+//! recorded, which revocation, if any, refuses it, and, in `models`, which model call may leave.
+
+mod models;
+
+pub use models::{
+    MODEL_CALL_SECONDS, ModelCall, ModelRefusal, Observed, SessionStep, answer_content,
+    judge_model_call,
+};
 
 use crate::governance::{Endpoint, Standing};
 use crate::ids::RevocationId;
+
+/// The sequence of a run's one call: a run makes one call until a request names its own.
+pub const FIRST_SEQUENCE: i32 = 1;
 
 /// What an entry records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +37,21 @@ pub enum EntryKind {
     /// A recorded call outlived the time a call may take while its run had not ended, so whether
     /// it reached its host is not known.
     CallUncertain,
+    /// A model call about to leave.
+    ModelCall,
+    /// A model call's answer, with its usage.
+    ModelCallAnswered,
+    /// A model call's failure, as its provider or `egress` named it.
+    ModelCallFailed,
+    /// A recorded model call outlived the time `egress` may take on it without an outcome, so
+    /// whether its provider answered or charged it is not known; it is metered with no tokens.
+    ModelCallUncertain,
+    /// A model call the record refused, naming why.
+    ModelCallRefused,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 11] = [
+const NAMES: [(EntryKind, &str); 16] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
     (EntryKind::ExternalCall, "external_call"),
     (EntryKind::RunFinished, "run.finished"),
@@ -42,6 +63,11 @@ const NAMES: [(EntryKind, &str); 11] = [
     (EntryKind::CredentialRevoked, "credential.revoked"),
     (EntryKind::CallRefused, "call.refused"),
     (EntryKind::CallUncertain, "external_call.uncertain"),
+    (EntryKind::ModelCall, "model_call"),
+    (EntryKind::ModelCallAnswered, "model_call.answered"),
+    (EntryKind::ModelCallFailed, "model_call.failed"),
+    (EntryKind::ModelCallUncertain, "model_call.uncertain"),
+    (EntryKind::ModelCallRefused, "model_call.refused"),
 ];
 
 impl EntryKind {
@@ -101,6 +127,11 @@ mod tests {
         assert_eq!(EntryKind::SignInRefused.as_str(), "sign_in.refused");
         assert_eq!(EntryKind::CallRefused.as_str(), "call.refused");
         assert_eq!(EntryKind::CallUncertain.as_str(), "external_call.uncertain");
+        assert_eq!(EntryKind::ModelCall.as_str(), "model_call");
+        assert_eq!(
+            EntryKind::ModelCallUncertain.as_str(),
+            "model_call.uncertain"
+        );
         for (kind, name) in NAMES {
             assert_eq!(kind.as_str(), name);
         }

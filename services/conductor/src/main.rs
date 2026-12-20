@@ -12,6 +12,7 @@ mod governance;
 mod http;
 mod identity;
 mod ids;
+mod metering;
 mod platform;
 mod record;
 mod runs;

@@ -17,6 +17,7 @@ pub const GRANTS: &str = "/v1/projects/{project_id}/grants";
 pub const REVOKE_GRANT: &str = "/v1/projects/{project_id}/grants/{grant_id}/revoke";
 pub const REVOCATION: &str = "/v1/projects/{project_id}/revocations/{revocation_id}";
 pub const CONNECTORS: &str = "/v1/projects/{project_id}/connectors";
+pub const MODEL_PROVIDERS: &str = "/v1/projects/{project_id}/model-providers";
 pub const VERSIONS: &str = "/v1/projects/{project_id}/deployed-versions";
 const OPERATION: &str = "external/operation.openapi.json";
 const DEPLOY: &str = "external/deploy.openapi.json";

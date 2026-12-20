@@ -49,11 +49,14 @@ flowchart LR
   runs -- "record how a run ended" --> record
   record -- "is this the running run's call?" --> runs
   record -- "does a Grant apply?" --> governance
-  record -- "is the connector's credential live?" --> credentials
+  record -- "is the connector's credential live? is the provider's key live?" --> credentials
+  record -- "the newest version's agent" --> deploys
+  record -- "meter an answer's usage" --> metering
+  metering["metering: usage"]
   tenancy["tenancy: operator, projects, providers, project admins, deploy credentials"]
   deploys["deploys: versions, builds, what waits"]
   identity["identity: people, sign-ins, sessions, acts"]
-  credentials["credentials: each connector's credential, live or revoked"]
+  credentials["credentials: each connector's credential and model provider's key, live or revoked"]
   vault(["vault"])
   egress(["egress"])
   deploys -- "may this credential deploy? how many project admins?" --> tenancy
@@ -64,9 +67,11 @@ flowchart LR
   identity -- "record a refused sign-in or a redemption" --> record
   identity -- "provider's endpoints and keys, code exchange" --> egress
   identity -- "approve a version's changes" --> governance
-  identity -- "enter or revoke a credential" --> credentials
+  identity -- "enter or revoke a credential or a model key" --> credentials
   credentials -- "store or delete the sealed credential" --> vault
   credentials -- "fail the runs a revocation stops, record it" --> runs
+  credentials -- "the newest version's providers" --> deploys
+  credentials -- "are the model calls through a key done with?" --> record
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
@@ -110,10 +115,37 @@ public interface; the `layers` check keeps it so.
   connector has a live credential; a running run's call refused because either was revoked leaves
   one entry naming its run and the revocation. The Grant and the credential are read and the entry
   written in one transaction that holds the connector's calls shared, so a revocation, which holds
-  them alone, either ended before they are read or waits until the entry commits. An entry about what a project
-  admin did is written in the transaction of what they did (`record_act`). Interface: `record_event`, `record_act`,
-  `record_failed_runs`, `settled`, `record_refused_sign_in`, `refused_sign_ins` and the record
-  route.
+  them alone, either ended before they are read or waits until the entry commits. A run's call
+  carries its sequence, the first until a request names its own, and a sequence already recorded
+  for the run is refused. An entry about what a project
+  admin did is written in the transaction of what they did (`record_act`). A model call is recorded
+  before it leaves, naming its agent session, session step (`t<turn>/a<answer>/<attempt>`), agent,
+  provider by its declared name and kind, and model, with its prompt's fingerprint as its content,
+  only as the current model step of a running turn of its session, for the agent that turn asks, on
+  the provider and model the newest version gives that agent, with a key live for the provider's
+  name and kind, and once per session step; a refused one leaves a `model_call.refused` entry with
+  its session and why (`not_current`, `not_newest`, `key_missing`, `key_revoked` naming the
+  revocation, or `recorded`). What it checks is read and the entry written in one transaction that
+  holds the provider's calls shared, as a connector's. Its outcome is recorded once, as a
+  `model_call.answered` entry, its text, chosen tools and replay kept as content and its finish on
+  the entry, with its usage metered in the same transaction, or a `model_call.failed` entry naming
+  its code; the session's turn is queued again in that transaction too, and a second outcome is
+  refused and changes nothing. Sessions' turns come through the `Turns` port, which the
+  composition root wires: no module keeps sessions yet, so its adapter (`NoSessions`) has no model
+  step under way and every model call is refused. A model key's revocation counts the model calls
+  recorded through its name and kind before the revocation's entry: each has its outcome, or, once
+  recorded longer ago than `egress` may still take on it (600 seconds of answer and three of
+  `link`'s call time limits), is marked `model_call.uncertain`, once, with no usage, and a late
+  outcome is refused. Interface: `record_event`, `record_act`, `record_failed_runs`, `settled`,
+  `model_calls_settled`, `record_refused_sign_in`, `refused_sign_ins`, `Turns`, `NoSessions`, and
+  the record, model-call and outcome routes.
+- **metering** owns `usage`: one row per answered model call's outcome entry, meter
+  (`model_tokens`) and kind of token (`input`, `output`, `cache_read`, `cache_write`,
+  `reasoning`), each with a quantity above zero, from the usage the provider reported: input
+  counts every token the model read, cache reads and writes inside it, and output counts reasoning
+  inside it, so a kind the provider did not report, or reported as none, has no row. Rows are only
+  added, in the transaction of the outcome they meter. Interface: `PgMetering` and
+  `meter_model_tokens`.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation`,
   `project_admin` and `deploy_credential`. Every credential and invitation is a random value from PostgreSQL's
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
@@ -182,7 +214,8 @@ public interface; the `layers` check keeps it so.
   counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out,
   or, once expired, when the project's next session opens, so its tokens are not kept longer.
   An act is asked for with what it is about: approving a version's changes names the version and
-  its manifest's hash, entering or revoking a credential names the connector, and entering one is
+  its manifest's hash, entering or revoking a credential names the connector, or the purpose
+  `model` and a model provider's name and kind for its key, and entering one is
   answered with its ticket and the project's public key and its id, which `vault` makes. It is
   answered with a sign-in at the session person's issuer with `prompt=login` and `max_age=0`, and
   performed once, by the same session, only after an ID token whose `auth_time` is no older than
@@ -210,10 +243,18 @@ public interface; the `layers` check keeps it so.
   Calls through the connector wait meanwhile for `vault`'s answer, at most `link`'s call time limit,
   each holding a database connection.
   Its revocation is `confirmed` once `vault` deleted it and every call through it before the
-  revocation is done with, as governance's. No model provider's key is entered through it yet, so
-  `model_key_live`, asked by a declared provider's name and kind, answers that none is live.
-  Interface: `enter`, `revoke`, `revocation`, `standing`, `model_key_live`, and `console`'s route of
-  each connector with where its credential stands.
+  revocation is done with, as governance's. A declared model provider's key is entered and revoked
+  the same way, by the provider's name, one live per name, holding the provider's model calls
+  alone; it is sealed for the provider's kind, and bytes sealed for another kind, or none, are
+  refused before `vault` is asked. Entering a key for a name whose live key is of another kind
+  revokes that one in the same transaction, recorded so, `vault` replacing its bytes. A key is live
+  for a model call only for the name and kind it was entered for: its state is live, revoked when
+  the newest one entered for them was revoked, or missing when none ever was, as the deploy API and
+  the model providers' route answer it too. Its revocation is `confirmed` once `vault` deleted it
+  and every model call through it has its outcome or was marked uncertain. Interface: `enter`,
+  `revoke`, `enter_model`, `revoke_model`, `revocation`, `standing`, `model_key`,
+  `model_key_standing`, and `console`'s routes of each connector with where its credential stands
+  and of each declared model provider with where its key stands.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
@@ -240,7 +281,8 @@ stateDiagram-v2
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and
 approvals, and `console`'s sign-in, sessions, acts, the version that waits, the Grants, revoking
-one, each connector's credential and where a revocation stands, every one of which checks the
+one, each connector's credential, each declared model provider's key and where a revocation
+stands, every one of which checks the
 session and the project-admin role again, and whose requests that change something must carry the
 platform's `Origin` and a JSON body, or are answered `403` and `415`), the
 [operation API](../../contracts/external/operation.openapi.json) (projects, each provider's sealed
@@ -251,7 +293,11 @@ the same listener, the [project format](../../contracts/external/project.schema.
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
 signed yet. The record API refuses, with `409`, a call whose run is not running, that is not the
-run's own, that no applying Grant of its tool allows, or whose connector has no live credential.
+run's own, that no applying Grant of its tool allows, whose connector has no live credential, or
+whose sequence the run recorded already; a model call that is not the current model step of a
+running turn, not on the newest version's provider and model for its agent, without a live key
+for the provider's name and kind, or of a session step recorded already; and a model call's second
+outcome. An outcome is at most 2 MiB.
 The module `api` builds the first five documents, and the project format's schema from the
 `deploys` domain's types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
@@ -268,8 +314,9 @@ contracts' come from `crates/protocol`.
 Consumes the [credential](../../contracts/internal/credential.openapi.json) API of `vault`, with
 its service key as a bearer token: a project's key, storing a provider's client secret or a
 connector's credential in the [sealed credential](../../contracts/external/sealed.schema.json)
-format, its issuer or connector percent-encoded as one path segment, and deleting a connector's
-credential once revoked; it never asks `vault` for a credential. `vault`'s refusals become the
+format, its issuer or connector percent-encoded as one path segment, storing a model provider's key
+as the purpose `model`, sealed for its kind, and deleting a connector's credential or a model key
+once revoked; it never asks `vault` for a credential. `vault`'s refusals become the
 operation and platform APIs' own answers: not of the format `400`, a spent ticket `409`, over 4 KiB
 `413`, not opening `422`, and anything else, a wrong key included, `502`.
 
@@ -290,6 +337,7 @@ erDiagram
   RUN ||--o| APPROVAL : "waits on"
   RUN ||--o{ RECORD_ENTRY : "leaves"
   RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
+  RECORD_ENTRY ||--o{ USAGE : "meters"
   OPERATOR_CREDENTIAL ||--o{ PROJECT : "makes"
   PROJECT ||--|{ TRUSTED_PROVIDER : "trusts"
   PROJECT ||--o{ INVITATION : "invites"
@@ -307,17 +355,25 @@ erDiagram
   and the endpoint's facts, who approved it and when; once revoked, who revoked it and when. A
   revoked Grant is kept, and at most one Grant not revoked names a tool's endpoint.
   `xor_conductor` may add Grants, replace an approved one's values, and mark one revoked.
-- **connector_credential:** a connector's credential, never its bytes: the connector's name, who
-  entered it and when (no one for the walking skeleton's fixture), and once revoked, who revoked it,
-  when, and when `vault` deleted it. At most one is live per connector. `xor_conductor` may add
+- **connector_credential:** a connector's credential or a model provider's key, never its bytes:
+  its purpose (`connector` or `model`), the connector's or provider's name, a model key's kind
+  (`anthropic` or `openai`), who entered it and when (no one for the walking skeleton's fixture),
+  and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
+  purpose and name. `xor_conductor` may add
   one, and only mark one revoked or deleted.
 - **run:** a tool call: its input, its endpoint, its state, its output and its start-up time in
   `sandbox`.
 - **approval:** the exact effect a write waits on, `pending` or `approved`.
 - **record_entry, record_content:** what happened, and its content apart. An entry names its run,
-  the person who acted, and the revocation it is about or that caused it, when it has them. `xor_conductor` cannot
+  the person who acted, and the revocation it is about or that caused it, when it has them; a run's
+  call its sequence, unique per run; and a model call's entries its agent session, session step,
+  agent, provider, provider kind and model, a model call unique per session step and its outcome
+  (answered, failed or uncertain) too, an answer its finish. `xor_conductor` cannot
   change or delete either; it may only run `erase_record_content`, which deletes one entry's content
   for a privacy erasure, a function no code calls yet.
+- **usage:** what an answered model call consumed: its outcome entry, meter, kind and quantity,
+  above zero, unique per entry, meter and kind, kept apart from the record, whose retention may
+  delete its entries. `xor_conductor` may only read and add rows.
 
 - **operator_credential:** the hash of the operator's credential; no project can read it.
 - **project, trusted_provider, invitation, deploy_credential:** a project; each OIDC issuer it
@@ -336,7 +392,8 @@ erDiagram
 - **console_session:** the hash of its cookie's random value, its person, the provider's ID and
   access tokens, and its expiry; deleted at sign-out.
 - **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
-  approves, or the connector whose credential it enters or revokes), its ticket when it enters a
+  approves, the connector whose credential it enters or revokes, or the model provider's name and
+  kind whose key it enters or revokes), its ticket when it enters a
   credential, when it was asked, the `auth_time` of the sign-in made for it, and when it was
   performed.
 

@@ -347,6 +347,16 @@ async fn an_act_asked_without_what_it_is_about_is_refused_in_postgres() {
         json!({"kind": "enter_credential", "version_id": VERSION, "manifest_hash": HASH}),
         json!({"kind": "enter_credential", "connector": "Notes/../x"}),
         json!({"kind": "revoke_credential", "connector": ""}),
+        json!({"kind": "enter_credential", "purpose": "model"}),
+        json!({"kind": "enter_credential", "provider": {"name": "anthropic", "kind": "anthropic"}}),
+        json!({"kind": "enter_credential", "purpose": "connector",
+               "provider": {"name": "anthropic", "kind": "anthropic"}}),
+        json!({"kind": "enter_credential", "purpose": "model", "connector": "notes",
+               "provider": {"name": "anthropic", "kind": "anthropic"}}),
+        json!({"kind": "revoke_credential", "purpose": "model",
+               "provider": {"name": "Anthropic", "kind": "anthropic"}}),
+        json!({"kind": "approve_changes", "purpose": "model",
+               "provider": {"name": "anthropic", "kind": "anthropic"}}),
     ] {
         assert_eq!(ask(&platform, &session, &body).await.status, 400, "{body}");
     }

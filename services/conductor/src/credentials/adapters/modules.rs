@@ -1,37 +1,41 @@
 //! Credentials' ports to the other modules of conductor, through their public interfaces: `vault`,
-//! deploys' newest version, and runs and the record, which a revocation moves together, so that
-//! port is served by the platform's stores.
+//! deploys' newest version, and runs and the record, which an entry or a revocation moves
+//! together, so that port is served by the platform's stores.
 
-use protocol::{Purpose, Sealed};
+use protocol::{ModelProvider, Sealed};
 
 use crate::database::{StoreError, Work};
-use crate::deploys::{PgDeploys, newest_uses};
+use crate::deploys::{PgDeploys, newest_providers, newest_uses};
 use crate::governance::Scope;
 use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
 use crate::platform::Platform;
-use crate::record::{EntryKind, record_act, record_failed_runs, settled};
+use crate::record::{EntryKind, model_calls_settled, record_act, record_failed_runs, settled};
 use crate::runs::fail;
 use crate::vault::{VaultApi, VaultError};
 
-use super::super::domain::REVOKED;
-use super::super::ports::{Connectors, Revocations, Sealer};
+use super::super::domain::{Purpose, REVOKED};
+use super::super::ports::{Deployed, Revocations, Sealer};
 
 impl Sealer for VaultApi {
     async fn store(
         &self,
         project: &ProjectId,
-        connector: &str,
+        (purpose, name): (Purpose, &str),
         sealed: &Sealed,
     ) -> Result<(), VaultError> {
-        VaultApi::store(self, project, (Purpose::Connector, connector), sealed).await
+        VaultApi::store(self, project, (purpose.sealed(), name), sealed).await
     }
 
-    async fn delete(&self, project: &ProjectId, connector: &str) -> Result<(), VaultError> {
-        VaultApi::delete(self, project, (Purpose::Connector, connector)).await
+    async fn delete(
+        &self,
+        project: &ProjectId,
+        (purpose, name): (Purpose, &str),
+    ) -> Result<(), VaultError> {
+        VaultApi::delete(self, project, (purpose.sealed(), name)).await
     }
 }
 
-impl Connectors for PgDeploys {
+impl Deployed for PgDeploys {
     async fn connectors(&self, project: &ProjectId) -> Result<Vec<String>, StoreError> {
         let mut names: Vec<String> = newest_uses(self, project)
             .await?
@@ -42,6 +46,10 @@ impl Connectors for PgDeploys {
         names.sort();
         names.dedup();
         Ok(names)
+    }
+
+    async fn providers(&self, project: &ProjectId) -> Result<Vec<ModelProvider>, StoreError> {
+        newest_providers(self, project).await
     }
 }
 
@@ -92,5 +100,14 @@ impl Revocations for Platform {
     ) -> Result<bool, StoreError> {
         let scope = scope(connector);
         settled(&self.record, &self.runs, project, (&scope, revocation)).await
+    }
+
+    async fn model_settled(
+        &self,
+        project: &ProjectId,
+        provider: &ModelProvider,
+        revocation: &RevocationId,
+    ) -> Result<bool, StoreError> {
+        model_calls_settled(&self.record, project, (provider, revocation)).await
     }
 }

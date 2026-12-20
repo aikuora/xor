@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/v1/projects/{project_id}/acts": {
@@ -188,7 +188,7 @@
             }
           },
           "404": {
-            "description": "No such act of this session, or for revoking, the connector has no live credential.",
+            "description": "No such act of this session, or for revoking, the connector or the model provider has no live credential.",
             "content": {
               "application/json": {
                 "schema": {
@@ -228,7 +228,7 @@
             }
           },
           "422": {
-            "description": "The sealed credential does not open as this connector's credential of this project with the project's key.",
+            "description": "The sealed credential does not open as this connector's credential, or this model provider's key for its kind, of this project with the project's key.",
             "content": {
               "application/json": {
                 "schema": {
@@ -626,6 +626,60 @@
           },
           "415": {
             "description": "The body is not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/model-providers": {
+      "get": {
+        "summary": "Each model provider the newest version declares, and where its key stands.",
+        "operationId": "listModelProviders",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The model providers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProviderKeys"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session of this project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session's person is not a project admin of the project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1257,7 +1311,7 @@
       },
       "ActRequest": {
         "type": "object",
-        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a credential names the connector. Any other\nfield, an issuer among them, is ignored: its sign-in is always made at the issuer the session's\nperson signed in through.",
+        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a connector's credential names the connector,\nand entering or revoking a model provider's key names the purpose `model` and the provider's\nname and kind. Any other field, an issuer among them, is ignored: its sign-in is always made at\nthe issuer the session's person signed in through.",
         "required": [
           "kind"
         ],
@@ -1286,6 +1340,24 @@
             "description": "That version's manifest's `sha256`, in lowercase hexadecimal, as the console showed it.",
             "pattern": "^[0-9a-f]{64}$"
           },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelProvider",
+                "description": "The declared model provider whose key `enter_credential` enters for its kind, or\n`revoke_credential` revokes, with the purpose `model`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "connector",
+              "model"
+            ]
+          },
           "version_id": {
             "type": [
               "string",
@@ -1299,6 +1371,14 @@
           {
             "connector": "notes",
             "kind": "enter_credential"
+          },
+          {
+            "kind": "enter_credential",
+            "provider": {
+              "kind": "anthropic",
+              "name": "anthropic"
+            },
+            "purpose": "model"
           },
           {
             "kind": "approve_changes",
@@ -1861,6 +1941,119 @@
           }
         ]
       },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A model provider a project declares: its name, unique in the project, and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "ModelProviderKey": {
+        "type": "object",
+        "description": "A model provider the newest version declares, by its name and kind, and where its key stands\nfor that name and kind: `entered` while one is live, `revoked` when the newest was revoked and\nnone entered since, and `needed` when none was ever entered for that kind, even if one was for\nanother. Never the key itself.",
+        "required": [
+          "name",
+          "kind",
+          "key",
+          "credential_id",
+          "entered_by",
+          "entered_at"
+        ],
+        "properties": {
+          "credential_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The key's id; for a revoked one, its revocation's."
+          },
+          "entered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "entered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "entered",
+              "revoked",
+              "needed"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "credential_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+            "entered_at": "2026-12-18T10:00:00Z",
+            "entered_by": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "key": "entered",
+            "kind": "anthropic",
+            "name": "anthropic"
+          },
+          {
+            "credential_id": null,
+            "entered_at": null,
+            "entered_by": null,
+            "key": "needed",
+            "kind": "openai",
+            "name": "billing"
+          }
+        ]
+      },
+      "ModelProviderKeys": {
+        "type": "object",
+        "description": "The model providers of the project's newest version.",
+        "required": [
+          "model_providers"
+        ],
+        "properties": {
+          "model_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelProviderKey"
+            }
+          }
+        },
+        "examples": [
+          {
+            "model_providers": []
+          }
+        ]
+      },
       "PerformedAct": {
         "type": "object",
         "description": "An act, once performed; revoking a credential names its revocation, whose state the console\nfollows.",
@@ -1904,6 +2097,17 @@
             "revocation_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
             "state": "performed"
           }
+        ]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
         ]
       },
       "Providers": {

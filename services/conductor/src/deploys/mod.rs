@@ -15,12 +15,5 @@ pub use adapters::postgres::PgDeploys;
 #[cfg(test)]
 pub use adapters::schema::project_schema;
 pub use adapters::work::router as internal_router;
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "the record route and the agent loop read it once they exist"
-    )
-)]
-pub use application::newest_agent;
-pub use application::{newest_uses, newest_uses_in};
+pub use application::{newest_agent, newest_providers, newest_uses, newest_uses_in};
+pub use domain::{is_model_id, is_name};

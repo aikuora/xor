@@ -1,6 +1,8 @@
 //! An admin act: what a project admin asks to do and what about, created first, then performed
 //! once by the session that asked for it, only after a sign-in made for it.
 
+use protocol::ProviderKind;
+
 use crate::ids::VersionId;
 
 /// How long after a reauthentication an act may be performed, in seconds.
@@ -15,9 +17,10 @@ pub const CLOCK_SKEW_SECONDS: i64 = 60;
 pub enum ActKind {
     /// Approving what a deployed version waits on.
     ApproveChanges,
-    /// Entering a connector's credential, sealed in the browser for the act's ticket.
+    /// Entering a connector's credential or a model provider's key, sealed in the browser for the
+    /// act's ticket.
     EnterCredential,
-    /// Revoking a connector's credential.
+    /// Revoking a connector's credential or a model provider's key.
     RevokeCredential,
 }
 
@@ -46,13 +49,14 @@ impl ActKind {
     }
 
     /// The act about `target`, only when its kind is about that kind of thing: approving names a
-    /// version and its manifest's hash, entering and revoking a credential name its connector.
+    /// version and its manifest's hash, entering and revoking a credential name its connector or
+    /// its model provider.
     pub fn about(self, target: Target) -> Option<Act> {
         let fits = matches!(
             (&target, self),
             (Target::Version { .. }, Self::ApproveChanges)
                 | (
-                    Target::Connector(_),
+                    Target::Connector(_) | Target::ModelProvider { .. },
                     Self::EnterCredential | Self::RevokeCredential
                 )
         );
@@ -68,6 +72,8 @@ pub enum Target {
     Version { version: VersionId, hash: String },
     /// A connector, by its name.
     Connector(String),
+    /// A declared model provider, by its name and the kind the act names for it.
+    ModelProvider { name: String, kind: ProviderKind },
 }
 
 impl Target {
@@ -85,12 +91,25 @@ impl Target {
 
     /// A connector's target, only with a name of the project format.
     pub fn connector(name: &str) -> Option<Self> {
-        let mut bytes = name.bytes();
-        let first = bytes.next().is_some_and(|byte| byte.is_ascii_lowercase());
-        let rest =
-            bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-        (first && rest && name.len() <= 64).then(|| Self::Connector(name.to_owned()))
+        is_name(name).then(|| Self::Connector(name.to_owned()))
     }
+
+    /// A model provider's target, only with a name of the project format.
+    pub fn model_provider(name: &str, kind: ProviderKind) -> Option<Self> {
+        is_name(name).then(|| Self::ModelProvider {
+            name: name.to_owned(),
+            kind,
+        })
+    }
+}
+
+/// Whether `name` is a name of the project format: a lowercase letter, then up to 63 lowercase
+/// letters, digits or underscores.
+fn is_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let first = bytes.next().is_some_and(|byte| byte.is_ascii_lowercase());
+    let rest = bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    first && rest && name.len() <= 64
 }
 
 /// An act of a kind, about its target.

@@ -47,6 +47,16 @@ const RECORD_CALL: Operation = Operation {
     method: "POST",
     path: "/internal/v1/records",
 };
+const RECORD_MODEL_CALL: Operation = Operation {
+    contract: RECORD,
+    method: "POST",
+    path: "/internal/v1/model-calls",
+};
+const RECORD_OUTCOME: Operation = Operation {
+    contract: RECORD,
+    method: "POST",
+    path: "/internal/v1/records/{entry_id}/outcome",
+};
 
 /// A well-formed id that names nothing.
 const NOTHING: &str = "7a1c3e5f-0000-4000-8000-0000000000ff";
@@ -168,6 +178,39 @@ async fn work_and_record_refusals_are_declared() {
     );
     let malformed = Some(notes_call("nope"));
     assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
+}
+
+/// An answer of the model that chose the tool `tool`, for the project `project`.
+fn answer_choosing(project: &str, tool: &str) -> Value {
+    json!({"project_id": project, "model_call": {"answered": {
+        "text": "", "choices": [{"id": "toolu_1", "tool": tool, "input": {}}],
+        "replay": {}, "finish": "tool_calls", "usage": {}
+    }}})
+}
+
+#[tokio::test]
+async fn model_call_and_outcome_refusals_are_declared() {
+    let (_, internal) = without_store().await;
+    let call = json!({
+        "project_id": PROJECT, "session_id": NOTHING, "session_step": "t1/a1",
+        "agent": "assistant", "provider": {"name": "anthropic", "kind": "anthropic"},
+        "model": "claude-sonnet-4-5",
+        "fingerprint": {"tools": "a".repeat(64), "instructions": "b".repeat(64), "messages": []}
+    });
+    assert_eq!(
+        status(&internal, &RECORD_MODEL_CALL, &[], Some(call)).await,
+        400
+    );
+    let malformed = Some(answer_choosing(PROJECT, "Add Note"));
+    assert_eq!(
+        status(&internal, &RECORD_OUTCOME, &["1"], malformed).await,
+        400
+    );
+    let elsewhere = Some(answer_choosing("nope", "add_note"));
+    assert_eq!(
+        status(&internal, &RECORD_OUTCOME, &["1"], elsewhere).await,
+        404
+    );
 }
 
 /// A Grant of the notes connector's one endpoint to `tool`, which reads or writes.

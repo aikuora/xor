@@ -1,5 +1,6 @@
-//! The record-before-sending API `egress` calls before every external call. A call leaves only
-//! with its run running, the run's own request, a Grant that applies and a live credential.
+//! The record-before-sending API `egress` calls before every external call and model call. A call
+//! leaves only with its run running, the run's own request, a Grant that applies, a live
+//! credential and a sequence its run has not recorded; a model call's routes are in `model_calls`.
 
 use axum::{
     Json,
@@ -14,9 +15,12 @@ use crate::http::{error, internal, parse_request};
 use crate::platform::Platform;
 
 use super::super::application::{RecordError, record_call};
+use super::model_calls;
 
 pub fn internal_router() -> OpenApiRouter<Platform> {
-    OpenApiRouter::new().routes(routes!(record_handler))
+    OpenApiRouter::new()
+        .routes(routes!(record_handler))
+        .merge(model_calls::router())
 }
 
 /// Writes the record entry of a call that is about to leave.
@@ -27,7 +31,7 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
     request_body = protocol::Call,
     responses(
         (status = 201, description = "Recorded: the call may leave.", body = protocol::Recorded),
-        (status = 409, description = "Refused: the run is not running, the request is not the run's own, no Grant of its tool applies to it, or its connector has no live credential; a refusal a revocation caused is recorded with the run and the revocation.", body = protocol::Error),
+        (status = 409, description = "Refused: the run is not running, the request is not the run's own, no Grant of its tool applies to it, its connector has no live credential, or the run's call of its sequence, the first until a request names its own, is recorded already; a refusal a revocation caused is recorded with the run and the revocation.", body = protocol::Error),
     ),
 )]
 async fn record_handler(
@@ -55,7 +59,7 @@ async fn record_handler(
             (StatusCode::CREATED, Json(protocol::Recorded { entry_id })).into_response()
         }
         Err(RecordError::NotItsCall) => refused(),
-        Err(refusal @ (RecordError::NotAllowed | RecordError::Revoked)) => {
+        Err(refusal @ (RecordError::NotAllowed | RecordError::Revoked | RecordError::Recorded)) => {
             error(StatusCode::CONFLICT, refusal.to_string())
         }
         Err(RecordError::Store(_)) => internal(),

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use protocol::Sealed;
+use protocol::{ModelProvider, Sealed};
 
 use crate::http::{PlatformError, internal, platform_error, vault_status};
 use crate::ids::{ActId, VersionId};
@@ -30,13 +30,23 @@ fn performed() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["performed"])
 }
 
+fn purposes() -> utoipa::openapi::schema::Object {
+    protocol::one_of(&["connector", "model"])
+}
+
 /// An act to ask for, with what it is about: approving a version's changes names the version and
-/// its manifest's hash as shown, entering or revoking a credential names the connector. Any other
-/// field, an issuer among them, is ignored: its sign-in is always made at the issuer the session's
-/// person signed in through.
+/// its manifest's hash as shown, entering or revoking a connector's credential names the connector,
+/// and entering or revoking a model provider's key names the purpose `model` and the provider's
+/// name and kind. Any other field, an issuer among them, is ignored: its sign-in is always made at
+/// the issuer the session's person signed in through.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ActRequest, examples(
     json!({"kind": "enter_credential", "connector": "notes"}),
+    json!({
+        "kind": "enter_credential",
+        "purpose": "model",
+        "provider": {"name": "anthropic", "kind": "anthropic"}
+    }),
     json!({
         "kind": "approve_changes",
         "version_id": "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8",
@@ -58,20 +68,44 @@ pub struct ActRequestBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(pattern = "^[a-z][a-z0-9_]{0,63}$")]
     pub connector: Option<String>,
+    /// What the credential is for: a connector's, the default, or a model provider's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(schema_with = purposes)]
+    pub purpose: Option<String>,
+    /// The declared model provider whose key `enter_credential` enters for its kind, or
+    /// `revoke_credential` revokes, with the purpose `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ModelProvider>,
 }
 
 impl ActRequestBody {
     /// The act asked for, when its kind and what it names fit.
     fn act(&self) -> Option<Act> {
         let kind = ActKind::parse(&self.kind)?;
-        let target = match (&self.version_id, &self.manifest_hash, &self.connector) {
-            (Some(version), Some(hash), None) => {
-                Target::version(VersionId::parse(version).ok()?, hash)?
+        kind.about(self.target()?)
+    }
+
+    /// What it names: a version with its hash, a connector, or a model provider with the purpose
+    /// `model`, and nothing else beside it.
+    fn target(&self) -> Option<Target> {
+        let version = (&self.version_id, &self.manifest_hash);
+        match (
+            version,
+            &self.connector,
+            self.purpose.as_deref(),
+            &self.provider,
+        ) {
+            ((Some(version), Some(hash)), None, None, None) => {
+                Target::version(VersionId::parse(version).ok()?, hash)
             }
-            (None, None, Some(connector)) => Target::connector(connector)?,
-            _ => return None,
-        };
-        kind.about(target)
+            ((None, None), Some(connector), None | Some("connector"), None) => {
+                Target::connector(connector)
+            }
+            ((None, None), None, Some("model"), Some(provider)) => {
+                Target::model_provider(&provider.name, provider.kind)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -237,11 +271,11 @@ async fn ask_handler(
         (status = 400, description = "Not one such request, or not the act's payload: entering a credential carries exactly one sealed credential, of the format, and no other act carries one.", body = PlatformError),
         (status = 401, description = "No session of this project.", body = PlatformError),
         (status = 403, description = "Not from the platform's own console, not a project admin, or without a sign-in made for the act after it was asked for in the last 5 minutes.", body = PlatformError),
-        (status = 404, description = "No such act of this session, or for revoking, the connector has no live credential.", body = PlatformError),
+        (status = 404, description = "No such act of this session, or for revoking, the connector or the model provider has no live credential.", body = PlatformError),
         (status = 409, description = "The act was already performed, the version is no longer the newest or its manifest is not the one shown, or the sealed credential names another ticket or one already spent.", body = PlatformError),
         (status = 413, description = "The sealed credential is larger than the format allows.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
-        (status = 422, description = "The sealed credential does not open as this connector's credential of this project with the project's key.", body = PlatformError),
+        (status = 422, description = "The sealed credential does not open as this connector's credential, or this model provider's key for its kind, of this project with the project's key.", body = PlatformError),
         (status = 502, description = "The credential store cannot be reached now.", body = PlatformError),
     ),
 )]
@@ -286,6 +320,7 @@ fn perform_refusal(refusal: &PerformRefusal) -> Response {
             StatusCode::CONFLICT
         }
         PerformRefusal::Refused(_) => StatusCode::FORBIDDEN,
+        PerformRefusal::Effect(EffectRefusal::OtherKind) => StatusCode::UNPROCESSABLE_ENTITY,
         PerformRefusal::Effect(EffectRefusal::Vault(refused)) => vault_status(*refused),
         PerformRefusal::Store(_) | PerformRefusal::Effect(EffectRefusal::Store(_)) => {
             return internal();

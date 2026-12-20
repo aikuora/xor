@@ -1,5 +1,8 @@
-//! The stores of conductor's modules, `vault` and `egress`, and what the operator configured for
-//! `console` and for the issuers a project may trust, shared by every request handler.
+//! The stores of conductor's modules, `vault` and `egress`, sessions' turns, and what the operator
+//! configured for `console` and for the issuers a project may trust, shared by every request
+//! handler.
+
+use std::sync::Arc;
 
 use sqlx::PgPool;
 
@@ -7,7 +10,8 @@ use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::governance::PgGovernance;
 use crate::identity::{Console, EgressApi, PgIdentity};
-use crate::record::PgRecord;
+use crate::metering::PgMetering;
+use crate::record::{NoSessions, PgRecord, Turns};
 use crate::runs::PgRuns;
 use crate::tenancy::{Issuers, PgTenancy};
 use crate::vault::VaultApi;
@@ -21,6 +25,10 @@ pub struct Platform {
     pub deploys: PgDeploys,
     pub identity: PgIdentity,
     pub credentials: PgCredentials,
+    pub metering: PgMetering,
+    /// Sessions' turns, which the record asks before a model call leaves; no module keeps
+    /// sessions yet, so none has a model step under way.
+    pub turns: Arc<dyn Turns>,
     /// The credential store, asked with conductor's service key.
     pub vault: VaultApi,
     /// The only way to the OIDC providers.
@@ -47,6 +55,8 @@ impl Platform {
             deploys: PgDeploys::new(pool.clone()),
             identity: PgIdentity::new(pool.clone()),
             credentials: PgCredentials::new(pool.clone()),
+            metering: PgMetering,
+            turns: Arc::new(NoSessions),
             vault: units.vault,
             egress: units.egress,
             console,

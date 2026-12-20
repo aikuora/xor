@@ -9,12 +9,12 @@ mod changes;
 mod check;
 mod manifest;
 
-pub use agents::running;
+pub use agents::{is_model_id, running};
 pub use approvals::{uses, waiting};
 pub use changes::Change;
 #[cfg(test)]
 pub use changes::changes;
-pub use check::parse;
+pub use check::{is_name, parse};
 #[cfg(test)]
 pub use manifest::FORMAT;
 pub use manifest::Manifest;

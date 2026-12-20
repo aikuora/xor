@@ -1,16 +1,20 @@
 //! The record's use cases: recording a call before it leaves, only while its Grant and its
 //! connector's credential allow it, recording what happened and who did it, and counting the
-//! refused sign-ins of a person.
+//! refused sign-ins of a person. A model call and its outcome are recorded in `models`.
 
 mod acts;
+mod models;
 
 pub use acts::{record_act, record_failed_runs, settled};
+pub use models::{
+    ModelCallError, OutcomeError, model_calls_settled, record_model_call, record_outcome,
+};
 
 use crate::database::StoreError;
-use crate::governance::Endpoint;
+use crate::governance::{Endpoint, Standing};
 use crate::ids::{ProjectId, RevocationId, RunId};
 
-use super::domain::{EntryKind, allowed, may_record};
+use super::domain::{EntryKind, FIRST_SEQUENCE, allowed, may_record};
 use super::ports::{Allowance, NewEntry, RecordStore, RunCheck, Vouched};
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +27,8 @@ pub enum RecordError {
     NotAllowed,
     #[error("refused: what the call needed was revoked")]
     Revoked,
+    #[error("refused: the run's call of this sequence is recorded already")]
+    Recorded,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -36,6 +42,9 @@ fn entry(kind: EntryKind) -> NewEntry<'static> {
         revocation: None,
         kind,
         endpoint: None,
+        sequence: None,
+        model: None,
+        finish: None,
         outcome: None,
         content: None,
     }
@@ -43,8 +52,8 @@ fn entry(kind: EntryKind) -> NewEntry<'static> {
 
 /// Records the call `run` is about to send, with `body` as its content, only while the run is
 /// running, the call is its own, a Grant of its tool applies to it and its connector has a live
-/// credential. `egress` sends it only once this returns the entry's id. A call a revocation refuses
-/// leaves one entry naming its run and the revocation.
+/// credential, and once per sequence of the run. `egress` sends it only once this returns the
+/// entry's id. A call a revocation refuses leaves one entry naming its run and the revocation.
 ///
 /// The Grant and the credential are read and the entry written in one transaction, which holds the
 /// connector's calls from before they are read until it commits: a revocation holds them alone,
@@ -64,15 +73,22 @@ pub async fn record_call(
     let mut work = store.hold(project, &own.connector).await?;
     let grant = allowance.grant(&mut work, &tool, &own).await?;
     let credential = allowance.credential(&mut work, &own.connector).await?;
-    let revoked = match allowed(&grant, &credential) {
-        Ok(()) => None,
-        Err(None) => return Err(RecordError::NotAllowed),
-        Err(Some(revocation)) => Some(revocation),
-    };
+    let revoked = revoked(&grant, &credential)?;
     let entry = call_entry(run, (endpoint, body), revoked.as_ref());
-    let id = store.append_in(&mut work, project, entry).await?;
+    let appended = store.append_once(&mut work, project, entry).await?;
+    let id = appended.ok_or(RecordError::Recorded)?;
     work.commit().await?;
     revoked.map_or(Ok(id), |_| Err(RecordError::Revoked))
+}
+
+/// The revocation that refuses a call allowed by `grant` and `credential` but for it, if any; a
+/// call neither allows is refused with nothing recorded.
+fn revoked(grant: &Standing, credential: &Standing) -> Result<Option<RevocationId>, RecordError> {
+    match allowed(grant, credential) {
+        Ok(()) => Ok(None),
+        Err(None) => Err(RecordError::NotAllowed),
+        Err(Some(revocation)) => Ok(Some(revocation)),
+    }
 }
 
 /// The entry of `run`'s call: the call with `body` as its content, or, once `revoked` refused it,
@@ -86,6 +102,7 @@ fn call_entry<'a>(
         None => NewEntry {
             run: Some(run),
             endpoint: Some(endpoint),
+            sequence: Some(FIRST_SEQUENCE),
             content: Some(body),
             ..entry(EntryKind::ExternalCall)
         },

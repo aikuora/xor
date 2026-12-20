@@ -2,9 +2,9 @@
 //! which knows each project's providers and project admins, the record, and the modules each act's
 //! effect is performed by, which the platform's stores serve together.
 
-use protocol::{ProjectKey, Sealed};
+use protocol::{ModelProvider, ProjectKey, Sealed};
 
-use crate::credentials::{EntryRefusal, enter, revoke};
+use crate::credentials::{EntryRefusal, enter, enter_model, revoke, revoke_model};
 use crate::database::{StoreError, Work};
 use crate::governance::{Approved, ChangesRefusal, approve_changes};
 use crate::ids::{InvitationId, PersonId, ProjectId, RevocationId, VersionId};
@@ -132,11 +132,34 @@ impl Effects for Platform {
         let ports = (&self.credentials, &self.vault, self);
         revoke(ports, acting, connector).await.map_err(effect)
     }
+
+    async fn enter_model(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        provider: &ModelProvider,
+        sealed: &Sealed,
+    ) -> Result<(), EffectRefusal> {
+        let ports = (&self.credentials, &self.vault, self);
+        enter_model(ports, acting, provider, sealed)
+            .await
+            .map(drop)
+            .map_err(effect)
+    }
+
+    async fn revoke_model(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        name: &str,
+    ) -> Result<RevocationId, EffectRefusal> {
+        let ports = (&self.credentials, &self.vault, self);
+        revoke_model(ports, acting, name).await.map_err(effect)
+    }
 }
 
 fn effect(refusal: EntryRefusal) -> EffectRefusal {
     match refusal {
         EntryRefusal::NoCredential => EffectRefusal::NoCredential,
+        EntryRefusal::OtherKind => EffectRefusal::OtherKind,
         EntryRefusal::Vault(refused) => EffectRefusal::Vault(refused),
         EntryRefusal::Store(error) => EffectRefusal::Store(error),
     }

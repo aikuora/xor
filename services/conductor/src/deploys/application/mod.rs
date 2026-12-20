@@ -203,13 +203,6 @@ pub struct NewestAgent {
 
 /// The agent `name` of the project's newest active version; `None` when no active version declares
 /// it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the record route and the agent loop read it once they exist"
-    )
-)]
 pub async fn newest_agent(
     store: &impl DeploysStore,
     project: &ProjectId,
@@ -226,6 +219,24 @@ pub async fn newest_agent(
             provider: provider.clone(),
         }),
     )
+}
+
+/// The model providers the project's newest active version declares, by name and kind; none while
+/// no version is active.
+pub async fn newest_providers(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+) -> Result<Vec<protocol::ModelProvider>, StoreError> {
+    let declared = newest_manifest(store, project)
+        .await?
+        .map_or_default(|(_, manifest)| manifest.providers);
+    Ok(declared
+        .into_iter()
+        .map(|provider| protocol::ModelProvider {
+            name: provider.name,
+            kind: provider.kind,
+        })
+        .collect())
 }
 
 /// The version that waits for a project admin, as the console shows it: the project's newest

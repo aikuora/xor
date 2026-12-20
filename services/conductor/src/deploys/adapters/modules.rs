@@ -1,6 +1,6 @@
 //! The ports of deploys to the other modules of conductor, through their public interfaces.
 
-use crate::credentials::{PgCredentials, model_key_live};
+use crate::credentials::{CredentialState, PgCredentials, model_key};
 use crate::database::StoreError;
 use crate::governance::{PgGovernance, Use, approved};
 use crate::ids::ProjectId;
@@ -32,6 +32,11 @@ impl ModelKeys for PgCredentials {
         name: &str,
         kind: ProviderKind,
     ) -> Result<bool, StoreError> {
-        model_key_live(self, project, (name, kind)).await
+        let provider = protocol::ModelProvider {
+            name: name.to_owned(),
+            kind,
+        };
+        let state = model_key(self, project, &provider).await?;
+        Ok(matches!(state, CredentialState::Live(_)))
     }
 }

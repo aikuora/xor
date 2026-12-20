@@ -1,5 +1,6 @@
-//! `record_call` against conductor's own migrations in PostgreSQL 18, as the application role.
-//! Each test's name ends in `in_postgres`, so `moon run repo:integration` runs them apart.
+//! `record_call` against conductor's own migrations in PostgreSQL 18, as the application role, and
+//! model calls with their outcomes and usage in `model_calls`. Each test's name ends in
+//! `in_postgres`, so `moon run repo:integration` runs them apart.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,8 @@ use crate::platform::{Platform, without_vault};
 
 use super::application::{RecordError, record_call};
 use super::ports::Allowance;
+
+mod model_calls;
 
 const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";
 
@@ -137,6 +140,14 @@ impl Allowance for Paused<'_> {
         self.checked.store(true, Ordering::SeqCst);
         until(|| self.released.load(Ordering::SeqCst)).await;
         Ok(standing)
+    }
+
+    async fn model_key(
+        &self,
+        work: &mut Work,
+        provider: &protocol::ModelProvider,
+    ) -> Result<Standing, StoreError> {
+        self.stores.model_key(work, provider).await
     }
 }
 
@@ -276,4 +287,20 @@ async fn a_call_asked_while_its_grant_is_being_revoked_is_refused_in_postgres() 
     );
     assert_eq!(platform.entries("external_call").await.len(), 0);
     assert_eq!(platform.entries("call.refused").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_runs_call_of_a_sequence_already_recorded_is_refused_in_postgres() {
+    let (platform, _) = governed().await;
+    let running = platform.running_run().await;
+    assert_eq!(platform.record(&running).await.status, 201);
+    assert_eq!(platform.record(&running).await.status, 409);
+    let sequences: Vec<Option<i32>> = sqlx::query_scalar(
+        "SELECT sequence FROM record_entry WHERE kind = 'external_call' AND run_id = $1::uuid",
+    )
+    .bind(&running)
+    .fetch_all(&platform.database.admin)
+    .await
+    .unwrap();
+    assert_eq!(sequences, [Some(1)]);
 }

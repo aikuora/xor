@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::identity::tests::governed::{
-    ADMIN, CHANGES, CONNECTORS, GRANTS, REVOCATION, REVOKE_GRANT, VERSIONS, governed, notes,
+    ADMIN, CHANGES, CONNECTORS, GRANTS, MODEL_PROVIDERS, REVOCATION, REVOKE_GRANT, VERSIONS,
+    governed, notes,
 };
 use crate::identity::tests::vault::sealed;
 use crate::identity::tests::{Call, ISSUER, platformed, session_cookie};
@@ -281,6 +282,7 @@ async fn someone_no_longer_a_project_admin_is_refused_on_every_governance_route_
         (CHANGES, vec![project.as_str()]),
         (GRANTS, vec![project.as_str()]),
         (CONNECTORS, vec![project.as_str()]),
+        (MODEL_PROVIDERS, vec![project.as_str()]),
         (VERSIONS, vec![project.as_str()]),
         (REVOCATION, vec![project.as_str(), grant.as_str()]),
     ];

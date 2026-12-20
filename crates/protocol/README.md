@@ -39,6 +39,14 @@ generated with schemars, which the credential and operation documents point to
 a model key. The AAD is empty. `Purpose` names what a sealed credential is for: `connector`,
 `oidc-client` or `model`; `ProviderKind` names a model provider's API, `anthropic` or `openai`.
 
+The record API's model calls: `ModelCallRecord`, a model call about to leave, naming its project,
+agent session, session step, agent, provider, model and `Fingerprint`, the SHA-256 hashes of its
+tools, instructions and at most `FINGERPRINT_MESSAGES_MAX` messages; and `Outcome`, its
+`ModelCallOutcome`, exactly one of `ModelAnswer` (its text, `Choice`s, the provider's `replay`,
+`Finish` and `Usage`, each token count present only when the provider reported it) or
+`ModelFailure` (a `FailureCode` and, when the provider said so, the seconds to wait), at most
+`OUTCOME_MAX_BYTES`, 2 MiB.
+
 ## Contracts
 
 The types of [work](../../contracts/internal/work.openapi.json),

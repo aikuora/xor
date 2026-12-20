@@ -7,6 +7,7 @@
 
 mod builds;
 mod credentials;
+mod models;
 mod oidc;
 mod sealed;
 
@@ -16,6 +17,10 @@ pub use builds::{
 pub use credentials::{
     Credential, CredentialRequest, ISSUER_MAX_CHARS, ModelProvider, PROVIDER_NAME_MAX_CHARS,
     ProjectKey,
+};
+pub use models::{
+    Choice, FINGERPRINT_MESSAGES_MAX, FailureCode, Fingerprint, Finish, ModelAnswer,
+    ModelCallOutcome, ModelCallRecord, ModelFailure, OUTCOME_MAX_BYTES, Outcome, Usage,
 };
 pub use oidc::{
     CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
@@ -196,6 +201,14 @@ mod tests {
         declares_its_examples::<Answer>();
         declares_its_examples::<Error>();
         declares_its_examples::<Recorded>();
+        declares_its_examples::<Fingerprint>();
+        declares_its_examples::<ModelCallRecord>();
+        declares_its_examples::<Choice>();
+        declares_its_examples::<Usage>();
+        declares_its_examples::<ModelAnswer>();
+        declares_its_examples::<ModelFailure>();
+        declares_its_examples::<ModelCallOutcome>();
+        declares_its_examples::<Outcome>();
         declares_its_examples::<CredentialRequest>();
         declares_its_examples::<ModelProvider>();
         declares_its_examples::<Credential>();
@@ -237,6 +250,11 @@ mod tests {
         assert_eq!(
             limit(ModelProvider::schema(), "name"),
             as_u64(PROVIDER_NAME_MAX_CHARS)
+        );
+        let fingerprint = serde_json::to_value(Fingerprint::schema()).unwrap();
+        assert_eq!(
+            fingerprint["properties"]["messages"]["maxItems"].as_u64(),
+            as_u64(FINGERPRINT_MESSAGES_MAX)
         );
         assert_eq!(
             limit(OidcProviderRequest::schema(), "issuer"),
@@ -328,7 +346,16 @@ mod tests {
         round_trip::<Call>(signed, "Call").unwrap();
         round_trip::<Answer>(signed, "Answer").unwrap();
         round_trip::<Error>(signed, "Error").unwrap();
-        round_trip::<Recorded>("internal/record.openapi.json", "Recorded").unwrap();
+        let record = "internal/record.openapi.json";
+        round_trip::<Recorded>(record, "Recorded").unwrap();
+        round_trip::<ModelCallRecord>(record, "ModelCallRecord").unwrap();
+        round_trip::<Fingerprint>(record, "Fingerprint").unwrap();
+        round_trip::<Choice>(record, "Choice").unwrap();
+        round_trip::<Usage>(record, "Usage").unwrap();
+        round_trip::<ModelAnswer>(record, "ModelAnswer").unwrap();
+        round_trip::<ModelFailure>(record, "ModelFailure").unwrap();
+        round_trip::<ModelCallOutcome>(record, "ModelCallOutcome").unwrap();
+        round_trip::<Outcome>(record, "Outcome").unwrap();
         let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
         round_trip::<ModelProvider>(credential, "ModelProvider").unwrap();
