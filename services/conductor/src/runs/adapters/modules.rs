@@ -1,18 +1,20 @@
-//! The ports of runs to the other modules of conductor, through their public interfaces.
+//! The ports of runs to the other modules of conductor, through their public interfaces. Governance
+//! decides with deploys' newest version, so its port is served by the platform's stores together.
 
 use serde_json::Value;
 
 use crate::database::StoreError;
-use crate::governance::{DecideError, Grant, PgGovernance, ToolName, decide, open_approval};
+use crate::governance::{DecideError, Grant, ToolName, decide, open_approval};
 use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::platform::Platform;
 use crate::record::{EntryKind, PgRecord, record_event};
 
 use super::super::domain::Outcome;
 use super::super::ports::{Governor, RunRecorder};
 
-impl Governor for PgGovernance {
+impl Governor for Platform {
     async fn decide(&self, project: &ProjectId, tool: &ToolName) -> Result<Grant, DecideError> {
-        decide(self, project, tool).await
+        decide(&self.governance, &self.deploys, project, tool).await
     }
 
     async fn open_approval(
@@ -21,7 +23,7 @@ impl Governor for PgGovernance {
         run: &RunId,
         effect: &Value,
     ) -> Result<ApprovalId, StoreError> {
-        open_approval(self, project, run, effect).await
+        open_approval(&self.governance, project, run, effect).await
     }
 }
 

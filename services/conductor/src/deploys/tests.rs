@@ -5,11 +5,17 @@ use schema::{Operation, Served};
 use serde_json::{Value, json};
 
 use crate::database::testing::{Database, database};
-use crate::platform::Platform;
+use crate::governance::{Approved, approve_changes};
+use crate::ids::{PersonId, ProjectId};
+use crate::platform;
 use crate::tenancy::{PgTenancy, install};
 use crate::{internal_api, platform_api};
 
+use super::newest_uses;
+
 const DEPLOY: &str = "external/deploy.openapi.json";
+/// The project admin who approves a version's changes.
+const APPROVER: &str = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const WORK: &str = "internal/work.openapi.json";
 const UPLOAD: Operation = Operation {
     contract: DEPLOY,
@@ -70,13 +76,15 @@ async fn deployer(database: &Database) -> Deployer {
         .await
         .unwrap()
         .unwrap();
-    let platform = Served::start(platform_api(Platform::new(&database.app)))
+    let platform = Served::start(platform_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
-    let internal = Served::start(internal_api(Platform::new(&database.app)))
+    let internal = Served::start(internal_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
-    let new = json!({"name": "acme-notes", "oidc": ["https://accounts.acme.example"]});
+    let new = json!({"name": "acme-notes", "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
     let made = operation(&platform, &operator, "/v1/projects", &[], Some(&new)).await;
     let project = made["id"].as_str().unwrap().to_owned();
     let path = "/v1/projects/{project}/deploy-credentials";
@@ -165,7 +173,7 @@ async fn deploy_answers_are_declared_in_postgres() {
         (status, building["state"].as_str()),
         (200, Some("building"))
     );
-    assert_eq!(building["tenant_admins"], 1);
+    assert_eq!(building["project_admins"], 1);
     assert_eq!(deployer.read("2").await.0, 404);
     let other = "3c9e1f70-2b4d-4e8a-a1c5-7d6f0e2b9a83";
     assert_eq!(deployer.upload("export {};", other).await.0, 401);
@@ -191,7 +199,9 @@ async fn deploy_answers_are_declared_in_postgres() {
 async fn a_credential_of_another_project_is_not_found_in_postgres() {
     let database = database().await;
     let first = deployer(&database).await;
-    let new = json!({"name": "other", "oidc": ["https://accounts.acme.example"]});
+    let new = json!({"name": "other", "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
     // A second project of the same operator, with a credential of its own: neither opens the other.
     let second = deployer_of_second(&database, &first, &new).await;
     let answer = first
@@ -230,6 +240,7 @@ async fn builds_keep_what_waits_in_postgres() {
     let first = deployer.deploy(&notes("api.notes.example")).await;
     assert_eq!(first["state"], "active");
     assert_eq!(first["changes"].as_array().unwrap().len(), 3);
+    deployer.approve_newest(&database).await;
     let unchanged = deployer.deploy(&notes("api.notes.example")).await;
     assert_eq!(
         (unchanged["state"].as_str(), unchanged["changes"].clone()),
@@ -266,6 +277,31 @@ async fn builds_keep_what_waits_in_postgres() {
 }
 
 impl Deployer {
+    /// Approves the changes of the project's newest version, as a project admin would in console.
+    async fn approve_newest(&self, database: &Database) {
+        let platform = platform::without_vault(&database.app);
+        let project = ProjectId::parse(&self.project).unwrap();
+        let newest = newest_uses(&platform.deploys, &project)
+            .await
+            .unwrap()
+            .unwrap();
+        let approved = Approved {
+            version: newest.version,
+            hash: newest.hash,
+        };
+        let person = PersonId::parse(APPROVER).unwrap();
+        let acting = (&project, &person);
+        approve_changes(
+            &platform.governance,
+            &platform.deploys,
+            &platform,
+            acting,
+            &approved,
+        )
+        .await
+        .unwrap();
+    }
+
     /// The answer of a work operation, its status and its body.
     async fn work(
         &self,

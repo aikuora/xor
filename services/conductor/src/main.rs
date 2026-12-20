@@ -4,15 +4,19 @@
 
 mod api;
 mod config;
+mod console;
+mod credentials;
 mod database;
 mod deploys;
 mod governance;
 mod http;
+mod identity;
 mod ids;
 mod platform;
 mod record;
 mod runs;
 mod tenancy;
+mod vault;
 
 use std::io::Write;
 
@@ -32,6 +36,10 @@ enum ServeError {
     Io(#[from] std::io::Error),
     #[error("the migrations failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("vault or egress cannot be reached at its URL: {0}")]
+    Unit(#[from] link::ClientError),
+    #[error(transparent)]
+    Console(#[from] console::ConsoleError),
 }
 
 /// Runs the embedded migrations as the role that owns the tables.
@@ -69,6 +77,15 @@ fn platform_api(platform: Platform) -> Router {
         .with_state(platform)
 }
 
+/// The platform API with `console`'s files, when the operator configured their folder.
+fn public_api(platform: Platform, files: Option<console::Files>) -> Router {
+    let api = platform_api(platform);
+    match files {
+        Some(files) => api.merge(console::router(files)),
+        None => api,
+    }
+}
+
 /// The internal APIs, for `sandbox` and `egress`.
 fn internal_api(platform: Platform) -> Router {
     let (routes, _) = api::work().merge(api::record()).split_for_parts();
@@ -79,11 +96,20 @@ fn internal_api(platform: Platform) -> Router {
 
 /// Serves both APIs; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
+    let units = platform::Units {
+        vault: vault::VaultApi::new(&config.vault_url, &config.vault_key)?,
+        egress: identity::EgressApi::new(&config.egress_url)?,
+    };
+    let files = config
+        .console_dir
+        .as_deref()
+        .map(console::Files::read)
+        .transpose()?;
     let pool = database::connect(&config.database_url).await?;
-    let platform = Platform::new(&pool);
+    let platform = Platform::new(&pool, units, config.console, config.issuers);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TcpListener::bind(config.internal_address).await?;
-    let public = axum::serve(public, platform_api(platform.clone()));
+    let public = axum::serve(public, public_api(platform.clone(), files));
     let internal = axum::serve(internal, internal_api(platform));
     tokio::try_join!(public.into_future(), internal.into_future())?;
     Ok(())

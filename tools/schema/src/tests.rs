@@ -136,17 +136,35 @@ fn a_pointer_through_a_path_with_parameters_resolves() {
     );
 }
 
-#[test]
-fn a_reference_to_another_file_does_not_resolve() {
-    let wrapper = json!({"components": {"schemas": {"Wrapper": {
+fn wrapper(reference: &str) -> Value {
+    json!({"components": {"schemas": {"Wrapper": {
         "type": "object",
-        "properties": {"note": {"$ref": "../b/a.json#/components/schemas/Note"}}
-    }}}});
+        "properties": {"note": {"$ref": reference}}
+    }}}})
+}
+
+#[test]
+fn a_reference_to_a_file_beside_the_document_resolves() {
+    let wrapper = wrapper("../b/a.json#/components/schemas/Note");
     let folder = folder(&[("b/a.json", note()), ("c/w.json", wrapper)]);
+    let mut schemas = Schemas::default();
+    let file = folder.join("c/w.json");
+    let pointer = "#/components/schemas/Wrapper";
+    let note = json!({"id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "text": "hi"});
+    let valid = schemas.validate(&file, pointer, &json!({"note": note}));
+    assert_eq!(valid.unwrap(), Vec::<String>::new());
+    let broken = schemas.validate(&file, pointer, &json!({"note": {"text": "hi"}}));
+    assert_eq!(broken.unwrap().len(), 1);
+}
+
+#[test]
+fn a_reference_to_a_missing_file_is_an_error() {
+    let wrapper = wrapper("../b/missing.json#/components/schemas/Note");
+    let folder = folder(&[("c/w.json", wrapper)]);
     let result = Schemas::default().validate(
         &folder.join("c/w.json"),
         "#/components/schemas/Wrapper",
-        &json!({"note": {"text": "hi"}}),
+        &json!({"note": {}}),
     );
     assert!(result.is_err());
 }

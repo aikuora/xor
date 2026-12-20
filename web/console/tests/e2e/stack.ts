@@ -1,0 +1,111 @@
+// The local stack of console's end-to-end test: `deploy/local/run.sh` under a Compose project of
+// the test's own, with a short console session, and what it printed; SQL in either database as
+// PostgreSQL's superuser; and every log and row the stack holds, for the credential search.
+import { execFile } from "node:child_process";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+/** The repository's root, four folders above this one. */
+export const ROOT = join(import.meta.dirname, "..", "..", "..", "..");
+
+/** Big enough for every log and both databases' dumps. */
+const OUTPUT_BYTES = 256 * 1024 * 1024;
+
+/** What `run.sh up` printed as `label: value` lines, by label. */
+export type Printed = ReadonlyMap<string, string>;
+
+function printedOf(text: string): Printed {
+  const values = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const at = line.indexOf(": ");
+    if (at > 0) values.set(line.slice(0, at).trim(), line.slice(at + 2).trim());
+  }
+  return values;
+}
+
+export class Stack {
+  readonly name: string;
+  readonly lifetime: string;
+  /** The component files placed for the stack's projects, which no other stack runs. */
+  private readonly placed = new Set<string>();
+
+  constructor(name: string, lifetime: string) {
+    this.name = name;
+    this.lifetime = lifetime;
+  }
+
+  /** `run.sh <arguments>` for this stack; what it printed. */
+  async local(...args: string[]): Promise<string> {
+    const env = {
+      ...process.env,
+      XOR_LOCAL_PROJECT: this.name,
+      XOR_CONDUCTOR_SESSION_LIFETIME: this.lifetime,
+    };
+    const { stdout } = await run("sh", ["deploy/local/run.sh", ...args], {
+      cwd: ROOT,
+      env,
+      maxBuffer: OUTPUT_BYTES,
+    });
+    return stdout;
+  }
+
+  /** Starts the stack; what `run.sh up` printed, the operator's credential among it. */
+  async up(): Promise<Printed> {
+    return printedOf(await this.local("up"));
+  }
+
+  /** Removes the stack, and the components placed for its projects. */
+  async down(): Promise<void> {
+    await this.local("down");
+    await Promise.all([...this.placed].map((file) => rm(file, { force: true })));
+  }
+
+  /** Builds the project in `folder` and places its component for the project `id`. */
+  async tool(id: string, folder: string): Promise<void> {
+    this.placed.add(join(ROOT, "target", "e2e", "tools", `${id}.wasm`));
+    await this.local("tool", id, folder);
+  }
+
+  async port(name: string): Promise<number> {
+    const ports = printedOf((await this.local("ports")).replaceAll("=", ": "));
+    const port = Number(ports.get(name));
+    if (!Number.isInteger(port)) throw new Error(`local:ports printed no ${name} port`);
+    return port;
+  }
+
+  private container(service: string): string {
+    return `${this.name}-${service}-1`;
+  }
+
+  /** Runs SQL in `database`, `postgres` for conductor's or `vault`, as the superuser. */
+  async sql(database: string, statement: string): Promise<string> {
+    const psql = ["psql", "-U", "postgres", "-d", database, "-X", "-A", "-t", "-v"];
+    const args = ["exec", this.container("postgres"), ...psql, "ON_ERROR_STOP=1", "-c", statement];
+    const { stdout } = await run("docker", args, { maxBuffer: OUTPUT_BYTES });
+    return stdout.trim();
+  }
+
+  /** Every row of `database`, as `pg_dump` writes it. */
+  async dump(database: string): Promise<string> {
+    const args = ["exec", this.container("postgres"), "pg_dump", "-U", "postgres", "-d", database];
+    const { stdout } = await run("docker", [...args, "--data-only"], { maxBuffer: OUTPUT_BYTES });
+    return stdout;
+  }
+
+  /** Every container's log, by its name, and OpenBao's audit log. */
+  async logs(): Promise<Map<string, string>> {
+    const filter = `label=com.docker.compose.project=${this.name}`;
+    const listed = await run("docker", ["ps", "-a", "--filter", filter, "--format", "{{.Names}}"]);
+    const logs = new Map<string, string>();
+    for (const name of listed.stdout.split("\n").filter(Boolean)) {
+      const { stdout, stderr } = await run("docker", ["logs", name], { maxBuffer: OUTPUT_BYTES });
+      logs.set(name, stdout + stderr);
+    }
+    const audit = ["exec", this.container("openbao"), "cat", "/openbao/logs/audit.log"];
+    logs.set("openbao audit log", (await run("docker", audit, { maxBuffer: OUTPUT_BYTES })).stdout);
+    return logs;
+  }
+}

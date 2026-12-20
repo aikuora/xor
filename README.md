@@ -22,13 +22,44 @@ Run every check, changed or not:
 moon run repo:check
 ```
 
-Start the governed chain on this machine (the four units, PostgreSQL and the end-to-end test's
-notes API, isolated per worktree), print its host ports, and remove it:
+Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
+service, Dex as the test OIDC provider and the end-to-end test's notes API, isolated per worktree),
+print its host ports, and remove it:
 
 ```sh
 moon run local:up
 moon run local:ports
 moon run local:down
+```
+
+`moon run local:up` prints, as `label: value` lines, the platform's address, Dex's issuer, the
+platform's client id and secret at Dex, and Dex's two test users with their passwords:
+`admin@xor.example`, who redeems a project's invitation and so becomes its project admin, and
+`visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in, and the
+notes API key to enter in `console`, which the notes API accepts and `vault`'s configuration never
+holds. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+kept in `target/local/<Compose project>/`, never committed; the platform's and Dex's host ports are
+kept there too, since Dex's configuration names them, and every other host port is left to Docker.
+`moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
+the printed values:
+
+```sh
+xor login --operator <platform>
+xor projects create <name> --oidc <issuer> --client-id xor-console
+```
+
+`xor login` asks for the operator credential and `xor projects create` for the client secret. Open
+the invitation link `xor projects create` prints, and sign in at Dex as `admin@xor.example`; after
+that, the project's console address, `<platform>/console/<project id>/`, signs the project admin in
+again. `moon run local:up` builds `console` first, into `web/console/dist`, and `conductor` serves
+that build.
+
+`sandbox` does not keep the component a deploy builds, so a project's tools run only once its
+component is placed, as `moon run local:up` places the end-to-end project's. After `xor deploy`,
+place it with the project's id and folder, from the repository's root:
+
+```sh
+moon run local:tool -- <project id> examples/notes/xor
 ```
 
 Format the Rust and TypeScript code:
@@ -43,9 +74,11 @@ moon run repo:format
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
-| Run the units' tests against their migrations in PostgreSQL, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of the governed write and of deploys, the examples included, in Docker | `moon run repo:e2e` |
+| Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
+| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console`, in Docker and Chromium | `moon run repo:e2e` |
+| Install the Chromium `console`'s end-to-end test drives | `moon run repo:browsers` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
+| Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |
 | Run the pull-request workflow in containers, as GitHub would for a pull request to `main` | `act pull_request` |
 
 proto ignores the plugins of `.prototools` in a folder it does not trust, so the first `proto
@@ -56,17 +89,18 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 
 | Unit | Folder | What it does |
 |---|---|---|
-| [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves |
+| [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves; makes projects and passes each OIDC client secret to `vault` sealed; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential, sealed, and revoke a Grant or a credential |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
-| [vault](services/vault/README.md) | `services/vault` | Gives `egress` the one credential a request's connector needs |
-| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it |
+| [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call or a code exchange needs |
+| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
 | [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, whose only way out is their run's call |
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
-| [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects and deploys them |
+| [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, and deploys them |
 | [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors and tools in TypeScript, and the build that bundles them |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
+| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key, sealed in the browser, and revokes an action or a key |
 
 `tools/checks` holds the repository's own checks, and `tools/schema` holds the contract tests'
 shared checks, with jsonschema.

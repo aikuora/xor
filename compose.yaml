@@ -1,7 +1,10 @@
-# The platform on one machine: PostgreSQL with conductor's roles, conductor's migrations and
-# install, and the four units. `moon run local:up` starts it with the end-to-end fixture's overlay, under a Compose
-# project named after the worktree, and Docker picks every published host port, so two worktrees
-# never collide. Only the platform listener and PostgreSQL are published, on 127.0.0.1 only.
+# The platform on one machine: PostgreSQL with conductor's and vault's roles, their migrations,
+# conductor's install, OpenBao as vault's key service, and the four units. `moon run local:up`
+# starts it with the end-to-end fixture's overlay and the local run's, under a Compose project named
+# after the worktree, so two worktrees never collide. Only the platform listener and PostgreSQL are
+# published, on 127.0.0.1 only: Docker picks PostgreSQL's host port, and the platform listener's
+# too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. The service
+# keys come from files `deploy/local/run.sh` makes once per Compose project, in XOR_SECRETS_DIR.
 
 services:
   postgres:
@@ -11,6 +14,7 @@ services:
       POSTGRES_PASSWORD: postgres # betterleaks:allow -- the password of a throwaway local database
     volumes:
       - ./services/conductor/database/roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
+      - ./services/vault/database/roles.sql:/docker-entrypoint-initdb.d/01-vault.sql:ro
     ports:
       - "127.0.0.1::5432"
     healthcheck:
@@ -42,22 +46,88 @@ services:
     command: ["serve"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+      XOR_CONDUCTOR_VAULT_URL: http://vault:8080
+      XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
+      # The only way to the OIDC providers console's people sign in through.
+      XOR_CONDUCTOR_EGRESS_URL: http://egress:8080
+      # The platform's origin as a browser reaches it: https, or http on this machine.
+      XOR_CONDUCTOR_PUBLIC_URL: ${XOR_CONDUCTOR_PUBLIC_URL:-http://localhost:8080}
+    # Its key to vault, which stores each OIDC client secret it passes on sealed.
+    secrets: [conductor-key]
     depends_on:
       conductor-install: { condition: service_completed_successfully }
+      vault: { condition: service_started }
     ports:
-      - "127.0.0.1::8080"
+      - "127.0.0.1:${XOR_PLATFORM_PORT:-}:8080"
+
+  # OpenBao holds vault's master key in its Transit engine. It is a real server, sealed at every
+  # start until `openbao-init` unseals it, with its data and its audit log on volumes.
+  openbao:
+    image: quay.io/openbao/openbao:2.7.4
+    command: ["server"]
+    volumes:
+      - ./deploy/local/openbao/openbao.hcl:/openbao/config/openbao.hcl:ro
+      - openbao-data:/openbao/file
+      - openbao-audit:/openbao/logs
+    healthcheck:
+      # Healthy once it answers, sealed or not: `bao status` exits 1 only when it cannot ask.
+      test: ["CMD-SHELL", "bao status -address=http://127.0.0.1:8200 >/dev/null 2>&1; [ $$? -ne 1 ]"]
+      interval: 1s
+      retries: 60
+
+  # Initializes, unseals and prepares OpenBao, and hands vault a fresh token; see its script. It
+  # runs as root to write its volumes, and is the only one to mount the unseal key.
+  openbao-init:
+    image: quay.io/openbao/openbao:2.7.4
+    user: root
+    entrypoint: ["/bin/sh", "/init/init.sh"]
+    environment:
+      BAO_ADDR: http://openbao:8200
+    volumes:
+      - ./deploy/local/openbao/init.sh:/init/init.sh:ro
+      - openbao-unseal:/openbao/unseal
+      - openbao-token:/run/openbao
+    depends_on:
+      openbao: { condition: service_healthy }
+    restart: "no"
+
+  vault-migrate:
+    build: { context: ., target: vault }
+    command: ["migrate"]
+    environment:
+      XOR_VAULT_MIGRATION_DATABASE_URL: postgres://xor_vault_migrator:xor_vault_migrator@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
 
   vault:
     build: { context: ., target: vault }
+    command: ["serve"]
     environment:
+      XOR_VAULT_DATABASE_URL: postgres://xor_vault:xor_vault@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
+      XOR_VAULT_OPENBAO_URL: http://openbao:8200
+      XOR_VAULT_OPENBAO_TOKEN_FILE: /run/openbao/token
+      XOR_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
+      XOR_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
       XOR_VAULT_CREDENTIALS: ${XOR_VAULT_CREDENTIALS:-}
+    # Both callers' keys, to know each by its own.
+    secrets: [conductor-key, egress-key]
+    volumes:
+      - openbao-token:/run/openbao:ro
+    depends_on:
+      vault-migrate: { condition: service_completed_successfully }
+      openbao-init: { condition: service_completed_successfully }
 
   egress:
     build: { context: ., target: egress }
     environment:
       XOR_EGRESS_CONDUCTOR_URL: http://conductor:8081
       XOR_EGRESS_VAULT_URL: http://vault:8080
+      XOR_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
       XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
+      # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
+      XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
+    secrets: [egress-key]
     depends_on: [conductor, vault]
 
   sandbox:
@@ -69,3 +139,17 @@ services:
       XOR_SANDBOX_EGRESS_URL: http://egress:8080
       XOR_SANDBOX_TOOLS: /tools
     depends_on: [conductor, egress]
+
+# Each caller's service key, which vault knows it by. Compose mounts them read-only at
+# /run/secrets/ only in the services that name them.
+secrets:
+  conductor-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/conductor-key
+  egress-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/egress-key
+
+volumes:
+  openbao-data:
+  openbao-audit:
+  openbao-unseal:
+  openbao-token:

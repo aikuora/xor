@@ -9,8 +9,14 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+# Reads the key id of an ID token's header, to ask egress for a key set that holds it.
+base64.workspace = true
 config.workspace = true
 garde.workspace = true
+# The named adapters of `vault` and `egress`, each reached only at the base URL the operator
+# configures.
+link.workspace = true
+openidconnect.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -22,9 +28,13 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 
 [dev-dependencies]
-link.workspace = true
+# The tests' OIDC provider makes its RSA key at each run, so no private key is committed; it is
+# the version `openidconnect` signs and verifies with.
+rsa = { version = "0.9.10", features = ["getrandom"] }
 schema = { path = "../../tools/schema" }
 testcontainers.workspace = true
+# Sends a request to conductor's router with the headers a browser sends, cookies among them.
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 
 [lints]
 workspace = true

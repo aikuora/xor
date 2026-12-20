@@ -1,12 +1,19 @@
-//! Governance's use cases: deciding a tool call from its Grant, and approving its exact effect.
+//! Governance's use cases: deciding a tool call from its Grant, approving its exact effect,
+//! approving a version's changes, and revoking a Grant.
+
+mod changes;
+mod revocations;
+
+pub use changes::{ChangesRefusal, GrantView, approve_changes, approved, grants, standing};
+pub use revocations::{RevokeRefusal, revocation, revoke};
 
 use serde_json::Value;
 
 use crate::database::StoreError;
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Grant, ToolName};
-use super::ports::{ApprovalRecorder, GovernanceStore, RunQueue};
+use super::domain::{Grant, ToolName, applies};
+use super::ports::{ApprovalRecorder, GovernanceStore, RunQueue, Versions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecideError {
@@ -26,16 +33,28 @@ pub enum ApproveError {
     Store(#[from] StoreError),
 }
 
-/// The Grant that decides whether `tool` may be called, and whether it waits for approval.
+/// The Grant that decides whether `tool` may be called, and whether it waits for approval: the
+/// one of its Grants that applies. A run makes one call, so a tool is called only while exactly one
+/// of its Grants applies.
 pub async fn decide(
     store: &impl GovernanceStore,
+    versions: &impl Versions,
     project: &ProjectId,
     tool: &ToolName,
 ) -> Result<Grant, DecideError> {
-    store
-        .grant(project, tool)
-        .await?
-        .ok_or(DecideError::NoGrant)
+    let kept = store.grants(project, tool).await?;
+    if kept.is_empty() {
+        return Err(DecideError::NoGrant);
+    }
+    let newest = versions.newest(project).await?;
+    let declared = newest.as_ref().map(|newest| newest.uses.as_slice());
+    let mut applying = kept
+        .into_iter()
+        .filter(|each| applies(each.values.as_ref(), declared));
+    match (applying.next(), applying.next()) {
+        (Some(only), None) => Ok(only.grant),
+        _ => Err(DecideError::NoGrant),
+    }
 }
 
 /// Opens the approval of `effect`, the exact tool and input `run` would run with.

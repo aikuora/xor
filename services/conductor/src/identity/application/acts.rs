@@ -1,0 +1,129 @@
+//! Admin acts: asked for first, about what they name, and answered with the sign-in to make for it
+//! at the session person's own provider, then performed once by the same session, which performs
+//! their effect.
+
+use protocol::{ProjectKey, Sealed};
+
+use crate::database::StoreError;
+use crate::ids::{ActId, RevocationId};
+
+use super::super::domain::{Act, ActKind, ActRefusal, ActState, Purpose, Target};
+use super::super::ports::{
+    ActClaim, EffectRefusal, Effects, IdentityStore, NewAct, Providers, Refusals, RelyingParty,
+    Tenants,
+};
+use super::{Admin, Console, Ports, StartRefusal, Started, begin};
+
+/// Why an act is not performed.
+#[derive(Debug, thiserror::Error)]
+pub enum PerformRefusal {
+    #[error("no such act of this session")]
+    NotFound,
+    #[error(
+        "entering a credential carries exactly one sealed credential; no other act carries one"
+    )]
+    Payload,
+    #[error(transparent)]
+    Refused(#[from] ActRefusal),
+    #[error(transparent)]
+    Effect(#[from] EffectRefusal),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// An act just asked for, and the project's key to seal for it when it enters a credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub act: NewAct,
+    pub key: Option<ProjectKey>,
+    pub started: Started,
+}
+
+/// An act once performed: its kind, and the revocation it made, when it revoked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Performed {
+    pub kind: ActKind,
+    pub revocation: Option<RevocationId>,
+}
+
+/// Keeps `act` for `admin`'s session and starts the sign-in it needs, at the issuer the session's
+/// person signed in through, whatever issuer the request names. Entering a credential is answered
+/// with the project's key too, asked of `vault` first, so nothing is kept when it cannot be had.
+pub async fn ask<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
+    (ports, effects): (&Ports<'_, S, P, R, T, F>, &impl Effects),
+    console: &Console,
+    admin: &Admin,
+    act: &Act,
+) -> Result<Asked, StartRefusal> {
+    let key = if act.kind.has_ticket() {
+        Some(
+            effects
+                .project_key(&admin.project)
+                .await
+                .map_err(|_| StartRefusal::Vault)?,
+        )
+    } else {
+        None
+    };
+    let act = ports
+        .store
+        .create_act(&admin.project, &admin.session, act)
+        .await?;
+    let purpose = Purpose::Reauthenticate {
+        session: admin.session.id.clone(),
+        act: act.id.clone(),
+    };
+    let issuer = &admin.session.person.issuer;
+    let started = begin(ports, console, &admin.project, issuer, &purpose).await?;
+    Ok(Asked { act, key, started })
+}
+
+/// Performs the effect of the act `state` holds, as `admin`; the revocation it made, if any.
+async fn effect(
+    effects: &impl Effects,
+    admin: &Admin,
+    state: &ActState,
+    sealed: Option<&Sealed>,
+) -> Result<Option<RevocationId>, EffectRefusal> {
+    let acting = (&admin.project, admin.person());
+    match (&state.act.target, sealed) {
+        (Target::Version { version, hash }, _) => {
+            effects.approve(acting, (version, hash)).await?;
+            Ok(None)
+        }
+        (Target::Connector(connector), Some(sealed)) => {
+            let issued = state.ticket.as_deref().unwrap_or_default();
+            if !issued.eq_ignore_ascii_case(&sealed.ticket) {
+                return Err(EffectRefusal::OtherTicket);
+            }
+            effects.enter(acting, connector, sealed).await?;
+            Ok(None)
+        }
+        (Target::Connector(connector), None) => Ok(Some(effects.revoke(acting, connector).await?)),
+    }
+}
+
+/// Performs `act` of `admin`'s session once, within 5 minutes of a sign-in made for it after it
+/// was asked for, with its effect; another session's act is not found. An effect that fails leaves
+/// the act unperformed, so nothing of it is done twice.
+pub async fn perform(
+    (store, effects): (&impl IdentityStore, &impl Effects),
+    admin: &Admin,
+    act: &ActId,
+    sealed: Option<&Sealed>,
+) -> Result<Performed, PerformRefusal> {
+    let (state, claim) = store
+        .act(&admin.project, &admin.session.id, act)
+        .await?
+        .ok_or(PerformRefusal::NotFound)?;
+    state.performable()?;
+    if state.act.kind.has_ticket() != sealed.is_some() {
+        return Err(PerformRefusal::Payload);
+    }
+    let revocation = effect(effects, admin, &state, sealed).await?;
+    claim.perform().await?;
+    Ok(Performed {
+        kind: state.act.kind,
+        revocation,
+    })
+}

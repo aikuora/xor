@@ -1,10 +1,15 @@
 //! What every HTTP adapter of conductor shares: the error answers, the bearer credential, the
-//! request of a run's call, and the limit on the size of any request body it reads.
+//! request of a run's call, the limit on the size of any request body it reads, and what every
+//! request of `console` that changes something must be: from the platform's own origin, with a
+//! JSON body.
 
 use axum::Json;
-use axum::http::header::AUTHORIZATION;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -21,6 +26,63 @@ pub const BODY_LIMIT_BYTES: usize = 128 * 1024;
 #[schema(as = Error, examples(json!({"error": "the approval was already answered"})))]
 pub struct PlatformError {
     pub error: String,
+}
+
+/// Where a revocation stands: `pending` until `vault` deleted what it revoked, when that is a
+/// credential, and every call recorded through it ended or was marked uncertain; then `confirmed`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = Revocation, examples(
+    json!({"id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d", "state": "pending"}),
+    json!({"id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d", "state": "confirmed"})
+))]
+pub struct RevocationBody {
+    #[schema(format = "uuid")]
+    pub id: String,
+    #[schema(schema_with = revocation_states)]
+    pub state: String,
+}
+
+fn revocation_states() -> utoipa::openapi::schema::Object {
+    protocol::one_of(&["pending", "confirmed"])
+}
+
+impl RevocationBody {
+    pub fn new(id: &crate::ids::RevocationId, confirmed: bool) -> Self {
+        Self {
+            id: id.to_string(),
+            state: if confirmed { "confirmed" } else { "pending" }.to_owned(),
+        }
+    }
+}
+
+/// The answer that there is no such revocation.
+pub fn no_revocation() -> Response {
+    platform_error(StatusCode::NOT_FOUND, "no such revocation")
+}
+
+/// The answer about the revocation `id`: where it stands as `found` says, if it is one.
+pub fn revocation_answer(
+    found: &Result<Option<bool>, crate::database::StoreError>,
+    id: &crate::ids::RevocationId,
+) -> Response {
+    match found {
+        Ok(Some(confirmed)) => Json(RevocationBody::new(id, *confirmed)).into_response(),
+        Ok(None) => no_revocation(),
+        Err(_) => internal(),
+    }
+}
+
+/// The status of each refusal `vault` gives about a sealed credential; one it cannot give answers
+/// 502, since whoever asked cannot fix it.
+pub fn vault_status(error: crate::vault::VaultError) -> StatusCode {
+    use crate::vault::VaultError;
+    match error {
+        VaultError::NotTheFormat => StatusCode::BAD_REQUEST,
+        VaultError::Spent => StatusCode::CONFLICT,
+        VaultError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        VaultError::NotOpened => StatusCode::UNPROCESSABLE_ENTITY,
+        VaultError::Unavailable => StatusCode::BAD_GATEWAY,
+    }
 }
 
 /// An error of the platform API.
@@ -84,6 +146,113 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// A failure the caller cannot fix; its cause stays inside conductor.
 pub fn internal() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+/// The value of the cookie `name` a request carries, the first when it carries several.
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+/// That a request of `console` which changes something comes from `origin`, the platform's own,
+/// so no other site makes a browser send it, and carries JSON, which no plain form can send.
+///
+/// # Errors
+///
+/// 403 when its `Origin` is missing or another, 415 when its body is not JSON.
+pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
+    let sent = headers.get(ORIGIN).and_then(|value| value.to_str().ok());
+    if sent != Some(origin) {
+        return Err(platform_error(
+            StatusCode::FORBIDDEN,
+            "the request does not come from the platform's own console",
+        ));
+    }
+    let json = headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"));
+    if json {
+        Ok(())
+    } else {
+        Err(platform_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "the body must be application/json",
+        ))
+    }
+}
+
+/// A request's body read as `T`.
+///
+/// # Errors
+///
+/// 413 when it is over the limit, which axum refuses before reading it, and 400 when it is not one
+/// `T`.
+pub fn json_body<T: DeserializeOwned>(body: Result<Bytes, BytesRejection>) -> Result<T, Response> {
+    let body = body.map_err(|rejection| match rejection.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => {
+            platform_error(StatusCode::PAYLOAD_TOO_LARGE, "the body is too large")
+        }
+        _ => platform_error(StatusCode::BAD_REQUEST, "the body cannot be read"),
+    })?;
+    serde_json::from_slice(&body)
+        .map_err(|_| platform_error(StatusCode::BAD_REQUEST, "the body is not one such request"))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+
+    use super::*;
+
+    const ORIGIN_SENT: &str = "https://xor.acme.example";
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(*name, HeaderValue::from_str(value).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn a_cookie_is_found_by_its_name() {
+        let sent = headers(&[("cookie", "a=1; __Host-x=two; b=3"), ("cookie", "c=4")]);
+        assert_eq!(cookie(&sent, "__Host-x"), Some("two"));
+        assert_eq!(cookie(&sent, "c"), Some("4"));
+        assert_eq!(cookie(&sent, "x"), None);
+        assert_eq!(cookie(&HeaderMap::new(), "a"), None);
+    }
+
+    #[test]
+    fn a_console_request_comes_from_the_platforms_origin_with_json() {
+        let json = ("content-type", "application/json; charset=utf-8");
+        assert!(from_console(&headers(&[("origin", ORIGIN_SENT), json]), ORIGIN_SENT).is_ok());
+        for refused in [
+            headers(&[json]),
+            headers(&[("origin", "https://evil.example"), json]),
+            headers(&[("origin", "null"), json]),
+            headers(&[("origin", "https://xor.acme.example:443"), json]),
+        ] {
+            let status = from_console(&refused, ORIGIN_SENT).unwrap_err().status();
+            assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
+        }
+        for media in [
+            "text/plain",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data",
+        ] {
+            let sent = headers(&[("origin", ORIGIN_SENT), ("content-type", media)]);
+            let status = from_console(&sent, ORIGIN_SENT).unwrap_err().status();
+            assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{media}");
+        }
+    }
 }
 
 #[cfg(test)]

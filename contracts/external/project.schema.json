@@ -67,7 +67,7 @@
   "x-version": "1.0.0",
   "$defs": {
     "Connector": {
-      "description": "Where tools may call, and the kind of credential the tenant admin enters for it.",
+      "description": "Where tools may call, and the kind of credential the project admin enters for it.",
       "type": "object",
       "properties": {
         "credential": {
@@ -132,7 +132,7 @@
       "type": "object",
       "properties": {
         "effect": {
-          "description": "The builder's proposal; the tenant admin decides.",
+          "description": "The builder's proposal; the project admin decides.",
           "$ref": "#/$defs/Effect"
         },
         "facts": {

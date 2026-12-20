@@ -1,0 +1,32 @@
+{
+  "name": "console",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The admin console a project admin governs one deployed project in, served by conductor.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "generate": "orval --config orval.config.ts",
+    "build": "pnpm run generate && vp build",
+    "test": "pnpm run generate && vp test run",
+    "e2e": "vp test run --config tests/e2e/vitest.config.ts"
+  },
+  "dependencies": {
+    "@aikuora/ui": "0.2.0",
+    "@tanstack/react-router": "1.171.0",
+    "hpke": "1.1.10",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "orval": "8.53.0",
+    "playwright": "1.66.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0"
+  }
+}

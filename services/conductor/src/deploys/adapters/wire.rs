@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use super::super::domain::Change;
 
-/// One change that waits for a tenant admin: a connector, an endpoint or a tool, as the version
+/// One change that waits for a project admin: a connector, an endpoint or a tool, as the version
 /// declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]

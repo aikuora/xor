@@ -1,13 +1,13 @@
 //! The use cases of runs: asking for a tool call, queueing it once approved, handing it out,
-//! finishing it and reading it.
+//! finishing it, reading it, and failing the runs a revocation leaves without what they need.
 
 use serde_json::Value;
 
 use crate::database::StoreError;
-use crate::governance::{DecideError, Endpoint, ToolName};
+use crate::governance::{DecideError, Endpoint, Scope, ToolName};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Outcome, RunState, ToolCallView, Work, exact_effect};
+use super::domain::{Outcome, RunCall, RunState, ToolCallView, Work, exact_effect};
 use super::ports::{Finish, Governor, NewRun, RunRecorder, RunStore};
 
 /// A tool call accepted: its run, where it stands, and its approval when it waits for one.
@@ -103,11 +103,31 @@ pub async fn read_tool_call(
     store.read(project, run).await
 }
 
-/// The exact endpoint `run` may call, only while it is running.
+/// The tool of `run` and the exact endpoint it may call, only while it is running.
 pub async fn running_call(
     store: &impl RunStore,
     project: &ProjectId,
     run: &RunId,
-) -> Result<Option<Endpoint>, StoreError> {
+) -> Result<Option<(ToolName, Endpoint)>, StoreError> {
     store.running_endpoint(project, run).await
+}
+
+/// What `run` calls and whether it ended, if it exists.
+pub async fn call_of(
+    store: &impl RunStore,
+    project: &ProjectId,
+    run: &RunId,
+) -> Result<Option<RunCall>, StoreError> {
+    store.call_of(project, run).await
+}
+
+/// Fails every run that waits or is queued and that `scope` covers, because what it depended on
+/// was revoked; `reason` is its output. Running runs are left to end, their calls refused.
+pub async fn fail(
+    store: &impl RunStore,
+    project: &ProjectId,
+    scope: &Scope,
+    reason: &str,
+) -> Result<Vec<RunId>, StoreError> {
+    store.fail_unstarted(project, scope, reason).await
 }

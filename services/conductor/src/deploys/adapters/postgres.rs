@@ -1,13 +1,14 @@
 //! Deploys' store in PostgreSQL: each version inside its project's row-level security, and the work
 //! function, the one query that reads across projects, which only answers their ids.
 
-use sqlx::{PgPool, Row};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{StoreError, in_project};
+use crate::database::{StoreError, Work, in_project};
 use crate::ids::{ProjectId, VersionId};
 
 use super::super::domain::{Change, VersionState};
-use super::super::ports::{Build, DeploysStore, Finished, StoredVersion};
+use super::super::ports::{Build, DeploysStore, Finished, Kept, Listed, StoredVersion};
 
 /// The uuid no project has.
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
@@ -22,6 +23,38 @@ fn number(value: i32) -> Result<u32, StoreError> {
     u32::try_from(value).map_err(|_| unknown(&value.to_string()))
 }
 
+/// The changes a version keeps as JSON; none while it builds or once it was refused.
+fn changes_of(text: Option<String>) -> Result<Vec<Change>, StoreError> {
+    text.map_or_else(
+        || Ok(Vec::new()),
+        |text| serde_json::from_str(&text).map_err(|error| unknown(&error.to_string())),
+    )
+}
+
+/// A listed version's id and state.
+fn id_and_state(row: &PgRow) -> Result<(VersionId, VersionState), StoreError> {
+    let id: String = row.try_get("id")?;
+    let state: String = row.try_get("state")?;
+    let id = VersionId::parse(&id).map_err(|error| unknown(&error.0))?;
+    Ok((
+        id,
+        VersionState::parse(&state).ok_or_else(|| unknown(&state))?,
+    ))
+}
+
+/// A version as the project's list of versions shows it.
+fn listed(row: &PgRow) -> Result<Listed, StoreError> {
+    let (version, state) = id_and_state(row)?;
+    Ok(Listed {
+        version,
+        number: number(row.try_get("number")?)?,
+        state,
+        deployed_at: row.try_get("at")?,
+        refusal: row.try_get("refusal")?,
+        changes: changes_of(row.try_get("changes")?)?,
+    })
+}
+
 #[derive(Clone)]
 pub struct PgDeploys {
     pool: PgPool,
@@ -31,6 +64,26 @@ impl PgDeploys {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// The newest active version `connection`'s project keeps, if any.
+async fn newest(connection: &mut PgConnection) -> Result<Option<Kept>, StoreError> {
+    let row = sqlx::query(
+        "SELECT id::text AS id, number, encode(manifest_hash, 'hex') AS hash, manifest
+         FROM version WHERE state = 'active' ORDER BY number DESC LIMIT 1",
+    )
+    .fetch_optional(connection)
+    .await?;
+    row.map(|row| {
+        let id: String = row.try_get("id")?;
+        Ok(Kept {
+            version: VersionId::parse(&id).map_err(|error| unknown(&error.0))?,
+            number: number(row.try_get("number")?)?,
+            hash: row.try_get("hash")?,
+            manifest: row.try_get("manifest")?,
+        })
+    })
+    .transpose()
 }
 
 impl DeploysStore for PgDeploys {
@@ -69,18 +122,25 @@ impl DeploysStore for PgDeploys {
             return Ok(None);
         };
         let state: String = row.try_get("state")?;
-        let changes: Option<String> = row.try_get("changes")?;
-        let changes: Vec<Change> = match changes {
-            Some(text) => {
-                serde_json::from_str(&text).map_err(|error| unknown(&error.to_string()))?
-            }
-            None => Vec::new(),
-        };
+        let changes = changes_of(row.try_get("changes")?)?;
         Ok(Some(StoredVersion {
             state: VersionState::parse(&state).ok_or_else(|| unknown(&state))?,
             refusal: row.try_get("refusal")?,
             changes,
         }))
+    }
+
+    async fn versions(&self, project: &ProjectId, limit: u32) -> Result<Vec<Listed>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let rows = sqlx::query(
+            "SELECT id::text AS id, number, state, refusal, changes::text AS changes,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at
+             FROM version ORDER BY number DESC LIMIT $1",
+        )
+        .bind(i64::from(limit))
+        .fetch_all(&mut *transaction)
+        .await?;
+        rows.iter().map(listed).collect()
     }
 
     async fn next_build(&self, project: &ProjectId) -> Result<Option<Build>, StoreError> {
@@ -100,20 +160,23 @@ impl DeploysStore for PgDeploys {
         .transpose()
     }
 
-    async fn previous_manifest(
-        &self,
-        project: &ProjectId,
-        version: &VersionId,
-    ) -> Result<Option<Option<String>>, StoreError> {
+    async fn building(&self, project: &ProjectId, version: &VersionId) -> Result<bool, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
         Ok(sqlx::query_scalar(
-            "SELECT (SELECT p.manifest FROM version p
-                     WHERE p.state = 'active' AND p.number < v.number ORDER BY p.number DESC LIMIT 1)
-             FROM version v WHERE v.id = $1::uuid AND v.state = 'building'",
+            "SELECT EXISTS (SELECT 1 FROM version WHERE id = $1::uuid AND state = 'building')",
         )
         .bind(version.as_str())
-        .fetch_optional(&mut *transaction)
+        .fetch_one(&mut *transaction)
         .await?)
+    }
+
+    async fn newest(&self, project: &ProjectId) -> Result<Option<Kept>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        newest(&mut transaction).await
+    }
+
+    async fn newest_in(&self, work: &mut Work) -> Result<Option<Kept>, StoreError> {
+        newest(work.connection()).await
     }
 
     async fn finish(

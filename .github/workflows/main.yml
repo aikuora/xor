@@ -53,6 +53,9 @@ jobs:
           shared-key: rust
           save-if: false
       - run: pnpm install --frozen-lockfile
+      # console's end-to-end test drives Chromium, which needs the runner's libraries as well as the
+      # browser.
+      - run: pnpm --filter console exec playwright install --with-deps chromium
       - run: moon run repo:e2e
 
   # Opens or updates the one release pull request, and tags and drafts each Release once that pull

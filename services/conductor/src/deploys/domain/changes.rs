@@ -1,4 +1,4 @@
-//! What a version adds or changes that waits for a tenant admin: a connector that is new or whose
+//! What a version adds or changes that waits for a project admin: a connector that is new or whose
 //! host or credential kind changed, an endpoint that is new or whose method, path, effect or facts
 //! changed, and a tool that is new or uses an endpoint it did not use before. A connector, endpoint,
 //! tool or use a version removes entirely waits for no one, nor does a change with no effect on what
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::manifest::{CredentialKind, Effect, Manifest, Method, Travel};
 
-/// One change that waits for a tenant admin, with what the tenant admin needs to decide it.
+/// One change that waits for a project admin, with what the project admin needs to decide it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Change {

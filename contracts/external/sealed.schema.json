@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sealed credential",
+  "description": "A credential sealed for one project's key, for one purpose and name, with a ticket used once.",
+  "type": "object",
+  "properties": {
+    "ciphertext": {
+      "description": "The sealed credential with its tag, unpadded base64url.",
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 23,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "enc": {
+      "description": "HPKE's encapsulated key: 32 bytes, unpadded base64url.",
+      "type": "string",
+      "maxLength": 43,
+      "minLength": 43,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "format": {
+      "description": "The format it is sealed in; this version is 1.",
+      "type": "integer",
+      "format": "uint8",
+      "const": 1,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "key": {
+      "description": "The id of the project's public key it is sealed for.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "ticket": {
+      "description": "The one-use ticket `conductor` issued with the key for this entry.",
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    {
+      "ciphertext": "36_qrdYi1t-s3hkVQmXJw8WBR5e28Ac4KcVDkkk-Mlzmug",
+      "enc": "ZIScMTQ3ByCSFmZU51a5DQMpelsVPXzP9nAVK3zW6ts",
+      "format": 1,
+      "key": "00000000-0000-4000-8000-000000000001",
+      "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+    }
+  ],
+  "required": [
+    "format",
+    "key",
+    "ticket",
+    "enc",
+    "ciphertext"
+  ],
+  "x-version": "0.1.0"
+}

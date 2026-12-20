@@ -1,0 +1,143 @@
+//! Answering `conductor` about a trusted provider, and exchanging a code with it: each provider is
+//! reached only at its configured base URL, believed only once its discovery document passes the
+//! checks, and asked again only as the cache's rules say.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use tokio::sync::Mutex;
+
+use super::domain::{
+    Cache, DiscoveryError, Exchange, Grant, Known, Provider, Providers, Step, check, token,
+};
+use super::ports::{Clock, PortError, ProviderSites, SecretStore};
+
+/// Why `conductor` gets no answer; no message holds the client secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OidcError {
+    #[error("the issuer is not a provider egress is configured to reach")]
+    NotConfigured,
+    #[error("{0}")]
+    Discovery(DiscoveryError),
+    #[error("the provider could not be reached, or did not answer as OIDC says")]
+    Unavailable,
+    #[error("the project has no client secret for this provider")]
+    NoSecret,
+    #[error("the provider refused the code exchange")]
+    Refused,
+}
+
+/// The ports the OIDC requests need, apart so they are given as one.
+pub struct Ports<S, V, C> {
+    pub sites: S,
+    pub secrets: V,
+    pub clock: C,
+}
+
+/// One configured provider and what is kept of it, locked while it is asked, so two requests
+/// never ask one provider at once.
+struct Entry {
+    provider: Provider,
+    cache: Mutex<Cache>,
+}
+
+/// The OIDC requests, over the providers egress is configured to reach.
+pub struct Oidc<S, V, C> {
+    ports: Ports<S, V, C>,
+    entries: BTreeMap<String, Entry>,
+}
+
+impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
+    #[must_use]
+    pub fn new(providers: &Providers, ports: Ports<S, V, C>) -> Self {
+        let entries = providers
+            .iter()
+            .map(|provider| {
+                let entry = Entry {
+                    provider: provider.clone(),
+                    cache: Mutex::new(Cache::default()),
+                };
+                (provider.issuer().to_owned(), entry)
+            })
+            .collect();
+        Self { ports, entries }
+    }
+
+    /// The endpoints and key set of the provider `issuer`, holding the key `kid` when a token named
+    /// one and the provider may be asked again.
+    ///
+    /// # Errors
+    ///
+    /// When the issuer is not configured, or the provider cannot be believed or reached.
+    pub async fn provider(&self, issuer: &str, kid: Option<&str>) -> Result<Known, OidcError> {
+        self.known(self.entry(issuer)?, kid).await
+    }
+
+    /// The provider's token response to `exchange`'s code, posted with the project's client secret
+    /// from `vault`.
+    ///
+    /// # Errors
+    ///
+    /// When the issuer is not configured, the project has no client secret for it, the provider
+    /// refuses the exchange, or cannot be believed or reached.
+    pub async fn exchange(&self, exchange: &Exchange) -> Result<Map<String, Value>, OidcError> {
+        let entry = self.entry(&exchange.issuer)?;
+        let known = self.known(entry, None).await?;
+        let secret = self
+            .ports
+            .secrets
+            .client_secret(&exchange.project_id, &exchange.issuer)
+            .await
+            .map_err(|error| match error {
+                PortError::Refused => OidcError::NoSecret,
+                PortError::Unavailable => OidcError::Unavailable,
+            })?;
+        let grant = Grant::new(exchange, &secret, known.endpoints.auth);
+        let response = self
+            .ports
+            .sites
+            .token(&entry.provider, &known.endpoints.token, &grant)
+            .await
+            .map_err(|error| match error {
+                PortError::Refused => OidcError::Refused,
+                PortError::Unavailable => OidcError::Unavailable,
+            })?;
+        token(response, &secret).ok_or(OidcError::Unavailable)
+    }
+
+    fn entry(&self, issuer: &str) -> Result<&Entry, OidcError> {
+        self.entries.get(issuer).ok_or(OidcError::NotConfigured)
+    }
+
+    /// What is kept of `entry`'s provider, fetched again first when the cache's rules say so.
+    async fn known(&self, entry: &Entry, kid: Option<&str>) -> Result<Known, OidcError> {
+        let mut cache = entry.cache.lock().await;
+        let now = self.ports.clock.now();
+        match cache.step(kid, now) {
+            Step::Kept(known) => return Ok(known),
+            Step::Wait => return Err(OidcError::Unavailable),
+            Step::Fetch => cache.asked(now),
+        }
+        let sites = &self.ports.sites;
+        let unavailable = |_: PortError| OidcError::Unavailable;
+        let discovery = sites
+            .discovery(&entry.provider)
+            .await
+            .map_err(unavailable)?;
+        let endpoints = check(&entry.provider, &discovery).map_err(OidcError::Discovery)?;
+        let keys = sites
+            .keys(&entry.provider, &endpoints.keys)
+            .await
+            .map_err(unavailable)?;
+        let known = Known {
+            endpoints,
+            keys,
+            fetched: now,
+        };
+        cache.keep(known.clone());
+        Ok(known)
+    }
+}
+
+#[cfg(test)]
+mod tests;

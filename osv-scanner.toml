@@ -1,9 +1,17 @@
-# Advisories accepted for now, each with why. Both are unmaintained notices, not vulnerabilities,
-# for crates testcontainers pulls into the repository's own checks, which never ship.
+# Advisories accepted for now, each with why: two unmaintained notices, and one timing side channel
+# that needs an RSA private key, which nothing here holds.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0440"
 reason = "astral-tokio-tar is unmaintained; testcontainers 0.28.0, pinned by the standards, uses it only in the checks tool"
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
-reason = "chrono is unmaintained; it is in the lockfile only through the Docker client of testcontainers 0.28.0, pinned by the standards, and is not compiled"
+reason = "chrono is unmaintained; openidconnect 4.1.0 and the Docker client of testcontainers 0.28.0, both pinned by the standards, depend on it, and nothing reads time zones from the system through it"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0071"
+reason = "rsa 0.9 through openidconnect 4.1.0, pinned by the standards; conductor only verifies providers' signatures with their public keys and holds no RSA private key; removed once an openidconnect release depends on rsa 0.10"
+
+[[IgnoredVulns]]
+id = "GHSA-c38w-74pg-36hr"
+reason = "the same rsa 0.9 timing side channel as RUSTSEC-2023-0071, under its GitHub id"

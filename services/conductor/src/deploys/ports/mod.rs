@@ -1,9 +1,10 @@
-//! What deploys needs from outside: where versions are kept, and tenancy's answer on who may
-//! deploy a project.
+//! What deploys needs from outside: where versions are kept, tenancy's answer on who may deploy a
+//! project, and governance's answer on what its project admins approved.
 
 use std::future::Future;
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
+use crate::governance::Use;
 use crate::ids::{ProjectId, VersionId};
 
 use super::domain::{Change, VersionState};
@@ -34,6 +35,28 @@ pub enum Finished {
     Refused(String),
 }
 
+/// An active version: its id, its number, its manifest's `sha256()` in lowercase hexadecimal, and
+/// the manifest's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub version: VersionId,
+    pub number: u32,
+    pub hash: String,
+    pub manifest: String,
+}
+
+/// A version as a project admin reads it in the list of versions: its id, number and state, when it
+/// was deployed, in RFC 3339 in UTC, why it was refused, and the changes it waited on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub version: VersionId,
+    pub number: u32,
+    pub state: VersionState,
+    pub deployed_at: String,
+    pub refusal: Option<String>,
+    pub changes: Vec<Change>,
+}
+
 pub trait DeploysStore: Sync {
     /// Adds a version of `project` that starts building; its number, one past the last.
     fn add_version(
@@ -48,19 +71,37 @@ pub trait DeploysStore: Sync {
         number: u32,
     ) -> impl Future<Output = Result<Option<StoredVersion>, StoreError>> + Send;
 
+    /// The project's newest versions, newest first, at most `limit` of them.
+    fn versions(
+        &self,
+        project: &ProjectId,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<Listed>, StoreError>> + Send;
+
     /// The oldest version still building; asking changes nothing.
     fn next_build(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Option<Build>, StoreError>> + Send;
 
-    /// When `version` is building, the manifest of the project's newest active version before
-    /// it, if any; `None` when `version` is not building.
-    fn previous_manifest(
+    /// Whether `version` is building.
+    fn building(
         &self,
         project: &ProjectId,
         version: &VersionId,
-    ) -> impl Future<Output = Result<Option<Option<String>>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The project's newest active version, if any.
+    fn newest(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
+
+    /// The project's newest active version, if any, read as part of `work`.
+    fn newest_in(
+        &self,
+        work: &mut Work,
+    ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
     /// Ends a building version's build; false when it was no longer building.
     fn finish(
@@ -75,7 +116,7 @@ pub trait DeploysStore: Sync {
     -> impl Future<Output = Result<Vec<ProjectId>, StoreError>> + Send;
 }
 
-/// Tenancy's answers on a project's deploy credentials and tenant admins.
+/// Tenancy's answers on a project's deploy credentials and project admins.
 pub trait DeployAccess: Sync {
     fn allowed(
         &self,
@@ -83,8 +124,17 @@ pub trait DeployAccess: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    fn tenant_admins(
+    fn project_admins(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+}
+
+/// Governance's answer on what the project's admins approved: every use of an endpoint a Grant not
+/// revoked allows, with the values it was approved with.
+pub trait Approvals: Sync {
+    fn approved(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Use>, StoreError>> + Send;
 }

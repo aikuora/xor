@@ -1,13 +1,17 @@
-//! What tenancy needs from outside: where operators, projects and credentials are kept.
+//! What tenancy needs from outside: where operators, projects and credentials are kept, and
+//! `vault`, which keeps each project's key and every client secret sealed for it.
 
 use std::future::Future;
 
-use crate::database::StoreError;
-use crate::ids::{OperatorId, ProjectId};
+use protocol::{ProjectKey, Sealed};
 
-use super::domain::NewProject;
+use crate::database::{StoreError, Work};
+use crate::ids::{InvitationId, OperatorId, ProjectId};
+pub use crate::vault::VaultError;
 
-/// A project just made: its id, and the token of its first tenant admin's invitation, shown once.
+use super::domain::{NewProject, ProviderClient, SecretState};
+
+/// A project just made: its id, and the token of its first project admin's invitation, shown once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
     pub project: ProjectId,
@@ -21,7 +25,19 @@ pub struct DeployCredential {
     pub expires_at: String,
 }
 
+/// A trusted provider's row, held by the claim alone until it issues a ticket or settles, so two
+/// requests about the same secret never interleave; dropping it changes nothing.
+pub trait Claim: Send {
+    /// Keeps a fresh random ticket to seal the provider's secret, in place of any earlier one.
+    fn issue_ticket(self) -> impl Future<Output = Result<String, StoreError>> + Send;
+
+    /// Spends the ticket, and marks the secret stored when `stored`.
+    fn settle(self, stored: bool) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
 pub trait TenancyStore: Sync {
+    type Claim: Claim;
+
     /// Makes the first operator's credential, unless one exists; its secret, shown once.
     fn make_first_operator(
         &self,
@@ -34,7 +50,7 @@ pub trait TenancyStore: Sync {
     ) -> impl Future<Output = Result<Option<OperatorId>, StoreError>> + Send;
 
     /// Makes `project` for `operator`, with its trusted identity providers and the invitation of its
-    /// first tenant admin.
+    /// first project admin.
     fn create_project(
         &self,
         operator: &OperatorId,
@@ -63,9 +79,78 @@ pub trait TenancyStore: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// How many tenant admins `project` has, counting each invited one.
-    fn tenant_admins(
+    /// The name the operator gave `project`; `None` for a project that does not exist.
+    fn project_name(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
+
+    /// How many project admins `project` has, counting each invited one.
+    fn project_admins(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+
+    /// Where the client secret of `project`'s provider `issuer` stands, with that provider held
+    /// until the claim ends; `None` when the project does not trust `issuer`.
+    fn claim(
+        &self,
+        project: &ProjectId,
+        issuer: &str,
+    ) -> impl Future<Output = Result<Option<(SecretState, Self::Claim)>, StoreError>> + Send;
+
+    /// The client of `project`'s provider `issuer`; `None` when the project does not trust it.
+    fn client(
+        &self,
+        project: &ProjectId,
+        issuer: &str,
+    ) -> impl Future<Output = Result<Option<ProviderClient>, StoreError>> + Send;
+
+    /// The issuers `project` trusts, in order; none for a project that does not exist.
+    fn issuers(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
+
+    /// The invitation of `project` whose token is `token`, while no one has redeemed it.
+    fn open_invitation(
+        &self,
+        project: &ProjectId,
+        token: &str,
+    ) -> impl Future<Output = Result<Option<InvitationId>, StoreError>> + Send;
+
+    /// Names, as part of `work`, the person `issuer` vouched for as `subject` a project admin of
+    /// `project` by redeeming `invitation`; `false` when it was already redeemed.
+    fn redeem(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        invitation: &InvitationId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the person `issuer` vouched for as `subject` is a project admin of `project`.
+    fn is_project_admin(
+        &self,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+}
+
+/// `vault`, the credential store: it makes each project's key and stores sealed client secrets,
+/// which `conductor` passes on unopened.
+pub trait CredentialStore: Sync {
+    /// The project's public key for sealing, and its id, made on the project's first ask.
+    fn project_key(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<ProjectKey, VaultError>> + Send;
+
+    /// Stores `sealed` as the client secret of `project`'s provider `issuer`.
+    fn store_client_secret(
+        &self,
+        project: &ProjectId,
+        issuer: &str,
+        sealed: &Sealed,
+    ) -> impl Future<Output = Result<(), VaultError>> + Send;
 }

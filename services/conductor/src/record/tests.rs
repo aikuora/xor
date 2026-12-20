@@ -1,13 +1,19 @@
 //! `record_call` against conductor's own migrations in PostgreSQL 18, as the application role.
 //! Each test's name ends in `in_postgres`, so `moon run repo:integration` runs them apart.
 
-use crate::database::testing::{Database, PROJECT, database, run};
-use crate::governance::{Endpoint, Method};
-use crate::ids::{ProjectId, RunId};
-use crate::runs::PgRuns;
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::adapters::postgres::PgRecord;
+use crate::database::testing::{Database, PROJECT, allowed, database, run, until, until_one_waits};
+use crate::database::{Hold, StoreError, Work};
+use crate::governance::{Endpoint, Method, Standing, ToolName};
+use crate::identity::tests::governed::{ADMIN, REVOCATION, governed};
+use crate::identity::tests::{Answer, Platformed};
+use crate::ids::{ProjectId, RunId};
+use crate::platform::{Platform, without_vault};
+
 use super::application::{RecordError, record_call};
+use super::ports::Allowance;
 
 const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";
 
@@ -21,12 +27,10 @@ fn notes(path: &str) -> Endpoint {
 }
 
 async fn record(database: &Database, run: &RunId, endpoint: &Endpoint) -> Result<i64, RecordError> {
-    let store = PgRecord::new(database.app.clone());
-    let runs = PgRuns::new(database.app.clone());
+    let platform = without_vault(&database.app);
     let project = ProjectId::parse(PROJECT).unwrap();
     record_call(
-        &store,
-        &runs,
+        (&platform.record, &platform.runs, &platform),
         &project,
         run,
         (endpoint, "{\"text\":\"hello\"}"),
@@ -44,6 +48,7 @@ async fn external_calls(database: &Database) -> i64 {
 #[tokio::test]
 async fn records_the_running_runs_own_call_in_postgres() {
     let database = database().await;
+    allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
     let entry = record(&database, &running, &notes("/notes")).await.unwrap();
     assert!(entry >= 1);
@@ -62,6 +67,7 @@ async fn records_the_running_runs_own_call_in_postgres() {
 #[tokio::test]
 async fn refuses_any_other_call_in_postgres() {
     let database = database().await;
+    allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
     let queued = run(&database, PROJECT, "queued").await;
     let finished = run(&database, PROJECT, "succeeded").await;
@@ -80,4 +86,194 @@ async fn refuses_any_other_call_in_postgres() {
         );
     }
     assert_eq!(external_calls(&database).await, 0);
+}
+
+#[tokio::test]
+async fn refuses_a_call_without_a_grant_or_a_live_credential_in_postgres() {
+    let database = database().await;
+    let running = run(&database, PROJECT, "running").await;
+    let outcome = record(&database, &running, &notes("/notes")).await;
+    assert!(
+        matches!(outcome, Err(RecordError::NotAllowed)),
+        "{outcome:?}"
+    );
+    allowed(&database, PROJECT).await;
+    sqlx::query("DELETE FROM connector_credential")
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    let outcome = record(&database, &running, &notes("/notes")).await;
+    assert!(
+        matches!(outcome, Err(RecordError::NotAllowed)),
+        "{outcome:?}"
+    );
+    let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM record_entry")
+        .fetch_one(&database.admin)
+        .await
+        .unwrap();
+    assert_eq!(entries, 0);
+}
+
+/// Governance's and credentials' real answers on a call, read by `record_call` while it holds the
+/// connector's calls, which then waits, once both are read, until `released`, before recording.
+struct Paused<'a> {
+    stores: &'a Platform,
+    checked: &'a AtomicBool,
+    released: &'a AtomicBool,
+}
+
+impl Allowance for Paused<'_> {
+    async fn grant(
+        &self,
+        work: &mut Work,
+        tool: &ToolName,
+        endpoint: &Endpoint,
+    ) -> Result<Standing, StoreError> {
+        self.stores.grant(work, tool, endpoint).await
+    }
+
+    async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {
+        let standing = self.stores.credential(work, connector).await?;
+        self.checked.store(true, Ordering::SeqCst);
+        until(|| self.released.load(Ordering::SeqCst)).await;
+        Ok(standing)
+    }
+}
+
+/// Records `run`'s call while `revoking` revokes what allows it, once the call's Grant and
+/// credential were read and before it is recorded: what recording answered, and the revocation.
+async fn revoked_while_checked(
+    platform: &Platformed,
+    run: &str,
+    revoking: impl Future<Output = Answer>,
+) -> (Result<i64, RecordError>, Answer) {
+    let stores = without_vault(&platform.database.app);
+    let (checked, released, revoked) = (
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+        AtomicBool::new(false),
+    );
+    let paused = Paused {
+        stores: &stores,
+        checked: &checked,
+        released: &released,
+    };
+    let project = ProjectId::parse(&platform.project).unwrap();
+    let run = RunId::parse(run).unwrap();
+    let endpoint = notes("/notes");
+    let recording = record_call(
+        (&stores.record, &stores.runs, &paused),
+        &project,
+        &run,
+        (&endpoint, "{\"text\":\"hello\"}"),
+    );
+    let checked = || checked.load(Ordering::SeqCst);
+    let revoking = async {
+        until(checked).await;
+        let answer = revoking.await;
+        revoked.store(true, Ordering::SeqCst);
+        answer
+    };
+    let releasing = async {
+        until(checked).await;
+        until_one_waits(&platform.database, || revoked.load(Ordering::SeqCst)).await;
+        released.store(true, Ordering::SeqCst);
+    };
+    let (recorded, answer, ()) = tokio::join!(recording, revoking, releasing);
+    (recorded, answer)
+}
+
+/// Where the revocation `revocation` stands, as `session` reads it.
+async fn standing(platform: &Platformed, session: &str, revocation: &str) -> String {
+    let values = [platform.project.as_str(), revocation];
+    let answer = platform.read(session, REVOCATION, &values).await;
+    answer.json()["state"].as_str().unwrap().to_owned()
+}
+
+/// That `run`'s call was recorded before `revocation`, and is counted by it: the revocation
+/// stays pending until the run ends.
+async fn counted(
+    platform: &Platformed,
+    (session, run): (&str, &str),
+    recorded: &Result<i64, RecordError>,
+    revocation: &str,
+) {
+    assert!(recorded.is_ok(), "{recorded:?}");
+    assert_eq!(standing(platform, session, revocation).await, "pending");
+    assert_eq!(platform.finish(run, "succeeded").await.status, 204);
+    assert_eq!(standing(platform, session, revocation).await, "confirmed");
+}
+
+#[tokio::test]
+async fn a_call_checked_while_its_grant_is_revoked_is_counted_by_the_revocation_in_postgres() {
+    let (platform, session) = governed().await;
+    let running = platform.running_run().await;
+    let grant = platform.grants(&session).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let revoking = platform.revoke_grant(&session, &grant);
+    let (recorded, revoked) = revoked_while_checked(&platform, &running, revoking).await;
+    assert_eq!(revoked.status, 200);
+    counted(&platform, (&session, &running), &recorded, &grant).await;
+}
+
+#[tokio::test]
+async fn a_call_checked_while_its_credential_is_revoked_is_counted_by_the_revocation_in_postgres() {
+    let (platform, session) = governed().await;
+    let running = platform.running_run().await;
+    let revoking = platform.revoke_credential(&session, "notes");
+    let (recorded, revoked) = revoked_while_checked(&platform, &running, revoking).await;
+    let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
+    counted(&platform, (&session, &running), &recorded, &revocation).await;
+}
+
+#[tokio::test]
+async fn a_call_asked_while_its_grant_is_being_revoked_is_refused_in_postgres() {
+    let (platform, session) = governed().await;
+    let running = platform.running_run().await;
+    let grant = platform.grants(&session).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let person = platform.person_id(ADMIN).await;
+    let project = ProjectId::parse(&platform.project).unwrap();
+    // A revocation under way: the connector's calls held alone and the Grant marked revoked, not
+    // committed yet.
+    let mut revoking = Work::begin(&platform.database.app, &project).await.unwrap();
+    revoking.hold(&project, "notes", Hold::Alone).await.unwrap();
+    sqlx::query(
+        "UPDATE tool_grant SET revoked_at = now(), revoked_by = $2::uuid WHERE id = $1::uuid",
+    )
+    .bind(&grant)
+    .bind(&person)
+    .execute(revoking.connection())
+    .await
+    .unwrap();
+    let stores = without_vault(&platform.database.app);
+    let run = RunId::parse(&running).unwrap();
+    let endpoint = notes("/notes");
+    let finished = AtomicBool::new(false);
+    let recording = async {
+        let recorded = record_call(
+            (&stores.record, &stores.runs, &stores),
+            &project,
+            &run,
+            (&endpoint, "{\"text\":\"hello\"}"),
+        )
+        .await;
+        finished.store(true, Ordering::SeqCst);
+        recorded
+    };
+    let committing = async {
+        until_one_waits(&platform.database, || finished.load(Ordering::SeqCst)).await;
+        revoking.commit().await.unwrap();
+    };
+    let (recorded, ()) = tokio::join!(recording, committing);
+    assert!(
+        matches!(recorded, Err(RecordError::Revoked)),
+        "{recorded:?}"
+    );
+    assert_eq!(platform.entries("external_call").await.len(), 0);
+    assert_eq!(platform.entries("call.refused").await.len(), 1);
 }

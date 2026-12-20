@@ -1,4 +1,4 @@
-// What a connector declares: where its tools may call and which kind of credential the tenant
+// What a connector declares: where its tools may call and which kind of credential the project
 // admin enters for it. The words a declaration may use come from the project format itself.
 
 import type {
@@ -9,7 +9,7 @@ import type {
 } from "./generated/project.ts";
 
 export type { CredentialKind, Method };
-/** The builder's proposal of whether an endpoint reads or writes; the tenant admin decides. */
+/** The builder's proposal of whether an endpoint reads or writes; the project admin decides. */
 export type Effect = EndpointManifest["effect"];
 /** Where a fact's value travels in the call. */
 export type Travel = FactManifest["in"];

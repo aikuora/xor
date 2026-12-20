@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Deploy API",
-    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a tenant admin.",
+    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a project admin.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/v1/projects/{project}/versions": {
@@ -76,7 +76,7 @@
     },
     "/v1/projects/{project}/versions/{version}": {
       "get": {
-        "summary": "A version, how its build went, and what waits for a tenant admin.",
+        "summary": "A version, how its build went, and what waits for a project admin.",
         "operationId": "readVersion",
         "parameters": [
           {
@@ -242,7 +242,7 @@
             }
           }
         ],
-        "description": "One change that waits for a tenant admin: a connector, an endpoint or a tool, as the version\ndeclares it.",
+        "description": "One change that waits for a project admin: a connector, an endpoint or a tool, as the version\ndeclares it.",
         "examples": [
           {
             "credential": "bearer",
@@ -309,12 +309,12 @@
       },
       "Version": {
         "type": "object",
-        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\ntenant admin, and how many tenant admins the project has, its invited first one included.",
+        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, and how many project admins the project has, its invited first one included.",
         "required": [
           "version",
           "state",
           "changes",
-          "tenant_admins"
+          "project_admins"
         ],
         "properties": {
           "changes": {
@@ -322,6 +322,11 @@
             "items": {
               "$ref": "#/components/schemas/Change"
             }
+          },
+          "project_admins": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           },
           "refusal": {
             "type": [
@@ -336,11 +341,6 @@
               "active",
               "refused"
             ]
-          },
-          "tenant_admins": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
           },
           "version": {
             "type": "integer",
@@ -359,15 +359,15 @@
                 ]
               }
             ],
+            "project_admins": 1,
             "state": "active",
-            "tenant_admins": 1,
             "version": 1
           },
           {
             "changes": [],
+            "project_admins": 1,
             "refusal": "the manifest answered differently on a second read",
             "state": "refused",
-            "tenant_admins": 1,
             "version": 2
           }
         ]

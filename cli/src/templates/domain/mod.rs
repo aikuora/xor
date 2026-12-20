@@ -153,7 +153,7 @@ pub fn created(folder: &Path, template: &TemplateName, files: &[FilePath]) -> St
     text.push_str(
         "  pnpm --dir xor install\n  \
          xor login --operator <address>\n  \
-         xor projects create <name> --oidc <issuer>\n  \
+         xor projects create <name> --oidc <issuer> --client-id <id>\n  \
          xor deploy\n",
     );
     text

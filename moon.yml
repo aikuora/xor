@@ -46,8 +46,8 @@ tasks:
       cache: false
 
   format:
-    script: "cargo fmt --all && pnpm exec vp fmt '**/*.ts'"
-    inputs: ['**/*.rs', '**/*.ts']
+    script: "cargo fmt --all && pnpm exec vp fmt '**/*.{ts,tsx}'"
+    inputs: ['**/*.rs', '**/*.ts', '**/*.tsx']
     options:
       cache: false
       runInCI: false
@@ -58,15 +58,16 @@ tasks:
 
   # TypeScript code Oxfmt would change, any Oxlint warning, and any type error.
   ts-format-check:
-    command: "pnpm exec vp fmt --check '**/*.ts'"
-    inputs: ['**/*.ts', 'vite.config.ts', 'package.json']
+    command: "pnpm exec vp fmt --check '**/*.{ts,tsx}'"
+    inputs: ['**/*.ts', '**/*.tsx', 'vite.config.ts', 'package.json']
 
   ts-lint:
     command: 'pnpm exec vp lint --deny-warnings'
-    inputs: ['**/*.ts', 'vite.config.ts', 'package.json']
+    inputs: ['**/*.ts', '**/*.tsx', 'vite.config.ts', 'package.json']
 
   # The SDK is built first, its types generated from the WIT and the project format so they cannot
-  # drift, and the end-to-end project and every example are checked against what it built.
+  # drift, and the end-to-end project and every example are checked against what it built; then
+  # console, against the platform API's client generated from its contract.
   typecheck:
     script: |
       pnpm --filter @aikuora/xor --silent run build
@@ -74,11 +75,16 @@ tasks:
       pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
       pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
       for example in examples/*/xor; do pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1; done
+      pnpm exec tsc --noEmit -p web/console/tsconfig.json
+    deps: ['~:console-generate']
     inputs:
       - '**/*.ts'
+      - '**/*.tsx'
       - '**/tsconfig*.json'
       - 'contracts/external/tool.wit'
       - 'contracts/external/project.schema.json'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/sealed.schema.json'
       - '**/package.json'
 
   # The SDK's tests, with Vitest through Vite+, on the types generated as `typecheck` makes them.
@@ -91,6 +97,41 @@ tasks:
       - 'contracts/external/tool.wit'
       - 'contracts/external/project.schema.json'
       - 'pnpm-lock.yaml'
+
+  # console's client of the platform API, generated from the contract once for every task that
+  # reads it, since orval empties its folder before writing and two runs at once would race.
+  console-generate:
+    command: 'pnpm --filter console --silent run generate'
+    inputs:
+      - 'web/console/orval.config.ts'
+      - 'contracts/external/platform.openapi.json'
+      - 'pnpm-lock.yaml'
+    outputs: ['web/console/src/api/generated/**/*']
+
+  # console's tests, with Vitest through Vite+, on that generated client.
+  console-test:
+    command: 'pnpm --filter console --silent exec vp test run'
+    deps: ['~:console-generate']
+    inputs:
+      - 'web/console/**/*'
+      - '!web/console/dist/**/*'
+      - '!web/console/src/api/generated/**/*'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/sealed.schema.json'
+      - 'pnpm-lock.yaml'
+
+  # console's build, which conductor serves under `/console/`, and `local:up` with it.
+  console-build:
+    command: 'pnpm --filter console --silent exec vp build'
+    deps: ['~:console-generate']
+    inputs:
+      - 'web/console/**/*'
+      - '!web/console/dist/**/*'
+      - '!web/console/src/api/generated/**/*'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/sealed.schema.json'
+      - 'pnpm-lock.yaml'
+    outputs: ['web/console/dist/**/*']
 
   clippy:
     command: 'sh tools/cargo.sh clippy --workspace --all-targets --locked -- -D warnings'
@@ -140,10 +181,11 @@ tasks:
     inputs: ['examples/*/xor/package.json', '@group(checks)']
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
-  # units' tests in PostgreSQL, named `..._in_postgres`, need containers and run apart. The
+  # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
+  # containers and run apart. The
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
-    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres)'"
+    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
@@ -192,7 +234,7 @@ tasks:
 
   # Line coverage of every test, measured nightly.
   coverage:
-    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres)'"
+    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'tools/checks/tests/**/*']
     options:
       runInCI: false
@@ -219,21 +261,34 @@ tasks:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
 
-  # The units' tests against their own migrations in PostgreSQL containers.
+  # The units' tests against their own migrations in PostgreSQL containers, and against OpenBao.
   integration:
     script: |
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
-      sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres)'
+      sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres) or test(~in_openbao)'
     inputs: ['@group(rust)', 'services/*/migrations/**/*', 'services/*/database/**/*']
 
-  # The governed write and a deploy end to end, each in Docker under a Compose project of its own:
-  # the platform, the notes API and the add_note tool, built first; the deploy's stack also deploys
-  # every example. They run one after the other, since both build the same tool; the deploy's
-  # `xor login` uses the system's keychain.
+  # The browser console's end-to-end test drives; Playwright keeps it in a cache of its own, so this
+  # is quick once it is there.
+  browsers:
+    command: 'pnpm --filter console exec playwright install chromium'
+    inputs: ['web/console/package.json', 'pnpm-lock.yaml']
+    options:
+      cache: false
+
+  # The governed write, a deploy, and a project admin governing a deployed project in console, end
+  # to end, each in Docker under a Compose project of its own: the platform, the notes API and the
+  # add_note tool, built first; the deploy's stack also deploys every example, and console's test
+  # drives Chromium through Dex with console's build. They run one after the other, since each builds
+  # the same tool; the deploy's and console's `xor login` use the system's keychain.
   e2e:
     script: |
+      set -e
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
       sh tools/cargo.sh nextest run -p conductor -p cli --locked --test-threads 1 -E 'binary(~e2e)'
+      sh tools/cargo.sh build -p cli --locked --bin xor
+      pnpm --filter console --silent run e2e
+    deps: ['~:console-build', '~:browsers']
     inputs:
       - '@group(rust)'
       - '**/*.ts'
@@ -248,6 +303,9 @@ tasks:
       - 'Dockerfile'
       - '.dockerignore'
       - 'deploy/local/**/*'
+      - 'web/console/**/*'
+      - '!web/console/dist/**/*'
+      - '!web/console/src/api/generated/**/*'
       - 'package.json'
       - 'pnpm-lock.yaml'
 
@@ -260,6 +318,8 @@ tasks:
       - '~:ts-lint'
       - '~:typecheck'
       - '~:sdk-test'
+      - '~:console-test'
+      - '~:console-build'
       - '~:clippy'
       - '~:deny'
       - '~:filesize'

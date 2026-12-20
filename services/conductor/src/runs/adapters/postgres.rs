@@ -5,10 +5,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::database::{StoreError, in_project};
-use crate::governance::{Endpoint, ToolName, endpoint_of_row as endpoint};
+use crate::governance::{Endpoint, Scope, ToolName, endpoint_of_row as endpoint};
 use crate::ids::{ProjectId, RunId};
 
-use super::super::domain::{RunState, ToolCallView, Work};
+use super::super::domain::{RunCall, RunState, ToolCallView, Work};
 use super::super::ports::{Finish, NewRun, RunStore};
 
 #[derive(Clone)]
@@ -24,6 +24,54 @@ impl PgRuns {
 
 fn unknown(what: &str) -> StoreError {
     StoreError::Unknown(what.chars().take(64).collect())
+}
+
+/// A run's call, whether it ended, and whether it is running.
+struct CallState {
+    call: RunCall,
+    running: bool,
+}
+
+impl PgRuns {
+    /// The row of `run`, with every column a run is read with, if it exists.
+    async fn row(&self, project: &ProjectId, run: &RunId) -> Result<Option<PgRow>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let row = sqlx::query(
+            "SELECT tool, state, output, connector, endpoint, method, path FROM run
+             WHERE project_id = $1::uuid AND id = $2::uuid",
+        )
+        .bind(project.as_str())
+        .bind(run.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(row)
+    }
+
+    async fn state_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<CallState>, StoreError> {
+        let Some(row) = self.row(project, run).await? else {
+            return Ok(None);
+        };
+        let tool: String = row.try_get("tool")?;
+        let state = state(&row)?;
+        Ok(Some(CallState {
+            call: RunCall {
+                tool: ToolName::parse(&tool).ok_or_else(|| unknown(&tool))?,
+                endpoint: endpoint(&row)?,
+                ended: state.ended(),
+            },
+            running: state == RunState::Running,
+        }))
+    }
+}
+
+fn state(row: &PgRow) -> Result<RunState, StoreError> {
+    let state: String = row.try_get("state")?;
+    RunState::parse(&state).ok_or_else(|| unknown(&state))
 }
 
 fn work(row: &PgRow) -> Result<Work, StoreError> {
@@ -128,20 +176,12 @@ impl RunStore for PgRuns {
         project: &ProjectId,
         run: &RunId,
     ) -> Result<Option<ToolCallView>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let row = sqlx::query(
-            "SELECT tool, state, output FROM run WHERE project_id = $1::uuid AND id = $2::uuid",
-        )
-        .bind(project.as_str())
-        .bind(run.as_str())
-        .fetch_optional(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        let Some(row) = row else { return Ok(None) };
-        let state: String = row.try_get("state")?;
+        let Some(row) = self.row(project, run).await? else {
+            return Ok(None);
+        };
         Ok(Some(ToolCallView {
             tool: row.try_get("tool")?,
-            state: RunState::parse(&state).ok_or_else(|| unknown(&state))?,
+            state: state(&row)?,
             output: row.try_get("output")?,
         }))
     }
@@ -150,17 +190,49 @@ impl RunStore for PgRuns {
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> Result<Option<Endpoint>, StoreError> {
+    ) -> Result<Option<(ToolName, Endpoint)>, StoreError> {
+        Ok(self
+            .state_of(project, run)
+            .await?
+            .filter(|state| state.running)
+            .map(|state| (state.call.tool, state.call.endpoint)))
+    }
+
+    async fn call_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<RunCall>, StoreError> {
+        Ok(self.state_of(project, run).await?.map(|call| call.call))
+    }
+
+    async fn fail_unstarted(
+        &self,
+        project: &ProjectId,
+        scope: &Scope,
+        reason: &str,
+    ) -> Result<Vec<RunId>, StoreError> {
+        let (tool, name) = scope
+            .use_of
+            .as_ref()
+            .map_or_default(|(tool, name)| (Some(tool.as_str()), Some(name.as_str())));
         let mut transaction = in_project(&self.pool, project).await?;
-        let row = sqlx::query(
-            "SELECT connector, endpoint, method, path FROM run
-             WHERE project_id = $1::uuid AND id = $2::uuid AND state = 'running'",
+        let ids: Vec<String> = sqlx::query_scalar(
+            "UPDATE run SET state = 'failed', output = $3
+             WHERE project_id = $1::uuid AND state IN ('waiting', 'queued') AND connector = $2
+               AND ($4::text IS NULL OR tool = $4) AND ($5::text IS NULL OR endpoint = $5)
+             RETURNING id::text",
         )
         .bind(project.as_str())
-        .bind(run.as_str())
-        .fetch_optional(&mut *transaction)
+        .bind(&scope.connector)
+        .bind(reason)
+        .bind(tool)
+        .bind(name)
+        .fetch_all(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        row.as_ref().map(endpoint).transpose()
+        ids.iter()
+            .map(|id| RunId::parse(id).map_err(|error| unknown(&error.0)))
+            .collect()
     }
 }

@@ -38,3 +38,6 @@ node_modules/
 # The SDK's build and the types it generates from the contracts
 /sdk/typescript/dist/
 /sdk/typescript/src/generated/
+# console's build, and the platform API's client it generates from the contract
+/web/console/dist/
+/web/console/src/api/generated/

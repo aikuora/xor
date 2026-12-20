@@ -1,11 +1,13 @@
-//! The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system,
-//! and `cli` a platform or GitHub: one base URL per client, and nothing else. It refuses any
-//! address outside that base, follows no redirect, uses no proxy, and refuses any answer over its
-//! size limit.
+//! The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system
+//! or an OIDC provider, and `cli` a platform or GitHub: one base URL per client, and nothing else.
+//! It refuses any address outside that base, follows no redirect, uses no proxy, and refuses any
+//! answer over its size limit.
 
 use std::time::Duration;
 
-use reqwest::{Client, Method, Url, header, redirect};
+/// The URL type `link` parses every address with, so a unit reads addresses as `link` reaches them.
+pub use reqwest::Url;
+use reqwest::{Client, Method, RequestBuilder, header, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -14,8 +16,9 @@ mod tests;
 
 /// The largest answer read unless the client says otherwise.
 pub const DEFAULT_ANSWER_LIMIT_BYTES: usize = 1024 * 1024;
-/// How long one exchange may take, connecting included.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one exchange may take, connecting included: a call still unanswered after it has
+/// failed, so whoever waits on a call sent through `link` waits no longer than this.
+pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -43,6 +46,13 @@ pub struct Outgoing<'a> {
     pub path: &'a str,
     pub bearer: Option<&'a str>,
     pub body: Option<Vec<u8>>,
+}
+
+/// An OAuth client's id and secret, sent as an HTTP Basic pair, `Authorization: Basic` over
+/// `user:password` (RFC 7617), with each first form-encoded as RFC 6749, section 2.3.1, says.
+pub struct Basic<'a> {
+    pub user: &'a str,
+    pub password: &'a str,
 }
 
 /// What came back: the status and the body, at most the client's limit.
@@ -108,7 +118,7 @@ impl Link {
             Client::builder()
                 .redirect(redirect::Policy::none())
                 .no_proxy()
-                .timeout(TIMEOUT),
+                .timeout(CALL_TIME_LIMIT),
         )?
         .build()?;
         Ok(Self {
@@ -161,6 +171,34 @@ impl Link {
         self.send(outgoing).await
     }
 
+    /// Posts `fields` to `path` as `application/x-www-form-urlencoded`, with `basic` as its
+    /// authorization when given, as an OAuth token endpoint takes a grant.
+    ///
+    /// # Errors
+    ///
+    /// When `path` leads elsewhere, the exchange fails or the answer is over the limit.
+    pub async fn post_form(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+        basic: Option<Basic<'_>>,
+    ) -> Result<Answer, ClientError> {
+        let mut request = self.http.post(self.url(path)?).form(fields);
+        if let Some(basic) = basic {
+            let password = self.form_encoded(basic.password);
+            request = request.basic_auth(self.form_encoded(basic.user), Some(password));
+        }
+        self.answer(request).await
+    }
+
+    /// `text` as `application/x-www-form-urlencoded` writes it, written by the URL parser's own
+    /// form serializer into a copy of the base's query.
+    fn form_encoded(&self, text: &str) -> String {
+        let mut scratch = self.base.clone();
+        scratch.query_pairs_mut().clear().append_key_only(text);
+        scratch.query().unwrap_or_default().to_owned()
+    }
+
     /// Sends one request and reads its answer.
     ///
     /// # Errors
@@ -179,6 +217,11 @@ impl Link {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(body);
         }
+        self.answer(request).await
+    }
+
+    /// Sends `request` and reads its answer, refusing it once it is over the limit.
+    async fn answer(&self, request: RequestBuilder) -> Result<Answer, ClientError> {
         let mut response = request.send().await?;
         let status = response.status().as_u16();
         let mut body = Vec::new();

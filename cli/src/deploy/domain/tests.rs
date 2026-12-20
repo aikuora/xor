@@ -1,12 +1,12 @@
 use super::*;
 
-fn version(state: State, changes: Vec<Change>, tenant_admins: u32) -> Version {
+fn version(state: State, changes: Vec<Change>, project_admins: u32) -> Version {
     Version {
         number: 1,
         state,
         refusal: None,
         changes,
-        tenant_admins,
+        project_admins,
     }
 }
 
@@ -38,11 +38,11 @@ fn first_changes() -> Vec<Change> {
 fn a_first_version_shows_each_change_and_the_single_admin() {
     assert_eq!(
         answer(&version(State::Active, first_changes(), 1)),
-        "Version 1 runs. 3 changes wait for a tenant admin:\n\
+        "Version 1 runs. 3 changes wait for a project admin:\n\
          \x20 + connector notes → api.notes.example (credential: bearer)\n\
          \x20 + endpoint notes.create: POST /notes, write; facts: folder in query, text in body\n\
          \x20 + tool add_note may call notes.create\n\
-         This project has 1 tenant admin: invite another, so approvals never wait on one person.\n"
+         This project has 1 project admin: invite another, so approvals never wait on one person.\n"
     );
 }
 
@@ -51,10 +51,10 @@ fn a_version_that_changes_nothing_approvable_waits_for_no_one() {
     let text = answer(&version(State::Active, Vec::new(), 2));
     assert_eq!(
         text,
-        "Version 1 runs. No change waits for a tenant admin.\n"
+        "Version 1 runs. No change waits for a project admin.\n"
     );
     let one = answer(&version(State::Active, first_changes()[..1].to_vec(), 2));
-    assert!(one.starts_with("Version 1 runs. 1 change waits for a tenant admin:\n"));
+    assert!(one.starts_with("Version 1 runs. 1 change waits for a project admin:\n"));
 }
 
 #[test]

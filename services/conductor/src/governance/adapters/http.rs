@@ -32,7 +32,9 @@ pub struct ApprovalBody {
 }
 
 pub fn router() -> OpenApiRouter<Platform> {
-    OpenApiRouter::new().routes(routes!(approve_handler))
+    OpenApiRouter::new()
+        .routes(routes!(approve_handler))
+        .merge(super::console::router())
 }
 
 /// Approves a pending approval; its tool call is queued to run.
@@ -60,7 +62,7 @@ async fn approve_handler(
     };
     let outcome = approve(
         &platform.governance,
-        &platform.record,
+        &platform,
         &platform.runs,
         &project,
         &approval,

@@ -1,8 +1,9 @@
 # link
 
-The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system, and
-`cli` a platform or GitHub: each client reaches one base URL, which the operator configures for a
-unit, and nothing else. It serves flow 1, the governed write, and flow 2, deploying a project.
+The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system or
+an OIDC provider, and `cli` a platform or GitHub: each client reaches one base URL, which the
+operator configures for a unit, and nothing else. It serves flow 1, the governed write, flow 2,
+deploying a project, and flow 3, where `egress` reaches a project's OIDC providers.
 
 ## How it works
 
@@ -12,7 +13,7 @@ flowchart LR
   link["link: one base URL, nothing else"]
   base["the configured base URL"]
   unit -- "a path and a body" --> link
-  link -- "HTTP with JSON" --> base
+  link -- "HTTP with JSON, or a form" --> base
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
@@ -24,9 +25,15 @@ build of the whole workspace, as the tests are, unifies features, so the units' 
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
 path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit
-the paths a caller sends. A client follows no redirect, uses no proxy, gives
-up after 30 seconds and refuses any answer over its limit (1 MiB unless `with_answer_limit` says
-otherwise). Interface: `Link`, `Outgoing`, `Answer`, `ClientError`. `deny.toml` names the few crates
+the paths a caller sends. `send` sends an `Outgoing`: a method, a path, an
+optional bearer credential and an optional JSON body. `post_form` posts form fields as
+`application/x-www-form-urlencoded` with an optional HTTP Basic pair (`Basic`), as an OAuth token
+endpoint takes a grant: `link` form-encodes the client's id and secret, then sends them as the
+Basic pair of RFC 7617, as RFC 6749 section 2.3.1 says, so the caller hands them over as they are.
+A client follows no redirect, uses no proxy, gives up after 30 seconds and refuses any answer over
+its limit (1 MiB unless `with_answer_limit` says otherwise), whichever way it sends. `Url` is the
+URL type `link` parses with, re-exported so a unit reads addresses as `link` reaches them.
+Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`. `deny.toml` names the few crates
 that may wrap an HTTP client, `link` among them.
 
 ## Contracts
@@ -45,7 +52,7 @@ sequenceDiagram
   participant U as a unit
   participant L as Link
   participant B as base URL
-  U->>L: send(method, path, bearer, body)
+  U->>L: send(method, path, bearer, JSON body), or post_form(path, fields, Basic pair)
   L->>L: url(path): below the base, or refused
   L->>B: the request, with no redirect or proxy
   B-->>L: the answer

@@ -1,6 +1,7 @@
-//! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project and
-//! deploying the end-to-end project three times: first, unchanged, and with its host changed; then
-//! each example in `examples/*/xor` as a project of its own, with the SDK of the same commit.
+//! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project with
+//! its OIDC client secret on standard input, stored sealed in `vault`, and deploying the end-to-end
+//! project three times: first, unchanged, and with its host changed; then each example in
+//! `examples/*/xor` as a project of its own, with the SDK of the same commit.
 //! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain and a few minutes.
 //! `xor`'s configuration folder is a scratch folder, and the operator credential `xor login` keeps
 //! in the keychain, under the stack's address, new each run, is removed when the test ends, even
@@ -133,17 +134,34 @@ async fn listening(address: &str) -> Result<()> {
     Ok(())
 }
 
-/// Creates a project from a folder of its own; the project's id.
+/// The OIDC provider every project of the test trusts, and the platform's client id there; no
+/// sign-in reaches it, so it needs no address that answers.
+const ISSUER: &str = "https://oidc.e2e.example";
+const CLIENT_ID: &str = "xor-e2e";
+
+/// A client secret made for this run, which only `vault` may hold, and only sealed.
+fn client_secret() -> String {
+    format!("e2e-client-secret-{}", std::process::id())
+}
+
+/// Creates a project from a folder of its own, with its client secret on standard input; the
+/// project's id.
 fn create_project(xor: &Xor, address: &str, name: &str) -> Result<String> {
     let create = [
         "projects",
         "create",
         name,
         "--oidc",
-        "https://oidc.e2e.example",
+        ISSUER,
+        "--client-id",
+        CLIENT_ID,
     ];
-    let (created, text) = xor.run(&create, "", None)?;
+    let (created, text) = xor.run(&create, &format!("{}\n", client_secret()), None)?;
     ensure!(created, "xor projects create: {text}");
+    ensure!(
+        !text.contains(&client_secret()),
+        "the client secret was printed: {text}"
+    );
     let file = std::fs::read_to_string(xor.folder.join("xor/.xor/project.json"))?;
     let held: serde_json::Value = serde_json::from_str(&file)?;
     let id = held["projects"][address]
@@ -152,29 +170,86 @@ fn create_project(xor: &Xor, address: &str, name: &str) -> Result<String> {
         .to_owned();
     ensure!(text.contains(&id), "the id was not printed: {text}");
     ensure!(
-        text.contains(&format!("{address}/invitations/")),
+        text.contains(&format!("{address}/console/{id}/invitations/")),
         "no invitation: {text}"
     );
     Ok(id)
 }
 
-fn three_deploys(xor: &Xor, address: &str, project: &str) -> Result<()> {
+/// The project's client secret is stored, sealed: `conductor` marks it stored once `vault` took
+/// it, `vault` holds one sealed entry for the issuer, and the secret is in neither database.
+fn client_secret_stored(stack: &Stack, project: &str) -> Result<()> {
+    let marked = stack.sql(&format!(
+        "SELECT client_id || ' ' || client_secret_stored FROM trusted_provider \
+         WHERE project_id = '{project}' AND issuer = '{ISSUER}'"
+    ))?;
+    ensure!(
+        marked == format!("{CLIENT_ID} true"),
+        "conductor's provider: {marked:?}"
+    );
+    let sealed = stack.sql_in(
+        "vault",
+        &format!(
+            "SELECT count(*) FROM sealed_credential WHERE project_id = '{project}' \
+             AND purpose = 'oidc-client' AND name = '{ISSUER}'"
+        ),
+    )?;
+    ensure!(
+        sealed == "1",
+        "{sealed} sealed client secrets in vault, not 1"
+    );
+    let secret = client_secret();
+    for (database, rows) in [
+        (
+            "postgres",
+            "SELECT row_to_json(p)::text FROM trusted_provider p",
+        ),
+        (
+            "vault",
+            "SELECT row_to_json(s)::text FROM sealed_credential s",
+        ),
+    ] {
+        let held = stack.sql_in(database, rows)?;
+        ensure!(
+            !held.contains(&secret),
+            "{database} holds the client secret in clear"
+        );
+    }
+    Ok(())
+}
+
+/// Approves version 1's changes as a project admin would in console, by writing, as the superuser,
+/// the Grant that approval writes: approving takes a project admin's sign-in at an OIDC provider,
+/// which this stack does not run.
+fn first_version_approved(stack: &Stack, project: &str) -> Result<()> {
+    stack.sql(&format!(
+        "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect, \
+         version_id, manifest_hash, host, credential, facts, approved_at) \
+         SELECT project_id, 'add_note', 'notes', 'create', 'POST', '/notes', 'write', id, \
+         manifest_hash, 'api.notes.example', 'bearer', '{{\"text\": \"body\"}}', now() \
+         FROM version WHERE project_id = '{project}' AND number = 1"
+    ))?;
+    Ok(())
+}
+
+fn three_deploys(xor: &Xor, stack: &Stack, address: &str, project: &str) -> Result<()> {
     let folder = root().join(PROJECT_FOLDER);
     let first = xor.deploy(&folder, address, project, None)?;
     ensure!(
-        first.contains("Version 1 runs. 3 changes wait for a tenant admin:")
+        first.contains("Version 1 runs. 3 changes wait for a project admin:")
             && first.contains("connector notes → api.notes.example (credential: bearer)")
-            && first.contains("This project has 1 tenant admin"),
+            && first.contains("This project has 1 project admin"),
         "the first deploy: {first}"
     );
+    first_version_approved(stack, project)?;
     let unchanged = xor.deploy(&folder, address, project, None)?;
     ensure!(
-        unchanged.contains("Version 2 runs. No change waits for a tenant admin."),
+        unchanged.contains("Version 2 runs. No change waits for a project admin."),
         "the unchanged deploy: {unchanged}"
     );
     let moved = xor.deploy(&folder, address, project, Some("api2.notes.example"))?;
     ensure!(
-        moved.contains("Version 3 runs. 1 change waits for a tenant admin:")
+        moved.contains("Version 3 runs. 1 change waits for a project admin:")
             && moved.contains("connector notes → api2.notes.example (credential: bearer)"),
         "the deploy that changes the host: {moved}"
     );
@@ -203,7 +278,7 @@ fn every_example_deploys(xor: &Xor, address: &str) -> Result<()> {
         let project = create_project(xor, address, &name)?;
         let first = xor.deploy(&folder, address, &project, None)?;
         ensure!(
-            first.contains("Version 1 runs.") && first.contains("wait for a tenant admin:"),
+            first.contains("Version 1 runs.") && first.contains("wait for a project admin:"),
             "the example {name}: {first}"
         );
     }
@@ -228,7 +303,8 @@ async fn projects_are_created_and_deployed() -> Result<()> {
     let (signed_in, text) = xor.run(&["login", "--operator", &address], &input, None)?;
     ensure!(signed_in && text.contains(&address), "xor login: {text}");
     let project = create_project(&xor, &address, "notes")?;
-    three_deploys(&xor, &address, &project)?;
+    client_secret_stored(&stack, &project)?;
+    three_deploys(&xor, &stack, &address, &project)?;
     let active = stack.sql(&format!(
         "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
     ))?;

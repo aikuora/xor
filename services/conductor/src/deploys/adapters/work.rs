@@ -102,7 +102,8 @@ async fn finish_handler(
     else {
         return error(StatusCode::CONFLICT, "no such version is building");
     };
-    match finish_build(&platform.deploys, &project, &version, reported).await {
+    let approvals = &platform.governance;
+    match finish_build(&platform.deploys, approvals, &project, &version, reported).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(FinishError::NotBuilding) => error(StatusCode::CONFLICT, "no such version is building"),
         Err(FinishError::Store(_)) => internal(),

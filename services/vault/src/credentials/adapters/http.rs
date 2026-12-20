@@ -1,53 +1,209 @@
-//! The credential API `egress` calls, one credential per request.
+//! The credential routes: `conductor` stores and deletes one sealed credential per request, and
+//! `egress` opens the one credential a call or a code exchange needs.
 
-use axum::{
-    Json,
-    extract::{DefaultBodyLimit, State},
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
-use protocol::{Credential, CredentialRequest, Error};
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use protocol::{Credential, CredentialRequest, Error, Purpose, SEALED_MAX_BYTES, Sealed};
+use serde::Deserialize;
+use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::super::application::open_credential;
-use super::configured::ConfiguredCredentials;
+use crate::callers::Caller;
+use crate::http::{admit, error, internal, json, read, too_large};
+use crate::ids::ProjectId;
+use crate::vault::Vault;
 
-/// The largest request vault reads.
-const BODY_LIMIT_BYTES: usize = 16 * 1024;
+use super::super::application::{StoreRefusal, delete_sealed, open_credential, store_sealed};
+use super::super::domain::{Entry, NotSealed};
+use super::super::ports::Stored;
 
-pub fn router() -> OpenApiRouter<ConfiguredCredentials> {
-    OpenApiRouter::new()
-        .routes(routes!(credential_handler))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+/// The largest request to open a credential vault reads.
+const REQUEST_LIMIT_BYTES: usize = 16 * 1024;
+
+pub fn router() -> OpenApiRouter<Vault> {
+    let sealed = OpenApiRouter::new()
+        .routes(routes!(store_handler, delete_handler))
+        .layer(DefaultBodyLimit::max(SEALED_MAX_BYTES));
+    let opening = OpenApiRouter::new()
+        .routes(routes!(open_handler))
+        .layer(DefaultBodyLimit::max(REQUEST_LIMIT_BYTES));
+    sealed.merge(opening)
 }
 
-/// Gives the credential of the request's connector.
+/// The entry a sealed credential's path names, read as text so that vault, not the router, answers
+/// a value that is not valid.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+struct EntryPath {
+    /// The project.
+    #[param(format = "uuid")]
+    project: String,
+    /// What the credential is for.
+    #[param(inline, value_type = Purpose)]
+    purpose: String,
+    /// The connector's name, or the OIDC provider's issuer, percent-encoded.
+    name: String,
+}
+
+/// The project and the entry of a request `conductor` sent, or the answer that refuses it.
+async fn conductors(
+    vault: &Vault,
+    headers: &HeaderMap,
+    path: &EntryPath,
+) -> Result<(ProjectId, Entry), Response> {
+    admit(vault, headers, Caller::Conductor).await?;
+    let refuse = |what: &str| error(StatusCode::BAD_REQUEST, format!("the {what} is not valid"));
+    let project = ProjectId::parse(&path.project).ok_or_else(|| refuse("project"))?;
+    let purpose = Purpose::parse(&path.purpose).ok_or_else(|| refuse("purpose"))?;
+    let entry = Entry::new(purpose, &path.name).ok_or_else(|| refuse("name"))?;
+    Ok((project, entry))
+}
+
+fn refused(refusal: &StoreRefusal) -> Response {
+    match refusal {
+        StoreRefusal::NotSealed(NotSealed::TooLarge) => too_large(),
+        StoreRefusal::NotSealed(not) => error(StatusCode::BAD_REQUEST, not.to_string()),
+        StoreRefusal::NotOpened => error(StatusCode::UNPROCESSABLE_ENTITY, refusal.to_string()),
+        StoreRefusal::Spent => error(StatusCode::CONFLICT, refusal.to_string()),
+        StoreRefusal::Failed(_) => internal(),
+    }
+}
+
+/// Stores one sealed credential as the entry, once it opens with the `info` of this project,
+/// purpose, name and its own ticket, for the project's current key; only its sealed bytes are
+/// kept.
+#[utoipa::path(
+    put,
+    path = "/v1/projects/{project}/credentials/{purpose}/{name}",
+    operation_id = "storeSealedCredential",
+    security(("conductor" = [])),
+    params(EntryPath),
+    request_body(content = inline(Sealed), description = "One sealed credential, of at most 4 KiB."),
+    responses(
+        (status = 201, description = "Stored; the entry had no credential."),
+        (status = 204, description = "Stored in place of the entry's credential."),
+        (status = 400, description = "Not one sealed credential of the format, or a project, purpose or name that is not valid.", body = Error),
+        (status = 401, description = "No known service key.", body = Error),
+        (status = 403, description = "The service key is not conductor's.", body = Error),
+        (status = 409, description = "Its ticket was already spent.", body = Error),
+        (status = 413, description = "Over 4 KiB.", body = Error),
+        (status = 422, description = "It does not open as this entry of this project with the project's current key.", body = Error),
+        (status = 500, description = "The key service or the database failed.", body = Error),
+    ),
+)]
+async fn store_handler(
+    State(vault): State<Vault>,
+    headers: HeaderMap,
+    Path(path): Path<EntryPath>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let (project, entry) = match conductors(&vault, &headers, &path).await {
+        Ok(found) => found,
+        Err(refusal) => return refusal,
+    };
+    let body = match read(body) {
+        Ok(body) => body,
+        Err(refusal) => return refusal,
+    };
+    match store_sealed(&vault.sealed, &vault.keys, &project, &entry, &body).await {
+        Ok(Stored::Created) => StatusCode::CREATED.into_response(),
+        Ok(Stored::Replaced) => StatusCode::NO_CONTENT.into_response(),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+/// Deletes the entry's sealed credential; its ticket stays spent.
+#[utoipa::path(
+    delete,
+    path = "/v1/projects/{project}/credentials/{purpose}/{name}",
+    operation_id = "deleteSealedCredential",
+    security(("conductor" = [])),
+    params(EntryPath),
+    responses(
+        (status = 204, description = "Deleted."),
+        (status = 400, description = "A project, purpose or name that is not valid.", body = Error),
+        (status = 401, description = "No known service key.", body = Error),
+        (status = 403, description = "The service key is not conductor's.", body = Error),
+        (status = 404, description = "The entry has no sealed credential.", body = Error),
+        (status = 500, description = "The database failed.", body = Error),
+    ),
+)]
+async fn delete_handler(
+    State(vault): State<Vault>,
+    headers: HeaderMap,
+    Path(path): Path<EntryPath>,
+) -> Response {
+    let (project, entry) = match conductors(&vault, &headers, &path).await {
+        Ok(found) => found,
+        Err(refusal) => return refusal,
+    };
+    match delete_sealed(&vault.sealed, &project, &entry).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, "the entry has no sealed credential"),
+        Err(_) => internal(),
+    }
+}
+
+/// The project and the entry a request to open names.
+fn requested(request: &CredentialRequest) -> Option<(ProjectId, Entry)> {
+    let (project, purpose, name) = match request {
+        CredentialRequest::Connector { request } => {
+            (&request.project_id, Purpose::Connector, &request.connector)
+        }
+        CredentialRequest::OidcClient { project_id, issuer } => {
+            (project_id, Purpose::OidcClient, issuer)
+        }
+    };
+    Some((ProjectId::parse(project)?, Entry::new(purpose, name)?))
+}
+
+/// Gives one credential: a connector's, for one exact call, or a project's OIDC client secret.
 #[utoipa::path(
     post,
     path = "/v1/credentials",
     operation_id = "openCredential",
+    security(("egress" = [])),
     request_body = CredentialRequest,
     responses(
-        (status = 200, description = "The connector's credential.", body = Credential),
-        (status = 404, description = "The connector has no credential.", body = Error),
+        (status = 200, description = "The credential.", body = Credential),
+        (status = 400, description = "Not one request of the contract.", body = Error),
+        (status = 401, description = "No known service key.", body = Error),
+        (status = 403, description = "The service key is not egress's.", body = Error),
+        (status = 404, description = "The entry has no credential.", body = Error),
+        (status = 413, description = "Over 16 KiB.", body = Error),
+        (status = 500, description = "The key service or the database failed.", body = Error),
     ),
 )]
-async fn credential_handler(
-    State(source): State<ConfiguredCredentials>,
-    Json(body): Json<CredentialRequest>,
+async fn open_handler(
+    State(vault): State<Vault>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    match open_credential(&source, &body.request.connector) {
-        Some(credential) => Json(Credential {
+    if let Err(refusal) = admit(&vault, &headers, Caller::Egress).await {
+        return refusal;
+    }
+    let request: CredentialRequest = match json(body) {
+        Ok(request) => request,
+        Err(refusal) => return refusal,
+    };
+    let Some((project, entry)) = requested(&request) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the project or the name is not valid",
+        );
+    };
+    let source = &vault.configured;
+    match open_credential(&vault.sealed, &vault.keys, source, &project, &entry).await {
+        Ok(Some(credential)) => Json(Credential {
             secret: credential.reveal().to_owned(),
         })
         .into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(Error {
-                error: "the connector has no credential".to_owned(),
-            }),
-        )
-            .into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "the entry has no credential"),
+        Err(_) => internal(),
     }
 }

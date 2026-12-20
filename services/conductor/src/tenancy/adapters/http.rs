@@ -1,5 +1,6 @@
 //! The operation API: what an operator asks of the platform, with the credential `conductor
-//! install` made: projects, and the credentials that let a builder deploy one.
+//! install` made: projects, and the credentials that let a builder deploy one. Each provider's
+//! client secret has its own routes, in `providers`.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -10,31 +11,52 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::http::{PlatformError, bearer, internal, platform_error};
+use crate::http::{PlatformError, bearer, internal, platform_error, vault_status};
 use crate::ids::ProjectId;
 use crate::platform::Platform;
 
 use super::super::application::{TenancyError, create_project, issue_deploy_credential};
 use super::super::domain::invitation_path;
+use super::providers;
 
-/// A project to make: its name and the identity providers it trusts to sign its people in.
+/// An identity provider a project trusts: its issuer, and the platform's client id there.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[schema(as = NewProject, examples(json!({"name": "acme-notes", "oidc": ["https://accounts.acme.example"]})))]
+#[schema(as = TrustedProvider, examples(json!({
+    "issuer": "https://accounts.acme.example",
+    "client_id": "xor-acme-notes"
+})))]
+pub struct ProviderBody {
+    /// The OIDC issuer, an `https://` URL, or an `http://localhost` one on a platform on one
+    /// machine whose operator allows it.
+    #[schema(min_length = 1, max_length = 255)]
+    pub issuer: String,
+    /// The platform's client id at that provider: printable, without whitespace.
+    #[schema(min_length = 1, max_length = 255, pattern = r"^[^\s\x00-\x1f\x7f]+$")]
+    pub client_id: String,
+}
+
+/// A project to make: its name and the identity providers it trusts to sign its people in, each set only now.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = NewProject, examples(json!({
+    "name": "acme-notes",
+    "oidc": [{"issuer": "https://accounts.acme.example", "client_id": "xor-acme-notes"}]
+})))]
 pub struct NewProjectBody {
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
-    /// The OIDC issuers the project trusts, each an `https://` URL.
+    /// The OIDC providers the project trusts, each issuer named once.
     #[schema(min_items = 1, max_items = 8)]
-    pub oidc: Vec<String>,
+    pub oidc: Vec<ProviderBody>,
 }
 
-/// A project just made, and the path of its first tenant admin's invitation, below the platform's
-/// address; the invitation is shown only now.
+/// A project just made, and the path of its first project admin's invitation, a page of the
+/// project's console below the platform's address; the invitation is shown only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Project, examples(json!({
     "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-    "invitation": "/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+    "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
 })))]
 pub struct ProjectBody {
     #[schema(format = "uuid")]
@@ -58,20 +80,22 @@ pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(create_handler))
         .routes(routes!(credential_handler))
+        .merge(providers::router())
 }
 
-fn refusal(error: &TenancyError) -> Response {
-    match error {
-        TenancyError::Unauthorized => {
-            platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential")
-        }
-        TenancyError::NotFound => platform_error(StatusCode::NOT_FOUND, "no such project"),
-        TenancyError::Invalid(reason) => platform_error(StatusCode::BAD_REQUEST, reason.clone()),
-        TenancyError::Store(_) => internal(),
-    }
+pub fn refusal(error: &TenancyError) -> Response {
+    let status = match error {
+        TenancyError::Unauthorized => StatusCode::UNAUTHORIZED,
+        TenancyError::NotFound | TenancyError::Untrusted => StatusCode::NOT_FOUND,
+        TenancyError::Invalid(_) => StatusCode::BAD_REQUEST,
+        TenancyError::SecretStored | TenancyError::OtherTicket => StatusCode::CONFLICT,
+        TenancyError::Vault(refused) => vault_status(*refused),
+        TenancyError::Store(_) => return internal(),
+    };
+    platform_error(status, error.to_string())
 }
 
-/// Makes a project for the operator, with the invitation of its first tenant admin.
+/// Makes a project for the operator, with the invitation of its first project admin.
 #[utoipa::path(
     post,
     path = "/v1/projects",
@@ -80,7 +104,7 @@ fn refusal(error: &TenancyError) -> Response {
     request_body = NewProjectBody,
     responses(
         (status = 201, description = "Made.", body = ProjectBody),
-        (status = 400, description = "The name or an identity provider is not valid.", body = PlatformError),
+        (status = 400, description = "The name or an identity provider is not valid, or the provider is at `http://localhost` and this platform does not allow local issuers.", body = PlatformError),
         (status = 401, description = "No valid operator credential.", body = PlatformError),
     ),
 )]
@@ -90,12 +114,25 @@ async fn create_handler(
     Json(body): Json<NewProjectBody>,
 ) -> Response {
     let secret = bearer(&headers).unwrap_or_default();
-    match create_project(&platform.tenancy, secret, &body.name, &body.oidc).await {
+    let providers: Vec<(String, String)> = body
+        .oidc
+        .into_iter()
+        .map(|provider| (provider.issuer, provider.client_id))
+        .collect();
+    let made = create_project(
+        &platform.tenancy,
+        secret,
+        &body.name,
+        &providers,
+        platform.issuers,
+    )
+    .await;
+    match made {
         Ok(created) => (
             StatusCode::CREATED,
             Json(ProjectBody {
                 id: created.project.to_string(),
-                invitation: invitation_path(&created.invitation_token),
+                invitation: invitation_path(&created.project, &created.invitation_token),
             }),
         )
             .into_response(),
@@ -142,13 +179,14 @@ async fn credential_handler(
 mod tests {
     use crate::http::contract::round_trips;
 
-    use super::{DeployCredentialBody, NewProjectBody, ProjectBody};
+    use super::{DeployCredentialBody, NewProjectBody, ProjectBody, ProviderBody};
 
     const OPERATION: &str = "external/operation.openapi.json";
 
     #[test]
     fn its_bodies_match_the_operation_contract() {
         round_trips::<NewProjectBody>(OPERATION, "NewProject");
+        round_trips::<ProviderBody>(OPERATION, "TrustedProvider");
         round_trips::<ProjectBody>(OPERATION, "Project");
         round_trips::<DeployCredentialBody>(OPERATION, "DeployCredential");
     }

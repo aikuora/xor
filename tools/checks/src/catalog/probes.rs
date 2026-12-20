@@ -6,7 +6,7 @@ use crate::error::CheckError;
 
 use super::database::{Database, Outcome, SUPERUSER, database_failed};
 use super::inspect::{self, RECORD_TABLES};
-use super::params::Params;
+use super::params::{Params, Record};
 use super::values::{PROBE_ID, literal, quoted};
 use super::{Finding, finding};
 
@@ -60,27 +60,46 @@ async fn plan(
         .into_iter()
         .map(|table| table.name)
         .collect();
-    let [entry, content] = RECORD_TABLES.map(|table| names.iter().any(|name| name == table));
+    let present = RECORD_TABLES.map(|table| names.iter().any(|name| name == table));
+    if present == [false, false] {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let Some(record) = params.record() else {
+        let missing = finding(
+            "record-parameters-missing",
+            "the unit keeps an action record, but its catalog.json does not give the record's parameters",
+        );
+        return Ok((Vec::new(), vec![missing]));
+    };
+    record_probes(database, &record, &params.application_role, present).await
+}
+
+/// The probes of the record tables `present` names, entries and content, and of the erasure
+/// function.
+async fn record_probes(
+    database: &Database,
+    record: &Record<'_>,
+    app: &str,
+    [entry, content]: [bool; 2],
+) -> Result<(Vec<Probe>, Vec<Finding>), CheckError> {
     let mut probes = Vec::new();
     let mut found = Vec::new();
     if entry {
-        seed_entries(database, params).await?;
-        probes.extend(entry_probes(params));
+        seed_entries(database, record).await?;
+        probes.extend(entry_probes(record, app));
     }
     if content {
-        probes.extend(content_probes(database, params).await?);
+        probes.extend(content_probes(database, app).await?);
     }
-    if entry || content {
-        match erasure_call(database, params).await? {
-            Some(probe) => probes.push(probe),
-            None => found.push(finding(
-                "erasure-function-missing",
-                format!(
-                    "the erasure function {} does not exist",
-                    params.erasure_function
-                ),
-            )),
-        }
+    match erasure_call(database, record, app).await? {
+        Some(probe) => probes.push(probe),
+        None => found.push(finding(
+            "erasure-function-missing",
+            format!(
+                "the erasure function {} does not exist",
+                record.erasure_function
+            ),
+        )),
     }
     Ok((probes, found))
 }
@@ -102,13 +121,13 @@ fn judge(probe: &Probe, outcome: Outcome) -> Option<Finding> {
     message.map(|message| finding(probe.rule, message))
 }
 
-fn entry_probes(params: &Params) -> Vec<Probe> {
-    let time = &params.entry_time_column;
-    let limit = format!("now() - {}::interval", quoted(&params.retention_period));
+fn entry_probes(record: &Record<'_>, app: &str) -> Vec<Probe> {
+    let time = record.entry_time_column;
+    let limit = format!("now() - {}::interval", quoted(record.retention_period));
     let young = format!("DELETE FROM record_entry WHERE {time} > {limit}");
     let old = format!("DELETE FROM record_entry WHERE {time} < {limit}");
     let update = format!("UPDATE record_entry SET {time} = {time}");
-    let (app, retention) = (&params.application_role, &params.retention_role);
+    let retention = record.retention_role;
     vec![
         probe(UPDATE, SUPERUSER, &update, Expected::Refusal),
         probe(
@@ -136,7 +155,7 @@ fn entry_probes(params: &Params) -> Vec<Probe> {
     ]
 }
 
-async fn content_probes(database: &Database, params: &Params) -> Result<Vec<Probe>, CheckError> {
+async fn content_probes(database: &Database, app: &str) -> Result<Vec<Probe>, CheckError> {
     let column: String = sqlx::query_scalar(
         "SELECT attname::text FROM pg_attribute WHERE attrelid = 'record_content'::regclass AND attnum > 0 AND NOT attisdropped AND attidentity = '' AND attgenerated = '' ORDER BY attnum LIMIT 1",
     )
@@ -145,7 +164,6 @@ async fn content_probes(database: &Database, params: &Params) -> Result<Vec<Prob
     .map_err(database_failed)?;
     // The name comes from the catalog, so it is quoted as an identifier.
     let quoted = format!("\"{}\"", column.replace('"', "\"\""));
-    let app = &params.application_role;
     Ok(vec![
         probe(
             "content-update-by-application",
@@ -170,7 +188,7 @@ async fn content_probes(database: &Database, params: &Params) -> Result<Vec<Prob
 
 /// One young and one expired entry, written as the superuser, which row-level security lets
 /// write anything; the triggers still run.
-async fn seed_entries(database: &Database, params: &Params) -> Result<(), CheckError> {
+async fn seed_entries(database: &Database, record: &Record<'_>) -> Result<(), CheckError> {
     let required = sqlx::query(
         "SELECT attname::text, format_type(atttypid, atttypmod) FROM pg_attribute
          WHERE attrelid = 'record_entry'::regclass AND attnum > 0 AND NOT attisdropped
@@ -186,7 +204,7 @@ async fn seed_entries(database: &Database, params: &Params) -> Result<(), CheckE
             row.try_get(0).map_err(database_failed)?,
             row.try_get(1).map_err(database_failed)?,
         );
-        if name != params.entry_time_column {
+        if name != record.entry_time_column {
             values.push(
                 literal(&type_name)
                     .ok_or_else(|| unknown_type("record_entry", &name, &type_name))?,
@@ -194,10 +212,10 @@ async fn seed_entries(database: &Database, params: &Params) -> Result<(), CheckE
             columns.push(name);
         }
     }
-    columns.push(params.entry_time_column.clone());
+    columns.push(record.entry_time_column.to_owned());
     let expired = format!(
         "now() - {}::interval - interval '1 day'",
-        quoted(&params.retention_period)
+        quoted(record.retention_period)
     );
     for when in ["now()".to_owned(), expired] {
         let statement = format!(
@@ -210,8 +228,12 @@ async fn seed_entries(database: &Database, params: &Params) -> Result<(), CheckE
     Ok(())
 }
 
-async fn erasure_call(database: &Database, params: &Params) -> Result<Option<Probe>, CheckError> {
-    let function = &params.erasure_function;
+async fn erasure_call(
+    database: &Database,
+    record: &Record<'_>,
+    app: &str,
+) -> Result<Option<Probe>, CheckError> {
+    let function = record.erasure_function;
     let arguments: Option<Vec<String>> = sqlx::query_scalar(
         "SELECT ARRAY(SELECT format_type(argument, NULL) FROM unnest(proargtypes) AS argument) FROM pg_proc WHERE proname = $1 LIMIT 1",
     )
@@ -231,7 +253,7 @@ async fn erasure_call(database: &Database, params: &Params) -> Result<Option<Pro
     let statement = format!("SELECT {function}({})", literals.join(", "));
     Ok(Some(probe(
         "erasure-function-failed",
-        &params.application_role,
+        app,
         &statement,
         Expected::Success,
     )))

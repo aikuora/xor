@@ -47,7 +47,7 @@ fn example() -> serde_json::Value {
     })
 }
 
-/// Where tools may call, and the kind of credential the tenant admin enters for it.
+/// Where tools may call, and the kind of credential the project admin enters for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Connector {
@@ -82,7 +82,7 @@ pub struct Endpoint {
     /// The path below the host, starting with `/`.
     #[schemars(length(min = 1, max = 1024))]
     pub path: String,
-    /// The builder's proposal; the tenant admin decides.
+    /// The builder's proposal; the project admin decides.
     pub effect: Effect,
     /// Each fact by its name: a value approvals show, and where it travels.
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]

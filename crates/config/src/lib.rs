@@ -41,6 +41,42 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         (self.lookup)(name).ok_or_else(|| SettingError::Missing(name.to_owned()))
     }
 
+    /// The setting `name`, or `None` when it is not set or set to nothing, as Compose sets an
+    /// optional variable no one gave.
+    pub fn optional(&self, name: &str) -> Option<String> {
+        (self.lookup)(name).filter(|value| !value.is_empty())
+    }
+
+    /// The secret in the file whose path `name` holds, without the line break that ends it, so a
+    /// secret is never in the environment itself, where any process of the container reads it.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, or the file cannot be read or holds nothing.
+    pub fn secret_file(&self, name: &str) -> Result<String, SettingError> {
+        let path = self.required(name)?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|_| invalid(name, "the path of a readable file"))?;
+        let secret = text.trim_end_matches(['\n', '\r']);
+        if secret.is_empty() {
+            return Err(invalid(name, "the path of a file holding a secret"));
+        }
+        Ok(secret.to_owned())
+    }
+
+    /// The PostgreSQL connection URL in `name`.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, or its scheme is not `postgres` or `postgresql`.
+    pub fn postgres_url(&self, name: &str) -> Result<String, SettingError> {
+        let url = self.required(name)?;
+        match url.split_once("://") {
+            Some(("postgres" | "postgresql", _)) => Ok(url),
+            _ => Err(invalid(name, "a PostgreSQL URL")),
+        }
+    }
+
     /// The address and port in `name`, or `default` when it is not set.
     ///
     /// # Errors
@@ -112,6 +148,54 @@ mod tests {
         assert_eq!(read.address("ADDRESS", DEFAULT).unwrap().port(), 9);
         let map: BTreeMap<String, String> = read.json("MAP", "a map").unwrap();
         assert_eq!(map["k"], "v");
+    }
+
+    #[test]
+    fn an_optional_setting_set_to_nothing_is_not_set() {
+        let read = settings(&[("A", "x"), ("EMPTY", "")]);
+        assert_eq!(read.optional("A").as_deref(), Some("x"));
+        assert_eq!(read.optional("EMPTY"), None);
+        assert_eq!(read.optional("UNSET"), None);
+    }
+
+    #[test]
+    fn a_secret_is_read_from_its_file_without_its_line_break() {
+        let folder = std::env::temp_dir().join(format!("config-tests-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (full, empty) = (folder.join("key"), folder.join("empty"));
+        std::fs::write(&full, "a-key\n").unwrap();
+        std::fs::write(&empty, "\n").unwrap();
+        let path = |file: &std::path::Path| file.display().to_string();
+        let missing = folder.join("missing");
+        let (full, empty, missing) = (path(&full), path(&empty), path(&missing));
+        let pairs = [
+            ("KEY", full.as_str()),
+            ("EMPTY", empty.as_str()),
+            ("MISSING", missing.as_str()),
+        ];
+        let read = settings(&pairs);
+        assert_eq!(read.secret_file("KEY").unwrap(), "a-key");
+        assert!(read.secret_file("EMPTY").is_err());
+        assert!(read.secret_file("MISSING").is_err());
+        assert_eq!(
+            read.secret_file("UNSET"),
+            Err(SettingError::Missing("UNSET".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_postgres_url_names_its_scheme() {
+        let read = settings(&[
+            ("SHORT", "postgres://db/x"),
+            ("LONG", "postgresql://db/x"),
+            ("OTHER", "mysql://db/x"),
+            ("BARE", "postgres"),
+        ]);
+        assert_eq!(read.postgres_url("SHORT").unwrap(), "postgres://db/x");
+        assert_eq!(read.postgres_url("LONG").unwrap(), "postgresql://db/x");
+        for name in ["OTHER", "BARE", "UNSET"] {
+            assert!(read.postgres_url(name).is_err(), "{name}");
+        }
     }
 
     #[test]
