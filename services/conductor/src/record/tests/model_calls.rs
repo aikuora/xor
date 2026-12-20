@@ -316,3 +316,49 @@ async fn a_model_key_revocation_is_confirmed_once_each_call_through_it_has_its_o
     );
     assert_eq!(platform.usage().await, Vec::new());
 }
+
+/// The usage rows `project` sees as the application role, under row-level security, as the
+/// project each names.
+async fn usage_seen_by(
+    platform: &crate::identity::tests::Platformed,
+    project: &str,
+) -> Vec<String> {
+    let mut transaction = platform.database.app.begin().await.unwrap();
+    sqlx::query("SELECT set_config('xor.project_id', $1, true)")
+        .bind(project)
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    let seen = sqlx::query_scalar("SELECT project_id::text FROM usage ORDER BY kind")
+        .fetch_all(&mut *transaction)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    seen
+}
+
+#[tokio::test]
+async fn usage_is_counted_only_for_the_project_whose_call_it_was_in_postgres() {
+    let (platform, _, _) = modelled().await;
+    let own = platform.project.clone();
+    let (other, _) =
+        crate::identity::tests::project(&platform.router, &platform.operator, "acme-other").await;
+    let entry = platform.recorded_model_call().await;
+    let usage = json!({"input_tokens": 120, "output_tokens": 30});
+    let elsewhere = platform.outcome(entry, &answered(&other, &usage)).await;
+    assert_eq!(elsewhere.status, 404);
+    assert_eq!(platform.usage().await, Vec::new());
+    assert_eq!(usage_seen_by(&platform, &other).await, Vec::<String>::new());
+    let answered_here = platform.outcome(entry, &answered(&own, &usage)).await;
+    assert_eq!(answered_here.status, 201);
+    assert_eq!(
+        usage_seen_by(&platform, &own).await,
+        [own.clone(), own.clone()]
+    );
+    assert_eq!(usage_seen_by(&platform, &other).await, Vec::<String>::new());
+    let everywhere: Vec<String> = sqlx::query_scalar("SELECT project_id::text FROM usage")
+        .fetch_all(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(everywhere, [own.clone(), own]);
+}
