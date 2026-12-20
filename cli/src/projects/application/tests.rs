@@ -128,6 +128,7 @@ impl Sealer for FakeSealer {
             format: 1,
             key: sealing.key.clone(),
             ticket: sealing.ticket.clone(),
+            kind: None,
             enc: "enc".to_owned(),
             ciphertext: format!("{}:{info}", secret.expose().len()),
         })
@@ -215,8 +216,9 @@ async fn each_secret_is_sealed_for_its_provider_and_stored_in_order() {
     create(&ports, &session(), &project, Path::new("xor"))
         .await
         .unwrap();
-    let info =
-        |issuer| String::from_utf8(sealed_info(ID, Purpose::OidcClient, issuer, TICKET)).unwrap();
+    let info = |issuer| {
+        String::from_utf8(sealed_info(ID, Purpose::OidcClient, issuer, None, TICKET)).unwrap()
+    };
     assert_eq!(
         journal.into_inner(),
         [

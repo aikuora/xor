@@ -1,6 +1,8 @@
 //! Sealed credentials and spent tickets in PostgreSQL, each inside its project's row-level
-//! security. Only sealed bytes are kept; a ticket stays spent after its credential is deleted.
+//! security. Only sealed bytes are kept, with the model provider's kind a model key names; a ticket
+//! stays spent after its credential is deleted.
 
+use protocol::ProviderKind;
 use sqlx::PgPool;
 
 use crate::database::{StoreError, in_project};
@@ -18,6 +20,11 @@ impl PgSealed {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// The kind a stored row names; the table's check keeps any other out.
+fn stored_kind(text: &str) -> Result<ProviderKind, StoreError> {
+    ProviderKind::parse(text).ok_or_else(|| StoreError::Unknown(format!("kind {text:?}")))
 }
 
 impl SealedStore for PgSealed {
@@ -58,12 +65,14 @@ impl SealedStore for PgSealed {
                 .execute(&mut *transaction)
                 .await?;
         sqlx::query(
-            "INSERT INTO sealed_credential (project_id, purpose, name, key_id, ticket, enc, ciphertext)
-             VALUES ($1::uuid, $2, $3, $4::uuid, $5::uuid, $6, $7)",
+            "INSERT INTO sealed_credential
+                 (project_id, purpose, name, kind, key_id, ticket, enc, ciphertext)
+             VALUES ($1::uuid, $2, $3, $4, $5::uuid, $6::uuid, $7, $8)",
         )
         .bind(project.as_str())
         .bind(entry.purpose().as_str())
         .bind(entry.name())
+        .bind(envelope.kind.map(ProviderKind::as_str))
         .bind(&envelope.key)
         .bind(&envelope.ticket)
         .bind(&envelope.enc)
@@ -84,20 +93,25 @@ impl SealedStore for PgSealed {
         entry: &Entry,
     ) -> Result<Option<Envelope>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        let row = sqlx::query_as::<_, (String, String, Vec<u8>, Vec<u8>)>(
-            "SELECT key_id::text, ticket::text, enc, ciphertext FROM sealed_credential
+        let row = sqlx::query_as::<_, (String, String, Option<String>, Vec<u8>, Vec<u8>)>(
+            "SELECT key_id::text, ticket::text, kind, enc, ciphertext FROM sealed_credential
              WHERE purpose = $1 AND name = $2",
         )
         .bind(entry.purpose().as_str())
         .bind(entry.name())
         .fetch_optional(&mut *transaction)
         .await?;
-        Ok(row.map(|(key, ticket, enc, ciphertext)| Envelope {
-            key,
-            ticket,
-            enc,
-            ciphertext,
-        }))
+        row.map(|(key, ticket, kind, enc, ciphertext)| {
+            let kind = kind.as_deref().map(stored_kind).transpose()?;
+            Ok(Envelope {
+                key,
+                ticket,
+                kind,
+                enc,
+                ciphertext,
+            })
+        })
+        .transpose()
     }
 
     async fn delete(&self, project: &ProjectId, entry: &Entry) -> Result<bool, StoreError> {

@@ -1,12 +1,14 @@
 //! A credential, which never shows itself where it could be logged or printed; the entry a sealed
-//! credential fills in its project; and the checks a sealed credential passes before vault tries
-//! to open it.
+//! credential fills in its project, and what `egress` asks of one; and the checks a sealed
+//! credential passes before vault tries to open it.
 
 use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use protocol::{ISSUER_MAX_CHARS, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, Sealed, sealed_info};
+use protocol::{
+    ISSUER_MAX_CHARS, ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, Sealed, sealed_info,
+};
 
 use crate::ids::{ProjectId, lowercase_uuid};
 
@@ -15,7 +17,8 @@ const ENC_BYTES: usize = 32;
 /// The shortest ciphertext: AES-128-GCM's 16-byte tag and one byte.
 const CIPHERTEXT_MIN_BYTES: usize = 17;
 
-/// A secret that opens a connector's external system, or an OIDC client's secret.
+/// A secret that opens a connector's external system, an OIDC client's secret, or a model
+/// provider's key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credential(String);
 
@@ -42,8 +45,9 @@ impl fmt::Debug for Credential {
     }
 }
 
-/// What a credential is for, and its name within its project: a connector's name, or an OIDC
-/// provider's issuer.
+/// What a credential is for, and its name within its project: a connector's name, an OIDC
+/// provider's issuer, or a declared model provider's name. An entry holds one credential, so a
+/// model key replaces the one stored under its name whatever kind that one was sealed for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     purpose: Purpose,
@@ -71,6 +75,37 @@ impl Entry {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Whether a credential sealed for `kind` may fill this entry: a model key names its provider's
+    /// kind, and nothing else names one.
+    fn takes(&self, kind: Option<ProviderKind>) -> bool {
+        kind.is_some() == (self.purpose == Purpose::Model)
+    }
+}
+
+/// What `egress` asks to open: an entry, and for a model key the kind of the provider it must have
+/// been sealed for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    entry: Entry,
+    kind: Option<ProviderKind>,
+}
+
+impl Wanted {
+    /// `None` when a model key's kind is missing, or another purpose names one.
+    pub fn new(entry: Entry, kind: Option<ProviderKind>) -> Option<Self> {
+        entry.takes(kind).then_some(Self { entry, kind })
+    }
+
+    pub fn entry(&self) -> &Entry {
+        &self.entry
+    }
+
+    /// Whether `envelope` was stored for the kind asked: a model key kept for another kind under
+    /// the same name is not this one.
+    pub fn fits(&self, envelope: &Envelope) -> bool {
+        envelope.kind == self.kind
+    }
 }
 
 /// Why a body is not a sealed credential vault may try to open.
@@ -91,6 +126,8 @@ pub struct Envelope {
     pub key: String,
     /// Its one-use ticket, in lowercase.
     pub ticket: String,
+    /// The model provider's kind a model key is sealed for; `None` for any other credential.
+    pub kind: Option<ProviderKind>,
     pub enc: Vec<u8>,
     pub ciphertext: Vec<u8>,
 }
@@ -121,6 +158,7 @@ impl Envelope {
         Ok(Self {
             key: uuid(&sealed.key, "key")?,
             ticket: uuid(&sealed.ticket, "ticket")?,
+            kind: sealed.kind,
             enc: bytes(&sealed.enc, "enc", ENC_BYTES, ENC_BYTES)?,
             ciphertext: bytes(
                 &sealed.ciphertext,
@@ -131,9 +169,25 @@ impl Envelope {
         })
     }
 
-    /// The `info` these bytes open with only if they were sealed as `entry` of `project`.
+    /// Refuses a model key that names no kind, and any other credential that names one.
+    pub fn bound_to(&self, entry: &Entry) -> Result<(), NotSealed> {
+        if entry.takes(self.kind) {
+            Ok(())
+        } else {
+            Err(NotSealed::Invalid("kind"))
+        }
+    }
+
+    /// The `info` these bytes open with only if they were sealed as `entry` of `project`, for the
+    /// kind they name.
     pub fn info(&self, project: &ProjectId, entry: &Entry) -> Vec<u8> {
-        sealed_info(project.as_str(), entry.purpose, &entry.name, &self.ticket)
+        sealed_info(
+            project.as_str(),
+            entry.purpose,
+            &entry.name,
+            self.kind,
+            &self.ticket,
+        )
     }
 }
 

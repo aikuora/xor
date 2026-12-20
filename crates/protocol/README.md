@@ -19,7 +19,8 @@ flowchart LR
 examples included, and reads only that schema's fields, refusing any other; checking what the
 values mean is the receiving unit's job. The one check it shares is `is_uuid`,
 since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
-`Recorded`, `CredentialRequest`, `Credential`, `ProjectKey`, `Work`, `RunResult`, the outbound
+`Recorded`, `CredentialRequest`, `ModelProvider` with `PROVIDER_NAME_MAX_CHARS`, `Credential`,
+`ProjectKey`, `Work`, `RunResult`, the outbound
 requests' `OidcProviderRequest`, `OidcProvider`, `OidcTokenRequest` and `OidcToken` with their
 limits, `is_uuid`, and `one_of`, the schema of a string with a closed set of values.
 
@@ -28,13 +29,15 @@ response as it answered them; their own fields are the provider's, so `protocol`
 each is an object. `OidcTokenRequest` and `OidcToken` never derive `Debug`, so a code, a verifier or
 a token cannot be printed.
 
-`Sealed` is the sealed credential format, `{format, key, ticket, enc, ciphertext}` with its bytes
-in unpadded base64url, of at most `SEALED_MAX_BYTES`; its schema is a published JSON Schema
+`Sealed` is the sealed credential format, `{format, key, ticket, kind, enc, ciphertext}` with its
+bytes in unpadded base64url, of at most `SEALED_MAX_BYTES`, where `kind` is present only on a model
+key; its schema is a published JSON Schema
 generated with schemars, which the credential and operation documents point to
 (`SEALED_SCHEMA_REF`); `cli` writes it when it seals an OIDC client secret.
 `sealed_info` gives the HPKE `info` a credential is sealed and opened with: the canonical JSON of
-`{format, name, project, purpose, ticket}`, keys sorted, without whitespace. The AAD is empty.
-`Purpose` names what a sealed credential is for: `connector` or `oidc-client`.
+`{format, kind, name, project, purpose, ticket}`, keys sorted, without whitespace, `kind` only for
+a model key. The AAD is empty. `Purpose` names what a sealed credential is for: `connector`,
+`oidc-client` or `model`; `ProviderKind` names a model provider's API, `anthropic` or `openai`.
 
 ## Contracts
 

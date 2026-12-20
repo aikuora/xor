@@ -13,13 +13,16 @@ mod sealed;
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
 };
-pub use credentials::{Credential, CredentialRequest, ISSUER_MAX_CHARS, ProjectKey};
+pub use credentials::{
+    Credential, CredentialRequest, ISSUER_MAX_CHARS, ModelProvider, PROVIDER_NAME_MAX_CHARS,
+    ProjectKey,
+};
 pub use oidc::{
     CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
     OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS, VERIFIER_MIN_CHARS,
 };
 pub use sealed::{
-    Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
+    ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -194,6 +197,7 @@ mod tests {
         declares_its_examples::<Error>();
         declares_its_examples::<Recorded>();
         declares_its_examples::<CredentialRequest>();
+        declares_its_examples::<ModelProvider>();
         declares_its_examples::<Credential>();
         declares_its_examples::<ProjectKey>();
         declares_its_examples::<Work>();
@@ -230,6 +234,10 @@ mod tests {
             .iter()
             .find_map(|variant| variant["properties"]["issuer"]["maxLength"].as_u64());
         assert_eq!(issuer, as_u64(ISSUER_MAX_CHARS));
+        assert_eq!(
+            limit(ModelProvider::schema(), "name"),
+            as_u64(PROVIDER_NAME_MAX_CHARS)
+        );
         assert_eq!(
             limit(OidcProviderRequest::schema(), "issuer"),
             as_u64(ISSUER_MAX_CHARS)
@@ -272,9 +280,33 @@ mod tests {
             serde_json::from_value(connector.clone()).unwrap(),
             CredentialRequest::Connector { .. }
         ));
+        let model = serde_json::json!({
+            "purpose": "model",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "provider": {"name": "main", "kind": "openai"}
+        });
+        assert_eq!(
+            serde_json::from_value::<CredentialRequest>(model.clone()).unwrap(),
+            CredentialRequest::Model {
+                project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
+                provider: ModelProvider {
+                    name: "main".to_owned(),
+                    kind: ProviderKind::Openai
+                }
+            }
+        );
+        let mut azure = model.clone();
+        azure["provider"]["kind"] = "azure".into();
+        let mut kindless = model.clone();
+        kindless["provider"].as_object_mut().unwrap().remove("kind");
+        let mut provider_surprise = model;
+        provider_surprise["provider"]["endpoint"] = "https://elsewhere.example".into();
         for refused in [
             serde_json::json!({"request": request_example()}),
             serde_json::json!({"purpose": "model", "request": request_example()}),
+            azure,
+            kindless,
+            provider_surprise,
             serde_json::json!({"purpose": "oidc-client", "request": request_example()}),
             {
                 let mut surprise = connector;
@@ -299,6 +331,7 @@ mod tests {
         round_trip::<Recorded>("internal/record.openapi.json", "Recorded").unwrap();
         let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
+        round_trip::<ModelProvider>(credential, "ModelProvider").unwrap();
         round_trip::<Credential>(credential, "Credential").unwrap();
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
