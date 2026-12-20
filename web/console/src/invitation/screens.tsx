@@ -95,7 +95,7 @@ function SignInButtons({
           The sign-in couldn’t start: {failed}
         </Text>
       ) : null}
-      <p className="m-0 text-center text-meta leading-[1.5] text-balance text-muted">{note}</p>
+      <p className="m-0 text-center text-meta leading-normal text-balance text-muted">{note}</p>
     </div>
   );
 }
@@ -104,7 +104,7 @@ function Pair(): ReactElement {
   return (
     <div className="flex items-center gap-ui-3">
       <GateTile size="lg" />
-      <span className="h-px w-8 bg-rule-strong" />
+      <span className="h-px w-ui-6 bg-rule-strong" />
       <Tile.Root size="lg">
         <ShieldCheckGlyph />
       </Tile.Root>
@@ -162,7 +162,7 @@ export function InvitationPage({
         invitation={token}
         note="This invitation works once, for one person."
       />
-      <p className="m-0 text-meta leading-[1.6] text-subtle">
+      <p className="m-0 text-meta leading-relaxed text-subtle">
         Signing in makes you an admin of this project only. Other projects have their own admins,
         and the project’s developers can’t take this role from you.
       </p>

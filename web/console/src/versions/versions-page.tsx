@@ -86,7 +86,7 @@ function VersionRow({
         <LayersGlyph />
       </Tile.Root>
       <div className="flex min-w-0 flex-1 flex-col gap-ui-2">
-        <div className="flex flex-wrap items-center gap-x-ui-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-ui-3 gap-y-ui-1">
           <span className="text-nav font-(weight:--ui-weight-medium) text-ink">
             Version {version.version}
           </span>
@@ -101,11 +101,11 @@ function VersionRow({
           </Text>
         ) : null}
         {version.changes.length > 0 ? (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-ui-1">
             <span className="text-meta text-muted">
               {capitalized(counted(version.changes.length, "change"))} for a project admin
             </span>
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-ui-5 font-code text-meta text-muted">
+            <ul className="m-0 flex list-disc flex-col gap-ui-1 pl-ui-5 font-code text-meta text-muted">
               {version.changes.map((change) => (
                 <li key={changeWords(change)}>{changeWords(change)}</li>
               ))}

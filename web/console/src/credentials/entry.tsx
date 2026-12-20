@@ -124,7 +124,7 @@ function KeyForm({
           autoComplete="off"
           spellCheck={false}
           required
-          className="font-code tracking-[0.12em]"
+          className="font-code tracking-widest"
         />
         <Field.Description>
           It is sealed the moment you save it. Nothing in this browser keeps it.

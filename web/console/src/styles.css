@@ -1,5 +1,8 @@
 /* console's look: Tailwind's utilities for its layout, with `@aikuora/ui`'s theme mapped into them,
-   the package's components and Aikuora's theme. Every look comes from the package. */
+   the package's components and Aikuora's theme. Every color, type size, weight, space, radius and
+   shadow comes from the package's tokens; what it has no token for (a page's or a column's width,
+   a line's height, a mark's size, a letter spacing) takes Tailwind's own scale, never a value
+   written by hand. */
 @import "tailwindcss" source(none);
 @import "@aikuora/ui/theme.css";
 @import "@aikuora/ui/styles.css";

@@ -78,9 +78,7 @@ export function ConfirmItsYou({
         size="sm"
         className="items-center gap-ui-4 px-ui-5 pt-ui-6 pb-ui-5 text-center"
       >
-        <Tile.Root size="lg">
-          <span className="font-ui font-semibold">{provider.charAt(0).toUpperCase()}</span>
-        </Tile.Root>
+        <Tile.Root size="lg">{provider.charAt(0).toUpperCase()}</Tile.Root>
         <div className="flex flex-col gap-ui-2">
           <Dialog.Title size="lg">Confirm it’s you</Dialog.Title>
           <Dialog.Description>
@@ -100,7 +98,7 @@ export function ConfirmItsYou({
             It couldn’t start: {state.failed}
           </Text>
         ) : null}
-        <p className="m-0 text-[12px] leading-snug text-subtle">
+        <p className="m-0 text-meta leading-snug text-subtle">
           {provider} asks for your password even if you are signed in. Act within 5 minutes of
           signing in.
         </p>

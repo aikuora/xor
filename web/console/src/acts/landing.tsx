@@ -61,7 +61,7 @@ function Performs({ act }: { act: Performing }): ReactElement {
     <Focus context={<span>{project.name}</span>} back={{ label: "Back", ...back }}>
       {failed === null ? (
         <>
-          <SpinnerGlyph className="size-8 animate-spin text-muted" />
+          <SpinnerGlyph className="size-ui-6 animate-spin text-muted" />
           <Heading>{DOING[act.kind]}…</Heading>
         </>
       ) : (

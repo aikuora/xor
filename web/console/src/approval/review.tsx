@@ -84,7 +84,7 @@ function SystemReview({
       ))}
       {system.actions.length > 0 ? (
         <Part label="What stays the same">
-          <div className="flex items-center gap-ui-3 rounded-ui-md px-ui-4 py-ui-3 shadow-[inset_0_0_0_1px_var(--ui-rule)]">
+          <div className="flex items-center gap-ui-3 rounded-ui-md px-ui-4 py-ui-3 inset-ring inset-ring-rule">
             <Status.Mark status="success" />
             <Text size="nav" tone="muted">
               {listWords(system.actions.map((action) => action.tool))}, already approved in{" "}

@@ -44,9 +44,7 @@ export function Focus({
         </FocusLayout.Context>
         {end ? <FocusLayout.End>{end}</FocusLayout.End> : null}
       </FocusLayout.Header>
-      <FocusLayout.Body className={narrow ? "max-w-[560px]" : undefined}>
-        {children}
-      </FocusLayout.Body>
+      <FocusLayout.Body className={narrow ? "max-w-xl" : undefined}>{children}</FocusLayout.Body>
       {decision ? (
         <FocusLayout.Footer>
           {note ? <FocusLayout.Note>{note}</FocusLayout.Note> : null}

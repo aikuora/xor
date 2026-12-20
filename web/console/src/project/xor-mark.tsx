@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 const plate = (y: number): string => `M12 ${y} L21 ${y + 4.5} L12 ${y + 9} L3 ${y + 4.5} Z`;
 
 export function XorMark({
-  className = "size-6",
+  className = "size-ui-5",
   title,
 }: {
   className?: string;

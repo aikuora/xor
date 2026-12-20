@@ -28,7 +28,7 @@ export function RevokeKeyDialog({
       <Dialog.Description>
         {project.name}’s AI stops reaching {connector}, for everyone, right away.
       </Dialog.Description>
-      <ul className="m-0 flex list-disc flex-col gap-ui-3 pl-ui-5 text-nav leading-[1.5] text-muted">
+      <ul className="m-0 flex list-disc flex-col gap-ui-3 pl-ui-5 text-nav leading-normal text-muted">
         {consequences.map((line) => (
           <li key={line}>{line}</li>
         ))}

@@ -39,8 +39,8 @@ function PersonMenu(): ReactElement {
           <PersonGlyph />
         </Tile.Root>
       </Menu.Trigger>
-      <Menu.Popup align="end" className="w-[260px]">
-        <div className="flex flex-col gap-1 px-ui-3 pt-ui-2 pb-ui-2">
+      <Menu.Popup align="end" className="w-3xs">
+        <div className="flex flex-col gap-ui-1 px-ui-3 pt-ui-2 pb-ui-2">
           <span className="text-nav text-ink">You</span>
           <span className="text-meta text-muted">
             Project admin of {project.name} · signed in with {providerName(project.person.issuer)}
@@ -109,7 +109,7 @@ export function Shell({
         </AppBar.Tools>
       </AppBar.Root>
       <Inbox open={inbox} onOpenChange={setInbox} />
-      <main className="mx-auto box-border flex w-full max-w-[1200px] flex-col gap-ui-6 px-ui-4 pt-ui-6 pb-ui-9 md:px-ui-6 md:pt-ui-7">
+      <main className="mx-auto box-border flex w-full max-w-6xl flex-col gap-ui-6 px-ui-4 pt-ui-6 pb-ui-9 md:px-ui-6 md:pt-ui-7">
         {children}
       </main>
     </div>

@@ -106,10 +106,10 @@ function VersionLine(): ReactElement {
   const { project } = useProject();
   const words = versionWords(project);
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-ui-1">
       <span className="text-nav text-ink">{words.title}</span>
       {words.waits ? (
-        <Status.Root status="waiting" className="mt-1">
+        <Status.Root status="waiting" className="mt-ui-1">
           {words.detail}
         </Status.Root>
       ) : (

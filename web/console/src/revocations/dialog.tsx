@@ -23,7 +23,7 @@ export function RevokeDialog({
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <Dialog.Popup ref={popup} initialFocus={popup} className="gap-ui-4">
         <div className="flex items-center gap-ui-3">
-          <span className="grid size-10 place-items-center rounded-full bg-surface-3 text-status-bad-ink">
+          <span className="grid size-10 place-items-center rounded-ui-pill bg-surface-3 text-status-bad-ink">
             <BanGlyph />
           </span>
           <Dialog.Title size="lg">{title}</Dialog.Title>

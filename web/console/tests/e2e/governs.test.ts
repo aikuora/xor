@@ -5,8 +5,9 @@
 // invitation, approves the version's changes, enters the notes API's key sealed in the browser and
 // revokes it, while the platform API makes the calls; then signs out, and signs in again after
 // signing out and after the session expired. It fails on any content-security-policy violation,
-// and, after the flow, searches every log and both databases for the key it entered: one the notes
-// API accepts that never enters vault's configuration, so a call that carried it used the sealed one.
+// and, after the flow, searches every log and both databases for the key it entered, raw and in
+// each encoding an echo could carry it in: one the notes API accepts that never enters vault's
+// configuration, so a call that carried it used the sealed one.
 // `moon run repo:e2e` runs it; it needs Docker, Chromium and the system's keychain.
 import { join } from "node:path";
 
@@ -283,9 +284,39 @@ async function expired(run: Run, admin: Person): Promise<void> {
   await inConsole(run, admin.page);
 }
 
-/** Criteria 3 and 5: the key in no log of any unit, no row of either database and no answer, no
- * token in any answer, and no policy violation anywhere. */
+/** The key in each form attack 10 of `security/credentials.md` lists for an echo, by name: raw,
+ * base64 standard and URL-safe, each with and without padding, percent-encoded and form-encoded
+ * (`application/x-www-form-urlencoded`, a space as `+`); a form the same as one before it is left out. */
+function formsOf(key: string): ReadonlyMap<string, string> {
+  const base64 = Buffer.from(key).toString("base64");
+  const url = Buffer.from(key).toString("base64url");
+  const forms: [string, string][] = [
+    ["raw", key],
+    ["base64", base64],
+    ["unpadded base64", base64.replace(/=+$/, "")],
+    ["URL-safe base64", url.padEnd(Math.ceil(url.length / 4) * 4, "=")],
+    ["unpadded URL-safe base64", url],
+    ["percent-encoded", encodeURIComponent(key)],
+    ["form-encoded", new URLSearchParams({ key }).toString().slice("key=".length)],
+  ];
+  const kept = new Map<string, string>();
+  for (const [name, form] of forms) {
+    if (![...kept.values()].includes(form)) kept.set(name, form);
+  }
+  return kept;
+}
+
+/** The names of the forms of the key any of `texts` holds. */
+function echoed(forms: ReadonlyMap<string, string>, ...texts: string[]): string[] {
+  return [...forms]
+    .filter(([, form]) => texts.some((text) => text.includes(form)))
+    .map(([name]) => name);
+}
+
+/** Criteria 3 and 5: the key, in none of its forms, in no log of any unit, no row of either
+ * database and no answer, no token in any answer, and no policy violation anywhere. */
 async function searched(run: Run): Promise<void> {
+  const forms = formsOf(run.key);
   const found: string[] = [];
   const logs = await run.stack.logs();
   const units = ["conductor", "vault", "egress", "sandbox"].map(
@@ -293,16 +324,17 @@ async function searched(run: Run): Promise<void> {
   );
   expect([...logs.keys()]).toEqual(expect.arrayContaining(units));
   for (const [name, log] of logs) {
-    if (log.includes(run.key)) found.push(`the log of ${name}`);
+    for (const form of echoed(forms, log)) found.push(`the key ${form} in the log of ${name}`);
   }
   for (const database of ["postgres", "vault"]) {
     const rows = await run.stack.dump(database);
     expect(rows).toContain(run.api.project);
-    if (rows.includes(run.key)) found.push(`the database ${database}`);
+    for (const form of echoed(forms, rows))
+      found.push(`the key ${form} in the database ${database}`);
   }
   const answers = [...(await run.watch.platformAnswers()), ...run.api.answers];
-  if (answers.some((answer) => answer.includes(run.key)))
-    found.push("an answer of the platform API");
+  for (const form of echoed(forms, ...answers))
+    found.push(`the key ${form} in an answer of the platform API`);
   expect(found).toEqual([]);
   expect(answers.filter((answer) => TOKEN.test(answer))).toEqual([]);
   expect(run.watch.violations).toEqual([]);

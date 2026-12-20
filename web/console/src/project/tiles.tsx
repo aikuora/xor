@@ -19,7 +19,7 @@ export function SystemTile({
 }): ReactElement {
   return (
     <Tile.Root size={size} status={status}>
-      <span className="font-ui font-semibold uppercase">{name.charAt(0)}</span>
+      <span className="uppercase">{name.charAt(0)}</span>
     </Tile.Root>
   );
 }
@@ -35,7 +35,7 @@ export function AppTile({ size }: { size?: Size }): ReactElement {
 export function GateTile({ size }: { size?: Size }): ReactElement {
   return (
     <Tile.Root size={size}>
-      <XorMark className={size === "lg" || size === "xl" ? "size-7" : "size-5"} />
+      <XorMark />
     </Tile.Root>
   );
 }

@@ -7,6 +7,7 @@ import {
   Menu,
   MoreGlyph,
   Notice,
+  PageHeader,
   Panel,
   Status,
   Text,
@@ -39,7 +40,7 @@ function ApprovedAction({
   return (
     <div className="flex flex-col gap-ui-4 border-0 border-b border-solid border-rule pb-ui-5 last:border-b-0 last:pb-0">
       <div className="flex items-start gap-ui-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-ui-1">
           <span className="text-title font-(weight:--ui-weight-medium) text-ink">
             {action.tool}
           </span>
@@ -87,12 +88,12 @@ function ApprovedAction({
 function WaitingAction({ action }: { action: Action }): ReactElement {
   const { project } = useProject();
   return (
-    <div className="flex items-center gap-ui-3 rounded-ui-md px-ui-4 py-ui-3 shadow-[inset_0_0_0_1px_var(--ui-rule)]">
+    <div className="flex items-center gap-ui-3 rounded-ui-md px-ui-4 py-ui-3 inset-ring inset-ring-rule">
       <Status.Mark status="waiting" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-ui-1">
         <span className="text-nav font-(weight:--ui-weight-medium) text-ink">{action.tool}</span>
         <span className="text-meta text-status-wait-ink">
-          New in version {project.waiting?.version} · waits for you
+          Waits for you in version {project.waiting?.version}
         </span>
       </div>
       <Button.Root
@@ -163,21 +164,19 @@ export function SystemPage({ connector }: { connector: string }): ReactElement {
         </Breadcrumbs.Root>
         <div className="flex flex-col gap-ui-4 sm:flex-row sm:items-center">
           <SystemTile name={system.name} size="xl" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h1 className="m-0 text-[30px] leading-[1.1] font-(weight:--ui-weight-display) tracking-(--ui-tracking-heading) text-ink md:text-[34px]">
-              {system.name}
-            </h1>
-            <p className="m-0 text-body text-muted">{leadOf(project.name, system)}</p>
-          </div>
+          <PageHeader.Root className="min-w-0 flex-1">
+            <PageHeader.Title>{system.name}</PageHeader.Title>
+            <PageHeader.Lead>{leadOf(project.name, system)}</PageHeader.Lead>
+          </PageHeader.Root>
           <Status.Root status={state.status}>{state.label}</Status.Root>
         </div>
       </div>
       <RevokedActions connector={system.name} />
-      <div className="grid grid-cols-1 gap-ui-5 lg:grid-cols-[1.5fr_1fr]">
-        <div className="flex min-w-0 flex-col gap-ui-5 max-lg:order-2">
+      <div className="grid grid-cols-1 gap-ui-5 lg:grid-cols-5">
+        <div className="flex min-w-0 flex-col gap-ui-5 max-lg:order-2 lg:col-span-3">
           <Actions system={system} />
         </div>
-        <div className="flex min-w-0 flex-col gap-ui-5 max-lg:order-1">
+        <div className="flex min-w-0 flex-col gap-ui-5 max-lg:order-1 lg:col-span-2">
           <KeyPanel system={system} />
         </div>
       </div>
