@@ -4,6 +4,7 @@
 with the models and model providers they run on, and the build that bundles them into the one
 module the platform compiles. It serves flow 2, deploying a
 project; what each version holds is the project format, `contracts/external/project.schema.json`.
+Its `@aikuora/xor/client` is what the builder's app talks to the project's agents with.
 
 ```ts
 import { agent, connector, model, project, provider, tool } from "@aikuora/xor";
@@ -46,6 +47,24 @@ The project's `package.json` names that file as its `main`, and its `vite.config
 types and `zod/mini`'s `toJSONSchema`, and its build uses Vite 8's Rolldown options, so any Vite 8 from 8.4.2 on builds it. Node 22.12 or
 later runs it: Vite 8's range without Node 20, past its end of life.
 
+The app opens a session with an agent, sends it a message and reads the answer as the model
+writes it:
+
+```ts
+import { client } from "@aikuora/xor/client";
+
+const xor = client({ platform: "https://xor.acme.example", project: "<the project's id>" });
+const session = await xor.sessions.open("assistant");
+const sent = await xor.send(session, "Add a note that says hello.");
+for await (const streamed of xor.stream(session)) {
+  if (streamed.type === "text") {
+    console.log(streamed.piece.session_step, streamed.piece.text);
+  } else if (streamed.event.event.type === "turn_ended" && streamed.event.seq > sent.seq) {
+    break;
+  }
+}
+```
+
 ## How it works
 
 ```mermaid
@@ -54,9 +73,14 @@ flowchart LR
   build["@aikuora/xor/vite: one bundle, .xor/build/project.js"]
   runtime["@aikuora/xor/runtime: manifest and run"]
   wit["xor:tool/connector@0.2.0: call"]
+  app["the builder's app"]
+  client["@aikuora/xor/client: open, send, stream"]
+  sessions["the platform API's session routes"]
   code --> build
   build -- "serves the default export through" --> runtime
   runtime -- "a listed endpoint's call" --> wit
+  app --> client
+  client -- "fetch and server-sent events" --> sessions
 ```
 
 **connector** declares a host, the kind of credential the project admin enters, and each endpoint's
@@ -91,21 +115,47 @@ its value at build, and fails on any other read of `process.env`, naming the var
 so nothing else of the builder's machine reaches the platform. Dependencies are not checked: what
 they read stays a read, which finds no `process` in the component.
 
+**client** talks to the platform API's session routes with `fetch` and the web's streams only, so
+it runs in Node, Deno, a worker or a browser (in a secure context, which `crypto.randomUUID`
+needs), and sends no credential: sessions take no identity
+yet. `client({ platform, project })` checks the project's id is a UUID. `sessions.open(agent)`
+opens a session with an agent of the project's newest version and answers its id. `send(session,
+text, id?)` sends a message by an id it makes, a UUID, unless the app passes one, and answers `{id,
+seq}`: sending again with that id, as after a connection lost before its answer, gets the same
+sequence and never a second turn, while a new message during a turn is refused with `TurnUnderWay`
+(409). Any other refusal is a `PlatformError` with its status and the platform's own words, and an
+answer outside the contract, or over 1 MiB, an `UnexpectedAnswer`. `stream(session, after?, {
+signal }?)` is an async iterator over the session's stream from after the event `after`: each live
+piece of text (`type: "text"`, with the session step whose attempt wrote it) and each durable event
+(`type: "event"`, `{seq, turn, at, event}`). When the connection drops or the platform ends it, it
+connects again after 1 second (`reconnectMs`), doubling up to 30 seconds while it fails, with
+`Last-Event-ID` set to the last event it gave, and never gives an event at or before that one
+again; a refusal on reconnecting other than 408 or 429, such as a session gone, ends it. Pieces
+are not stored, so a reconnection may miss some; the durable `answer` holds the whole
+text. When an `attempt_dropped` event names a session step, the app drops the pieces it showed for
+that step. Leaving the loop, or aborting `signal`, closes the connection.
+
 The types of the project format and of the tool interface are generated from
-`contracts/external/project.schema.json` (json-schema-to-typescript) and `tool.wit` (jco) by `pnpm
-run generate`, which `pnpm run build` runs before compiling to `dist/`.
+`contracts/external/project.schema.json` (json-schema-to-typescript) and `tool.wit` (jco), and the
+session client's types and requests from the session routes of
+`contracts/external/platform.openapi.json` (orval, `orval.config.ts`), by `pnpm run generate`,
+which `pnpm run build` runs before compiling to `dist/`.
 
 ## Contracts
 
-It writes the project format, `contracts/external/project.schema.json`, and imports the tool
-interface, `contracts/external/tool.wit`; both are owned by `conductor` and `sandbox`.
+It writes the project format, `contracts/external/project.schema.json`, imports the tool
+interface, `contracts/external/tool.wit`, and reads the platform API's session routes,
+`contracts/external/platform.openapi.json`; they are owned by `conductor` and `sandbox`.
 
 ## Tests
 
 `moon run repo:sdk-test` runs Vitest on the manifest (the project format's own example), agents
 (models and providers found once through them, tools' inputs as JSON Schema, two declarations with
 one name, an agent offering a tool the project does not list), dispatch (input checks, endpoints a
-tool does not list, a call's failure), the environment check, and a real build of the fixture
-projects in `test/fixtures`. `moon run repo:typecheck` checks that calls to an endpoint a tool does
+tool does not list, a call's failure), the environment check, a real build of the fixture projects
+in `test/fixtures`, and the session client against a stand-in platform (opening, a message sent
+again with its id, pieces then the whole answer, a reconnection after `Last-Event-ID` with no event
+repeated or missed, `TurnUnderWay` on 409, `attempt_dropped`, a refused or aborted stream, and no
+Node-only API in its code). `moon run repo:typecheck` checks that calls to an endpoint a tool does
 not list, and references to a provider, model or tool by name or to the wrong kind of declaration,
 fail to type-check.

@@ -4,6 +4,7 @@ packages:
   - "sdk/typescript"
   - "services/conductor/tests/e2e/add-note"
   - "examples/*/xor"
+  - "examples/*/apps/*"
   - "web/console"
 # Packages whose install scripts may run: puppeteer downloads the browser mermaid-cli renders with.
 # esbuild's, which only checks the binary its platform package already holds, does not run: orval,

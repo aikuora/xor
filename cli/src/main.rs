@@ -1,6 +1,6 @@
-//! `xor`, the command line a builder starts, signs in, creates and deploys projects with. Its
-//! modules are `templates`, `session`, `projects` and `deploy`; this file reads the arguments and
-//! runs one command.
+//! `xor`, the command line a builder starts, signs in, creates and deploys projects with, and reads
+//! their agent sessions' traces with. Its modules are `templates`, `session`, `projects`, `deploy`
+//! and `traces`; this file reads the arguments and runs one command.
 
 mod commands;
 mod deploy;
@@ -8,6 +8,7 @@ mod platform;
 mod projects;
 mod session;
 mod templates;
+mod traces;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -68,6 +69,31 @@ enum Command {
         #[arg(long, value_name = "ID")]
         project: Option<String>,
     },
+    /// Lists a project's newest agent sessions, newest first: each one's id, agent, state and
+    /// when it was opened.
+    Sessions {
+        /// How many sessions to show, from 1 to 100; the platform shows 20 without it.
+        #[arg(long, value_name = "COUNT", value_parser = clap::value_parser!(u8).range(1..=i64::from(traces::MOST_SESSIONS)))]
+        limit: Option<u8>,
+        /// The platform to ask, instead of the one `xor login` chose.
+        #[arg(long, value_name = "ADDRESS")]
+        platform: Option<String>,
+        /// The project's id, instead of the one in `xor/.xor/project.json`.
+        #[arg(long, value_name = "ID")]
+        project: Option<String>,
+    },
+    /// Shows a session's trace: each turn's model steps and tool calls with their state, timings,
+    /// provider, model, tokens, finish reason and error code, never what was written or read.
+    Trace {
+        /// The session's id, as `xor sessions` lists it.
+        session: String,
+        /// The platform to ask, instead of the one `xor login` chose.
+        #[arg(long, value_name = "ADDRESS")]
+        platform: Option<String>,
+        /// The project's id, instead of the one in `xor/.xor/project.json`.
+        #[arg(long, value_name = "ID")]
+        project: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -102,11 +128,9 @@ fn positioned(matches: &ArgMatches, id: &str, values: Vec<String>) -> Vec<(usize
     positions.into_iter().flatten().zip(values).collect()
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let matches = Arguments::command().get_matches();
-    let arguments = Arguments::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-    let outcome = match arguments.command {
+/// Runs the command the arguments name.
+async fn run(arguments: Arguments, matches: &ArgMatches) -> anyhow::Result<commands::Done> {
+    match arguments.command {
         Command::Init { folder, template } => {
             let folder = folder.unwrap_or_else(|| PathBuf::from("."));
             let template = match &template {
@@ -127,8 +151,8 @@ async fn main() -> ExitCode {
                     platform,
                 },
         } => {
-            let issuers = positioned(&matches, "oidc", oidc);
-            let client_ids = positioned(&matches, "client_id", client_id);
+            let issuers = positioned(matches, "oidc", oidc);
+            let client_ids = positioned(matches, "client_id", client_id);
             commands::create_project(&name, &issuers, &client_ids, platform.as_deref()).await
         }
         Command::Deploy {
@@ -139,7 +163,24 @@ async fn main() -> ExitCode {
             let folder = folder.unwrap_or_else(|| PathBuf::from("xor"));
             commands::deploy(&folder, platform.as_deref(), project.as_deref()).await
         }
-    };
+        Command::Sessions {
+            limit,
+            platform,
+            project,
+        } => commands::sessions(limit, platform.as_deref(), project.as_deref()).await,
+        Command::Trace {
+            session,
+            platform,
+            project,
+        } => commands::trace(&session, platform.as_deref(), project.as_deref()).await,
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let matches = Arguments::command().get_matches();
+    let arguments = Arguments::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    let outcome = run(arguments, &matches).await;
     match outcome {
         Ok(commands::Done { text, success }) => {
             let _ = std::io::stdout().lock().write_all(text.as_bytes());
@@ -223,6 +264,22 @@ mod tests {
             &["--oidc", "https://a.example"][..],
         ] {
             assert!(paired(given).is_err(), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn sessions_takes_a_limit_from_1_to_100() {
+        let parsed = |limit: &str| {
+            let words = ["xor", "sessions", "--limit", limit];
+            Arguments::try_parse_from(words).map(|parsed| match parsed.command {
+                Command::Sessions { limit, .. } => limit,
+                _ => None,
+            })
+        };
+        assert_eq!(parsed("1").unwrap(), Some(1));
+        assert_eq!(parsed("100").unwrap(), Some(100));
+        for refused in ["0", "101", "-1", "many"] {
+            assert!(parsed(refused).is_err(), "{refused}");
         }
     }
 }

@@ -11,6 +11,10 @@ use crate::session::{self, ConfigFolder, Session, SystemKeychain, TerminalPrompt
 use crate::templates::{
     self, GitHubArchive, LocalFolder, Outcome, Pick, TemplateName, TerminalChoose,
 };
+use crate::traces::{self, SessionId};
+
+/// The folder whose project file names the project when `--project` does not.
+const PROJECT_FOLDER: &str = "xor";
 
 /// The pause between reads of a version that builds.
 const POLL: Duration = Duration::from_secs(1);
@@ -133,4 +137,43 @@ pub async fn deploy(
         text: deploy::answer(&version),
         success: deploy::runs(&version),
     })
+}
+
+/// What reading traces takes: the operation API through `link`, and the project's files.
+fn trace_ports(link: Link) -> traces::Ports<traces::OperationApi, LocalFiles> {
+    traces::Ports {
+        operation: traces::OperationApi::new(link),
+        files: LocalFiles,
+    }
+}
+
+pub async fn sessions(
+    limit: Option<u8>,
+    platform: Option<&str>,
+    project: Option<&str>,
+) -> anyhow::Result<Done> {
+    let (session, link) = signed_in(platform)?;
+    let target = traces::Target {
+        folder: Path::new(PROJECT_FOLDER),
+        session: &session,
+        project,
+    };
+    let (project, read) = traces::sessions(&trace_ports(link), &target, limit).await?;
+    Ok(Done::success(traces::listed(&project, &read.sessions)))
+}
+
+pub async fn trace(
+    id: &str,
+    platform: Option<&str>,
+    project: Option<&str>,
+) -> anyhow::Result<Done> {
+    let id = SessionId::parse(id)?;
+    let (session, link) = signed_in(platform)?;
+    let target = traces::Target {
+        folder: Path::new(PROJECT_FOLDER),
+        session: &session,
+        project,
+    };
+    let trace = traces::trace(&trace_ports(link), &target, &id).await?;
+    Ok(Done::success(traces::traced(&trace)))
 }

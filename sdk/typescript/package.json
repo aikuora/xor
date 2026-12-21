@@ -1,7 +1,7 @@
 {
   "name": "@aikuora/xor",
   "version": "0.1.0",
-  "description": "Write a Xor project in TypeScript: its connectors, its tools, its agents with their models and providers, and the build that bundles them.",
+  "description": "Write a Xor project in TypeScript: its connectors, its tools, its agents with their models and providers, and the build that bundles them; and talk to its agents from an app.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -13,6 +13,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client/index.js"
     },
     "./runtime": {
       "types": "./dist/runtime.d.ts",
@@ -30,7 +34,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "generate": "jco guest-types ../../contracts/external/tool.wit -n project -o src/generated/wit > /dev/null && json2ts -i ../../contracts/external/project.schema.json -o src/generated/project.ts --no-bannerComment --maxItems=-1",
+    "generate": "jco guest-types ../../contracts/external/tool.wit -n project -o src/generated/wit > /dev/null && json2ts -i ../../contracts/external/project.schema.json -o src/generated/project.ts --no-bannerComment --maxItems=-1 && orval --config orval.config.ts > /dev/null",
     "build": "pnpm run generate && tsc -p tsconfig.build.json",
     "prepublishOnly": "pnpm run build"
   },
@@ -42,6 +46,7 @@
     "@bytecodealliance/jco": "1.43.0",
     "@types/node": "26.6.12",
     "json-schema-to-typescript": "16.0.0",
+    "orval": "8.53.0",
     "typescript": "7.0.2",
     "vite": "8.4.2",
     "zod": "4.6.7"

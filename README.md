@@ -97,8 +97,8 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
-| [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, and deploys them |
-| [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors, tools, model providers, models and agents in TypeScript, and the build that bundles them |
+| [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, deploys them, and lists a project's agent sessions and each one's trace, without content |
+| [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors, tools, model providers, models and agents in TypeScript, and the build that bundles them; `@aikuora/xor/client`, the session client an app talks to a project's agents with |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
 | [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key and each declared model provider's key, sealed in the browser, and revokes an action or a key |
 

@@ -1,10 +1,10 @@
 # cli
 
-`xor`, the command line a builder starts a project from a template, signs in, creates projects and
-deploys them with. It serves flow 2, deploying a project, through the platform listener's operation
-and deploy APIs (`contracts/external/operation.openapi.json`,
-`contracts/external/deploy.openapi.json`), and GitHub's archive of `main` of `aikuora/xor` for the
-templates.
+`xor`, the command line a builder starts a project from a template, signs in, creates projects,
+deploys them and reads their agent sessions' traces with. It serves flow 2, deploying a project, and
+the builder's debugging of an agent, through the platform listener's operation and deploy APIs
+(`contracts/external/operation.openapi.json`, `contracts/external/deploy.openapi.json`), and
+GitHub's archive of `main` of `aikuora/xor` for the templates.
 
 | Command | What it does |
 |---|---|
@@ -15,10 +15,12 @@ templates.
 | `xor logout --operator <address>` | Removes that platform's operator credential from the system's keychain |
 | `xor projects create <name> --oidc <issuer> --client-id <id>...` | Creates the project trusting each `--oidc` issuer with the `--client-id` that follows it (1 to 8 pairs), reads each provider's client secret, seals it so only the platform's `vault` opens it and stores it once, prints the project's id and its first project admin's invitation, and writes the id for that platform to `xor/.xor/project.json` |
 | `xor deploy [<folder>]` | Builds `xor/`, or the folder, with pnpm and `@aikuora/xor/vite`, uploads the bundle as a new version and prints what waits for a project admin and which model providers need a key |
+| `xor sessions [--limit <count>]` | Lists the project's newest agent sessions, newest first, 20 or `--limit` (1 to 100): each one's id, agent, state and when it was opened |
+| `xor trace <session>` | Shows the session's trace: each turn's model steps and tool calls with their session step, kind, state, start, duration, provider name and kind, model, tokens by kind, finish reason, tool, run state and error code, never a prompt, an answer or a tool's input or output |
 
-`--platform <address>` picks another platform than the one `xor login` chose, and `xor deploy
---project <id>` another project than `xor/.xor/project.json`'s, as in CI. `cargo build -p cli`
-builds it as `target/debug/xor`.
+`--platform <address>` picks another platform than the one `xor login` chose, and `--project <id>`
+of `xor deploy`, `xor sessions` and `xor trace` another project than `xor/.xor/project.json`'s, as
+in CI. `cargo build -p cli` builds it as `target/debug/xor`.
 
 ## How it works
 
@@ -34,6 +36,7 @@ flowchart LR
   secrets["secrets adapter: stdin or dialoguer"]
   sealer["sealer adapter: hpke"]
   deploy["deploy: deploy, answer"]
+  traces["traces: sessions, trace, listed, traced"]
   keychain["keychain adapter: keyring-core"]
   config["config adapter: a file"]
   prompt["prompt adapter: stdin or dialoguer"]
@@ -46,6 +49,7 @@ flowchart LR
   main --> session
   main --> projects
   main --> deploy
+  main --> traces
   session --> keychain
   session --> config
   session --> prompt
@@ -55,6 +59,8 @@ flowchart LR
   deploy --> api
   deploy --> pnpm
   deploy -- "the project's id" --> projects
+  traces --> api
+  traces -- "the project's id" --> projects
 ```
 
 **templates** copies an example of `examples/` on `main` of `aikuora/xor` into a new `xor/`. It
@@ -115,6 +121,18 @@ project has 1 project admin. A refused version makes `xor` exit 1.
 Interface: `deploy`, `answer`, `runs`, `Ports`, `Target`, and the adapters `Pnpm`, `PlatformApi`
 and `Sleep`.
 
+**traces** reads the operation API's session routes with the operator credential, for the project
+`--project` names or `xor/.xor/project.json` names for the platform, as a deploy finds it.
+`xor sessions` prints a header and one line per session with aligned columns, or that the project
+has no session yet. `xor trace` refuses a session id that is not a UUID before asking, then prints
+the session, and under each turn one line per step: its session step, kind, state, start and
+duration (`not ended` without one), then only what the step has: the provider with its kind, the
+model, the tokens by kind (input, output, cache read, cache write and reasoning first, `no tokens`
+when the provider reported none), the finish reason, the tool, its run's state and the error code.
+The operation API answers no content, so none can be printed. A refusal is the platform's own
+words, as for every command. Interface: `sessions`, `trace`, `listed`, `traced`, `Ports`, `Target`,
+`SessionId`, `MOST_SESSIONS` and the adapter `OperationApi`.
+
 ## Contracts
 
 It reads the operation and deploy APIs and writes the
@@ -127,15 +145,17 @@ templates, folders, secrets and sealers; the pairing of `--oidc` with `--client-
 own parsing; the sealer adapter, whose sealed bytes open with the `hpke` crate and the suite
 `vault`'s adapter opens with, only with the same `info`
 (`a_sealed_secret_opens_as_the_credential_store_opens_it_and_only_with_its_info`), and are of the
-published format; the archive adapter against a stand-in serving archives built in the test
-(unsafe paths, links, limits, another answer); the folder adapter in a scratch folder;
-the configuration folder in a scratch folder; the keychain entries' names; the
-answer's text and `project.json`; the wire types against the documents' examples; the API adapters
-against a stand-in platform; and the pnpm adapter with a stand-in program. `moon run repo:e2e`
-runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor projects create` with a client
-secret made for the run on standard input, which `conductor` marks stored, `vault` holds sealed
-and neither database holds in clear, and three deploys of the end-to-end project (first,
-unchanged, host changed), then one project and its first deploy per example in `examples/`. It points `XDG_CONFIG_HOME` at
-a scratch folder, and its `xor login` keeps a credential in the system's keychain under the stack's
-address, new each run, which `xor logout` removes when the test ends, even when it fails: the
-binary that made the entry, which the keychain never asks about.
+published format; the archive adapter against a stand-in serving archives built in the test (unsafe
+paths, links, limits, another answer); the folder adapter in a scratch folder; the configuration
+folder in a scratch folder; the keychain entries' names; the answer's text and `project.json`; the
+session list's and the trace's text, and `--limit`'s range; the wire types against the documents'
+examples; the API adapters against a stand-in platform; and the pnpm adapter with a stand-in
+program. `moon run repo:e2e` runs `tests/e2e_deploy.rs`: on the local stack, `xor login`, `xor
+projects create` with a client secret made for the run on standard input, which `conductor` marks
+stored, `vault` holds sealed and neither database holds in clear, and three deploys of the
+end-to-end project (first, unchanged, host changed), `xor sessions` of that project, which has none,
+and `xor trace` of a session it does not have, which the platform refuses, then one project and its
+first deploy per example in `examples/`. It points `XDG_CONFIG_HOME` at a scratch folder, and its
+`xor login` keeps a credential in the system's keychain under the stack's address, new each run,
+which `xor logout` removes when the test ends, even when it fails: the binary that made the entry,
+which the keychain never asks about.
