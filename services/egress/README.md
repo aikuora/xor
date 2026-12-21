@@ -65,7 +65,9 @@ flowchart LR
   models -- "4. outcome" --> records
 ```
 
-**calls** owns nothing persistent. `send_call` records the call, then opens the credential of its
+**calls** owns nothing persistent. A call's request is one `conductor` issued for one call of a
+run, naming its sequence within the run, which egress passes unchanged to the record, so the record
+judges that call and no other. `send_call` records the call, then opens the credential of its
 connector, then sends it with `Authorization: Bearer <credential>`, and replaces every occurrence of
 the credential in the answer's body with `[credential]`. If `conductor` refuses the call or cannot
 be asked, nothing is sent. A `Secret` never prints itself in a debug form. Interface: `router`,

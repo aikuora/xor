@@ -1,14 +1,17 @@
 //! The use cases of runs: asking for a tool call, queueing it once approved, handing it out,
-//! finishing it, reading it, and failing the runs a revocation leaves without what they need.
+//! deciding each call it asks for, finishing it, reading it, and failing the runs a revocation
+//! leaves without what they need.
 
 use serde_json::Value;
 
-use crate::database::StoreError;
-use crate::governance::{DecideError, Endpoint, Scope, ToolName};
+use crate::database::{StoreError, Work};
+use crate::governance::{DecideError, Endpoint, Grant, ToolName};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Outcome, RunCall, RunState, ToolCallView, Work, exact_effect};
-use super::ports::{Finish, Governor, NewRun, RunRecorder, RunStore};
+use super::domain::{
+    Ended, Outcome, Refusal, RunCall, RunState, ToolCallView, Work as RunWork, exact_effect, judge,
+};
+use super::ports::{CallChecks, Finish, Governor, NewRun, RunRecorder, RunStore, Sessions};
 
 /// A tool call accepted: its run, where it stands, and its approval when it waits for one.
 #[derive(Debug)]
@@ -26,8 +29,9 @@ pub enum FinishError {
     Store(#[from] StoreError),
 }
 
-/// Stores a run for `tool` with `input`, bound to the endpoint its Grant allows. A write waits for
-/// the approval of its exact effect; nothing hands it out until then.
+/// Stores a run for `tool` with `input`, only while every endpoint the tool uses has a Grant that
+/// applies. When any of them writes, the run waits for the approval of its exact effect; nothing
+/// hands it out until then.
 pub async fn request_tool_call(
     store: &impl RunStore,
     governor: &impl Governor,
@@ -35,14 +39,9 @@ pub async fn request_tool_call(
     tool: &ToolName,
     input: &Value,
 ) -> Result<Accepted, DecideError> {
-    let grant = governor.decide(project, tool).await?;
-    let state = RunState::first(grant.needs_approval());
-    let new = NewRun {
-        tool,
-        input,
-        endpoint: &grant.endpoint,
-        state,
-    };
+    let grants = governor.decide(project, tool).await?;
+    let state = RunState::first(grants.iter().any(Grant::needs_approval));
+    let new = NewRun { tool, input, state };
     let run = store.create(project, new).await?;
     let approval = if state == RunState::Waiting {
         Some(
@@ -75,24 +74,68 @@ pub async fn queue(
 pub async fn hand_out_work(
     store: &impl RunStore,
     project: &ProjectId,
-) -> Result<Option<Work>, StoreError> {
+) -> Result<Option<RunWork>, StoreError> {
     store.claim(project).await
 }
 
-/// Stores how a running run ended, and records it.
+/// Decides the call of `sequence` to `endpoint`, `<connector>.<endpoint>`, that `run` asks for:
+/// the endpoint it may send to, or why it may not. Only a refusal a revocation caused is recorded,
+/// as the record records it; the record checks a call it may send again before it leaves.
+pub async fn ask_call(
+    (store, checks): (&impl RunStore, &impl CallChecks),
+    (project, run): (&ProjectId, &RunId),
+    (sequence, endpoint): (u32, &str),
+) -> Result<Result<Endpoint, Refusal>, StoreError> {
+    let Some(tool) = store.running_tool(project, run).await? else {
+        return Ok(Err(Refusal::NotRunning));
+    };
+    let Some(named) = endpoint.split_once('.') else {
+        return Ok(Err(Refusal::NotUsed));
+    };
+    let Some(facts) = checks.facts((project, run, &tool), named).await? else {
+        return Ok(Err(Refusal::NotUsed));
+    };
+    if let Err(refusal) = judge(&facts, sequence) {
+        checks
+            .refused((project, run), sequence, (&facts, refusal))
+            .await?;
+        return Ok(Err(refusal));
+    }
+    Ok(Ok(facts.endpoint))
+}
+
+/// Stores how a running run ended, tells the session that started it in the same transaction,
+/// and records it.
 pub async fn finish_run(
-    store: &impl RunStore,
+    (store, sessions): (&impl RunStore, &dyn Sessions),
     recorder: &impl RunRecorder,
     project: &ProjectId,
     run: &RunId,
     finish: Finish<'_>,
 ) -> Result<(), FinishError> {
     let outcome: Outcome = finish.outcome;
-    if !store.finish(project, run, finish).await? {
-        return Err(FinishError::NotRunning);
-    }
+    let mut work = store.begin(project).await?;
+    let ended = store
+        .finish(&mut work, (project, run), finish)
+        .await?
+        .ok_or(FinishError::NotRunning)?;
+    tell(sessions, &mut work, project, &ended).await?;
+    work.commit().await?;
     recorder.record_finished(project, run, outcome).await?;
     Ok(())
+}
+
+/// Tells the session that started `ended`, if one did, as part of `work`.
+async fn tell(
+    sessions: &dyn Sessions,
+    work: &mut Work,
+    project: &ProjectId,
+    ended: &Ended,
+) -> Result<(), StoreError> {
+    match &ended.session {
+        Some((session, step)) => sessions.run_ended(work, project, (session, step)).await,
+        None => Ok(()),
+    }
 }
 
 pub async fn read_tool_call(
@@ -103,16 +146,16 @@ pub async fn read_tool_call(
     store.read(project, run).await
 }
 
-/// The tool of `run` and the exact endpoint it may call, only while it is running.
-pub async fn running_call(
+/// The tool of `run`, only while it is running.
+pub async fn running_tool(
     store: &impl RunStore,
     project: &ProjectId,
     run: &RunId,
-) -> Result<Option<(ToolName, Endpoint)>, StoreError> {
-    store.running_endpoint(project, run).await
+) -> Result<Option<ToolName>, StoreError> {
+    store.running_tool(project, run).await
 }
 
-/// What `run` calls and whether it ended, if it exists.
+/// The tool of `run` and whether it ended, if it exists.
 pub async fn call_of(
     store: &impl RunStore,
     project: &ProjectId,
@@ -121,13 +164,22 @@ pub async fn call_of(
     store.call_of(project, run).await
 }
 
-/// Fails every run that waits or is queued and that `scope` covers, because what it depended on
-/// was revoked; `reason` is its output. Running runs are left to end, their calls refused.
+/// Fails every run of one of `tools` that waits or is queued, because what it depended on was
+/// revoked; `reason` is its output. Each session that started one is told in the same
+/// transaction. Running runs are left to end, their calls refused.
 pub async fn fail(
-    store: &impl RunStore,
+    (store, sessions): (&impl RunStore, &dyn Sessions),
     project: &ProjectId,
-    scope: &Scope,
+    tools: &[ToolName],
     reason: &str,
 ) -> Result<Vec<RunId>, StoreError> {
-    store.fail_unstarted(project, scope, reason).await
+    let mut work = store.begin(project).await?;
+    let failed = store
+        .fail_unstarted(&mut work, (project, tools), reason)
+        .await?;
+    for ended in &failed {
+        tell(sessions, &mut work, project, ended).await?;
+    }
+    work.commit().await?;
+    Ok(failed.into_iter().map(|ended| ended.run).collect())
 }

@@ -63,7 +63,7 @@ async fn approve_handler(
     let outcome = approve(
         &platform.governance,
         &platform,
-        &platform.runs,
+        &platform,
         &project,
         &approval,
     )

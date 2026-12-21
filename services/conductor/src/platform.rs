@@ -1,6 +1,6 @@
-//! The stores of conductor's modules, `vault` and `egress`, sessions' turns, and what the operator
-//! configured for `console` and for the issuers a project may trust, shared by every request
-//! handler.
+//! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
+//! run's end moves, and what the operator configured for `console` and for the issuers a project
+//! may trust, shared by every request handler.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use crate::governance::PgGovernance;
 use crate::identity::{Console, EgressApi, PgIdentity};
 use crate::metering::PgMetering;
 use crate::record::{NoSessions, PgRecord, Turns};
-use crate::runs::PgRuns;
+use crate::runs::{PgRuns, Sessionless, Sessions};
 use crate::tenancy::{Issuers, PgTenancy};
 use crate::vault::VaultApi;
 
@@ -29,6 +29,8 @@ pub struct Platform {
     /// Sessions' turns, which the record asks before a model call leaves; no module keeps
     /// sessions yet, so none has a model step under way.
     pub turns: Arc<dyn Turns>,
+    /// The sessions a run's end moves; no module keeps sessions yet, so no run has one.
+    pub sessions: Arc<dyn Sessions>,
     /// The credential store, asked with conductor's service key.
     pub vault: VaultApi,
     /// The only way to the OIDC providers.
@@ -57,6 +59,7 @@ impl Platform {
             credentials: PgCredentials::new(pool.clone()),
             metering: PgMetering,
             turns: Arc::new(NoSessions),
+            sessions: Arc::new(Sessionless),
             vault: units.vault,
             egress: units.egress,
             console,

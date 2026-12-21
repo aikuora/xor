@@ -13,8 +13,8 @@ pub use adapters::turns::NoSessions;
 #[cfg(test)]
 pub use adapters::turns::testing;
 pub use application::{
-    model_calls_settled, record_act, record_event, record_failed_runs, record_refused_sign_in,
-    refused_sign_ins, settled,
+    call_facts, model_calls_settled, record_act, record_event, record_failed_runs, record_refusal,
+    record_refused_sign_in, refused_sign_ins, settled,
 };
 pub use domain::EntryKind;
 pub use ports::Turns;

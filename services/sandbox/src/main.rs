@@ -1,9 +1,10 @@
 //! The isolated runner. Its main process asks `conductor` which projects have work and starts one
 //! process per project, `sandbox project <id>`, the same binary. A project process asks for the
-//! project's next run or build: a run's tool runs in the project's WebAssembly component and
-//! reaches only its run's one call through `egress`; a build compiles a version's bundle with no
-//! network and reads its manifest with nothing granted. It reports each result, exits once its
-//! project has been idle a while, and accepts no connection.
+//! project's next run or build: a run's tool runs in the project's WebAssembly component within its
+//! time and memory limits, and each call it makes leaves through `egress` only once `conductor`
+//! lets it; a build compiles a version's bundle with no network and reads its manifest with nothing
+//! granted. It reports each result, exits once its project has been idle a while, and accepts no
+//! connection.
 
 mod builds;
 mod conductor;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
-use runs::{ComponentRuntime, ConductorWork, EgressGate};
+use runs::{ComponentRuntime, ConductorCalls, ConductorWork, EgressGate, Exits, RUN_LIMITS};
 use supervisor::{ConductorIndex, Processes};
 
 /// How long a project process waits for more work before it exits.
@@ -44,8 +45,11 @@ async fn work(config: Config, project: &str) -> anyhow::Result<()> {
     let project = project.to_ascii_lowercase();
     let runs = runs::Ports {
         work: ConductorWork::new(&config.conductor_url, &project)?,
-        runtime: ComponentRuntime::new(config.tools.join(format!("{project}.wasm")))?,
-        egress: EgressGate::new(&config.egress_url)?,
+        runtime: ComponentRuntime::new(config.tools.join(format!("{project}.wasm")), RUN_LIMITS)?,
+        exits: Exits {
+            calls: ConductorCalls::new(&config.conductor_url, &project)?,
+            egress: EgressGate::new(&config.egress_url)?,
+        },
     };
     let builds = builds::Ports {
         builds: ConductorBuilds::new(&config.conductor_url, &project)?,

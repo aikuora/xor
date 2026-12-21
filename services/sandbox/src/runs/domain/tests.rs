@@ -1,9 +1,12 @@
 use super::*;
 
+const RUN: &str = "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22";
+
 fn request() -> Request {
     Request {
         project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-        run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
+        run_id: RUN.to_owned(),
+        sequence: 2,
         connector: "notes".to_owned(),
         endpoint: "create".to_owned(),
         method: "POST".to_owned(),
@@ -11,10 +14,24 @@ fn request() -> Request {
     }
 }
 
+fn asked(sequence: u32, endpoint: &str) -> Asked {
+    Asked {
+        sequence,
+        endpoint: endpoint.to_owned(),
+        body: String::new(),
+    }
+}
+
 #[test]
-fn allows_only_its_own_endpoint() {
+fn a_request_is_taken_only_for_the_call_it_was_issued_for() {
     let request = request();
-    assert!(allows(&request, "notes.create"));
+    assert!(issued_for(&request, RUN, &asked(2, "notes.create")));
+    assert!(!issued_for(&request, RUN, &asked(1, "notes.create")));
+    assert!(!issued_for(
+        &request,
+        "7a1c3e5f-0000-4000-8000-000000000002",
+        &asked(2, "notes.create")
+    ));
     for other in [
         "notes.list",
         "slack.create",
@@ -23,7 +40,7 @@ fn allows_only_its_own_endpoint() {
         "notes.create.x",
         "",
     ] {
-        assert!(!allows(&request, other), "{other}");
+        assert!(!issued_for(&request, RUN, &asked(2, other)), "{other}");
     }
 }
 

@@ -4,7 +4,9 @@
 mod changes;
 mod revocations;
 
-pub use changes::{ChangesRefusal, GrantView, approve_changes, approved, grants, standing};
+pub use changes::{
+    ChangesRefusal, GrantView, approve_changes, approved, called, grants, tools_through, writes,
+};
 pub use revocations::{RevokeRefusal, revocation, revoke};
 
 use serde_json::Value;
@@ -12,7 +14,7 @@ use serde_json::Value;
 use crate::database::StoreError;
 use crate::ids::{ApprovalId, ProjectId, RunId};
 
-use super::domain::{Grant, ToolName, applies};
+use super::domain::{Grant, ToolName};
 use super::ports::{ApprovalRecorder, GovernanceStore, RunQueue, Versions};
 
 #[derive(Debug, thiserror::Error)]
@@ -33,28 +35,39 @@ pub enum ApproveError {
     Store(#[from] StoreError),
 }
 
-/// The Grant that decides whether `tool` may be called, and whether it waits for approval: the
-/// one of its Grants that applies. A run makes one call, so a tool is called only while exactly one
-/// of its Grants applies.
+/// The Grants that decide whether `tool` may be called, and whether it waits for approval: one
+/// that applies for each endpoint the newest version says the tool uses, with exactly the values
+/// it declares. A project with no version, which only a fixture has, uses what its Grants allow.
+/// A tool with no Grant, or with any use no Grant allows, is not called.
 pub async fn decide(
     store: &impl GovernanceStore,
     versions: &impl Versions,
     project: &ProjectId,
     tool: &ToolName,
-) -> Result<Grant, DecideError> {
+) -> Result<Vec<Grant>, DecideError> {
     let kept = store.grants(project, tool).await?;
     if kept.is_empty() {
         return Err(DecideError::NoGrant);
     }
-    let newest = versions.newest(project).await?;
-    let declared = newest.as_ref().map(|newest| newest.uses.as_slice());
-    let mut applying = kept
-        .into_iter()
-        .filter(|each| applies(each.values.as_ref(), declared));
-    match (applying.next(), applying.next()) {
-        (Some(only), None) => Ok(only.grant),
-        _ => Err(DecideError::NoGrant),
+    let Some(newest) = versions.newest(project).await? else {
+        return Ok(kept.into_iter().map(|each| each.grant).collect());
+    };
+    let used: Vec<_> = newest
+        .uses
+        .iter()
+        .filter(|each| each.tool == *tool)
+        .collect();
+    if used.is_empty() {
+        return Err(DecideError::NoGrant);
     }
+    used.into_iter()
+        .map(|each| {
+            kept.iter()
+                .find(|grant| grant.values.as_ref() == Some(each))
+                .map(|grant| grant.grant.clone())
+                .ok_or(DecideError::NoGrant)
+        })
+        .collect()
 }
 
 /// Opens the approval of `effect`, the exact tool and input `run` would run with.

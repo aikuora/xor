@@ -2,8 +2,8 @@
 
 The isolated runner: it starts one process per project with work, and each asks `conductor` for its
 project's next run or build. A run's tool runs in
-the project's WebAssembly component, in a fresh instance whose only way out is its run's one call
-through `egress`. A build compiles a version's bundle into that component with no network and reads
+the project's WebAssembly component, in a fresh instance within 30 seconds and 256 MiB, whose only
+way out is the calls `conductor` lets its run make, up to 16, each through `egress`. A build compiles a version's bundle into that component with no network and reads
 its manifest with nothing granted. It reports how each ended and accepts no connection. It serves
 flow 1, the governed write, and the deploy's build.
 
@@ -42,28 +42,36 @@ flowchart LR
   builds -- "compile the bundle" --> compiler
   builds -- "read the manifest twice" --> reader
   runs["runs: run_work"]
-  conductor["conductor adapter: work and results"]
+  conductor["conductor adapter: work, calls and results"]
   component["component adapter: Wasmtime, no WASI"]
   host["host adapter: the connector import"]
-  egress["egress adapter: the run's call"]
+  egress["egress adapter: the run's calls"]
   loop --> runs
   runs -- "next run, its result" --> conductor
   runs -- "run the tool" --> component
   component -- "a fresh store per run" --> host
-  host -- "only the run's endpoint" --> egress
+  host -- "ask each call" --> conductor
+  host -- "only a call conductor issued" --> egress
 ```
 
 **runs** owns nothing persistent. A project's component is compiled once and cached, and each run
 gets a fresh Wasmtime store with no WASI, where the component's `run` export is called with the
 run's tool and input: the component imports only `xor:tool/connector`, so it reaches no clock,
-randomness, file, network or environment. The connector import refuses any endpoint other than the
-run's own (`<connector>.<endpoint>`) and any fact in the path or the query, which nothing sends
-yet, and sends the call's body to `egress`. A tool that cannot be loaded, traps, or
+randomness, file, network or environment. The connector import refuses any fact in the path or the
+query, which nothing sends yet, numbers each call after the ones it let out, and asks `conductor`'s
+call route for it: only on `send`, with a request issued for that run, sequence and endpoint
+(`<connector>.<endpoint>`), does it send the call's body to `egress`; a refused call fails with its
+reason and takes no number. Each run has `RUN_TIME_LIMIT_MILLIS`, 30 seconds of wall time, its connector
+calls included, kept by a timeout around the whole run and by an epoch deadline, advanced every 10
+milliseconds, that stops code that never yields; and `RUN_MEMORY_MAX_BYTES`, 256 MiB, of every
+memory of its component together, kept by the store's limiter, a growth past it trapping. A run
+stopped at either fails with that limit as its reason; the limits are injected, so the tests use a
+fraction of a second. A tool that cannot be loaded, traps, or
 returns more than 65,536 characters fails its run, and its result is reported to `conductor`; if that report fails, the run stays
 `running` and the error is dropped, since no unit emits telemetry yet. `startup_micros`
 measures from asking for the tool to entering its export, compiling or taking it from the cache and
-instantiating it. Interface: `run_work`, `Ports`, and the adapters `ConductorWork`,
-`ComponentRuntime` and `EgressGate`.
+instantiating it. Interface: `run_work`, `Ports`, `Exits`, `RUN_LIMITS`, and the adapters
+`ConductorWork`, `ConductorCalls`, `ComponentRuntime` and `EgressGate`.
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running; an
@@ -90,13 +98,13 @@ ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `b
 
 Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
 `wasmtime::component::bindgen!`, so a mismatch fails its build. Consumes the
-[work](../../contracts/internal/work.openapi.json) API and `egress`'s `POST /v1/calls` of the
+[work](../../contracts/internal/work.openapi.json) API, its call route included, and `egress`'s `POST /v1/calls` of the
 [signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
 ## Sensitive zones
 
 Code isolation, whose attack list is `security/code-isolation.md` in the system's direction
-repository. A build has limits on time and memory; a run has no time or memory limit yet.
+repository. A build and a run each have limits on time and memory.
 
 ## Use cases
 
@@ -128,18 +136,28 @@ sequenceDiagram
   participant C as ConductorWork
   participant R as ComponentRuntime
   participant H as connector import
+  participant K as ConductorCalls
   participant E as EgressGate
   M->>A: a round
   A->>C: next run
   C-->>A: the work, or none
   A->>R: run the tool with the input
-  R->>H: call(endpoint, request)
-  alt not the run's endpoint, or facts in the path or the query
-    H-->>R: err, nothing sent
-  else its call
-    H->>E: the request and the body
-    E-->>H: the answer, or why nothing was sent
+  loop each call, within the run's time and memory
+    R->>H: call(endpoint, request)
+    alt facts in the path or the query
+      H-->>R: err, nothing sent
+    else
+      H->>K: the run's next sequence, the endpoint and the body
+      alt refused, or a request for another call
+        K-->>H: why
+        H-->>R: err, nothing sent
+      else send
+        K-->>H: the request
+        H->>E: the request and the body
+        E-->>H: the answer, or why nothing was sent
+      end
+    end
   end
-  R-->>A: output or failure, startup_micros
+  R-->>A: output, or failure with the limit it reached, startup_micros
   A->>C: the result
 ```

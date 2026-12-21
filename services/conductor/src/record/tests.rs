@@ -13,7 +13,9 @@ use crate::identity::tests::{Answer, Platformed};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::{Platform, without_vault};
 
-use super::application::{RecordError, record_call};
+use crate::runs::Refusal;
+
+use super::application::{Asked, RecordError, record_call};
 use super::ports::Allowance;
 
 mod model_calls;
@@ -29,16 +31,33 @@ fn notes(path: &str) -> Endpoint {
     }
 }
 
-async fn record(database: &Database, run: &RunId, endpoint: &Endpoint) -> Result<i64, RecordError> {
+/// The call of `sequence` to `endpoint`, with the body every test sends.
+fn asked(endpoint: &Endpoint, sequence: u32) -> Asked<'_> {
+    Asked {
+        endpoint,
+        sequence,
+        body: "{\"text\":\"hello\"}",
+    }
+}
+
+async fn record_at(
+    database: &Database,
+    run: &RunId,
+    (endpoint, sequence): (&Endpoint, u32),
+) -> Result<i64, RecordError> {
     let platform = without_vault(&database.app);
     let project = ProjectId::parse(PROJECT).unwrap();
     record_call(
         (&platform.record, &platform.runs, &platform),
         &project,
         run,
-        (endpoint, "{\"text\":\"hello\"}"),
+        asked(endpoint, sequence),
     )
     .await
+}
+
+async fn record(database: &Database, run: &RunId, endpoint: &Endpoint) -> Result<i64, RecordError> {
+    record_at(database, run, (endpoint, 1)).await
 }
 
 async fn external_calls(database: &Database) -> i64 {
@@ -67,6 +86,9 @@ async fn records_the_running_runs_own_call_in_postgres() {
     assert_eq!(body, "{\"text\":\"hello\"}");
 }
 
+/// External calls attack 7, over several calls of one run: before and after a call it recorded,
+/// a run's call to an endpoint its Grant does not include is refused, as is any call of a run
+/// that is not running or not the project's, and none is recorded.
 #[tokio::test]
 async fn refuses_any_other_call_in_postgres() {
     let database = database().await;
@@ -75,20 +97,32 @@ async fn refuses_any_other_call_in_postgres() {
     let queued = run(&database, PROJECT, "queued").await;
     let finished = run(&database, PROJECT, "succeeded").await;
     let elsewhere = run(&database, OTHER_PROJECT, "running").await;
+    let mut admin = notes("/admin");
+    admin.name = "admin".to_owned();
     let refused = [
-        (&running, notes("/notes/1")),
-        (&queued, notes("/notes")),
-        (&finished, notes("/notes")),
-        (&elsewhere, notes("/notes")),
+        (&running, notes("/notes/1"), Refusal::NotUsed),
+        (&running, admin.clone(), Refusal::NotUsed),
+        (&queued, notes("/notes"), Refusal::NotRunning),
+        (&finished, notes("/notes"), Refusal::NotRunning),
+        (&elsewhere, notes("/notes"), Refusal::NotRunning),
     ];
-    for (run, endpoint) in refused {
-        let outcome = record(&database, run, &endpoint).await;
+    for (run, endpoint, refusal) in &refused {
+        let outcome = record(&database, run, endpoint).await;
         assert!(
-            matches!(outcome, Err(RecordError::NotItsCall)),
+            matches!(outcome, Err(RecordError::Refused(found)) if found == *refusal),
             "{run} {endpoint:?}: {outcome:?}"
         );
     }
     assert_eq!(external_calls(&database).await, 0);
+    record(&database, &running, &notes("/notes")).await.unwrap();
+    for endpoint in [notes("/notes/1"), admin] {
+        let outcome = record_at(&database, &running, (&endpoint, 2)).await;
+        assert!(
+            matches!(outcome, Err(RecordError::Refused(Refusal::NotUsed))),
+            "{endpoint:?}: {outcome:?}"
+        );
+    }
+    assert_eq!(external_calls(&database).await, 1);
 }
 
 #[tokio::test]
@@ -97,7 +131,7 @@ async fn refuses_a_call_without_a_grant_or_a_live_credential_in_postgres() {
     let running = run(&database, PROJECT, "running").await;
     let outcome = record(&database, &running, &notes("/notes")).await;
     assert!(
-        matches!(outcome, Err(RecordError::NotAllowed)),
+        matches!(outcome, Err(RecordError::Refused(Refusal::NotUsed))),
         "{outcome:?}"
     );
     allowed(&database, PROJECT).await;
@@ -107,7 +141,10 @@ async fn refuses_a_call_without_a_grant_or_a_live_credential_in_postgres() {
         .unwrap();
     let outcome = record(&database, &running, &notes("/notes")).await;
     assert!(
-        matches!(outcome, Err(RecordError::NotAllowed)),
+        matches!(
+            outcome,
+            Err(RecordError::Refused(Refusal::CredentialRevoked))
+        ),
         "{outcome:?}"
     );
     let entries: i64 = sqlx::query_scalar("SELECT count(*) FROM record_entry")
@@ -126,13 +163,17 @@ struct Paused<'a> {
 }
 
 impl Allowance for Paused<'_> {
-    async fn grant(
+    async fn called(
         &self,
         work: &mut Work,
         tool: &ToolName,
-        endpoint: &Endpoint,
-    ) -> Result<Standing, StoreError> {
-        self.stores.grant(work, tool, endpoint).await
+        named: (&str, &str),
+    ) -> Result<Option<(Endpoint, Standing)>, StoreError> {
+        self.stores.called(work, tool, named).await
+    }
+
+    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
+        self.stores.writes(work, tool).await
     }
 
     async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {
@@ -176,7 +217,7 @@ async fn revoked_while_checked(
         (&stores.record, &stores.runs, &paused),
         &project,
         &run,
-        (&endpoint, "{\"text\":\"hello\"}"),
+        asked(&endpoint, 1),
     );
     let checked = || checked.load(Ordering::SeqCst);
     let revoking = async {
@@ -270,7 +311,7 @@ async fn a_call_asked_while_its_grant_is_being_revoked_is_refused_in_postgres() 
             (&stores.record, &stores.runs, &stores),
             &project,
             &run,
-            (&endpoint, "{\"text\":\"hello\"}"),
+            asked(&endpoint, 1),
         )
         .await;
         finished.store(true, Ordering::SeqCst);

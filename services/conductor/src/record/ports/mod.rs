@@ -1,5 +1,5 @@
-//! What the record needs from outside: where entries are kept, what a run calls, whether a Grant
-//! and a connector's credential allow it, and, for a model call, the session's turn, the newest
+//! What the record needs from outside: where entries are kept, a run's tool, whether its tool uses
+//! an endpoint, a Grant and a connector's credential allow it, and, for a model call, the session's turn, the newest
 //! version's agent, the provider's key and where its usage is metered.
 
 use std::future::Future;
@@ -10,7 +10,7 @@ use protocol::{ModelProvider, Usage};
 use crate::database::{StoreError, Work};
 use crate::governance::{Endpoint, Standing, ToolName};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RevocationId, RunId};
-use crate::runs::RunCall;
+use crate::runs::{RunCall, Sent};
 
 use super::domain::{EntryKind, ModelCall, SessionStep};
 
@@ -79,7 +79,8 @@ pub trait RecordStore: Sync {
     ) -> impl Future<Output = Result<Work, StoreError>> + Send;
 
     /// Appends, as part of `work`, an entry only if none it would repeat is recorded: an external
-    /// call of a sequence its run recorded, or an outcome of a model call that has one. Its id, or
+    /// call of a sequence its run recorded, a refusal of a call its run's revocation refused
+    /// already, or an outcome of a model call that has one. Its id, or
     /// `None` when such an entry is recorded already.
     fn append_once(
         &self,
@@ -87,6 +88,21 @@ pub trait RecordStore: Sync {
         project: &ProjectId,
         entry: NewEntry<'_>,
     ) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send;
+
+    /// Every call of `run` recorded so far, read as part of `work`.
+    fn sent(
+        &self,
+        work: &mut Work,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Vec<Sent>, StoreError>> + Send;
+
+    /// Appends an entry marking the call recorded as the entry `call` uncertain, with its run,
+    /// where it went and its sequence.
+    fn append_uncertain(
+        &self,
+        project: &ProjectId,
+        call: i64,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Whether a model call of `session`'s `step` is recorded, read as part of `work`.
     fn model_call_recorded(
@@ -132,22 +148,24 @@ pub trait RecordStore: Sync {
     ) -> impl Future<Output = Result<Vec<RecordedCall>, StoreError>> + Send;
 }
 
-/// A call as recorded: its run, whether it is older than a call may take, and whether it was
-/// already marked uncertain.
+/// A call as recorded: its entry, its run, where it went, whether it is older than a call may
+/// take, and whether it was already marked uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedCall {
+    pub entry: i64,
     pub run: RunId,
+    pub sent: Sent,
     pub old: bool,
     pub uncertain: bool,
 }
 
-/// What a run calls: its tool and endpoint while it is running, and whether it ended.
+/// What a run calls: its tool while it is running, and whether it ended.
 pub trait RunCheck: Sync {
-    fn running_endpoint(
+    fn running_tool(
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> impl Future<Output = Result<Option<(ToolName, Endpoint)>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<ToolName>, StoreError>> + Send;
 
     fn call_of(
         &self,
@@ -156,15 +174,24 @@ pub trait RunCheck: Sync {
     ) -> impl Future<Output = Result<Option<RunCall>, StoreError>> + Send;
 }
 
-/// Governance's answer on a tool's Grant for an endpoint, and credentials' on a connector's
-/// credential, each read as part of the work the call is recorded in.
+/// Governance's answer on a tool's use of an endpoint and its Grant, and credentials' on a
+/// connector's credential, each read as part of the work the call is recorded in.
 pub trait Allowance: Sync {
-    fn grant(
+    /// The endpoint `name` of `connector` as `tool` uses it, and where its Grant stands; `None`
+    /// when the tool does not use it.
+    fn called(
         &self,
         work: &mut Work,
         tool: &ToolName,
-        endpoint: &Endpoint,
-    ) -> impl Future<Output = Result<Standing, StoreError>> + Send;
+        named: (&str, &str),
+    ) -> impl Future<Output = Result<Option<(Endpoint, Standing)>, StoreError>> + Send;
+
+    /// Every endpoint a Grant of `tool` approved as a write, revoked ones included.
+    fn writes(
+        &self,
+        work: &mut Work,
+        tool: &ToolName,
+    ) -> impl Future<Output = Result<Vec<Endpoint>, StoreError>> + Send;
 
     fn credential(
         &self,

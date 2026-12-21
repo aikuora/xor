@@ -7,21 +7,21 @@ use protocol::{ModelProvider, Usage};
 use crate::credentials::{model_key_standing, standing as credential_standing};
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_agent};
-use crate::governance::{Endpoint, Standing, ToolName, standing};
+use crate::governance::{Endpoint, Standing, ToolName, called, writes};
 use crate::ids::{ProjectId, RunId};
 use crate::metering::{PgMetering, meter_model_tokens};
 use crate::platform::Platform;
-use crate::runs::{PgRuns, RunCall, call_of, running_call};
+use crate::runs::{PgRuns, RunCall, call_of, running_tool};
 
 use super::super::ports::{Agents, Allowance, Meter, RunCheck};
 
 impl RunCheck for PgRuns {
-    async fn running_endpoint(
+    async fn running_tool(
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> Result<Option<(ToolName, Endpoint)>, StoreError> {
-        running_call(self, project, run).await
+    ) -> Result<Option<ToolName>, StoreError> {
+        running_tool(self, project, run).await
     }
 
     async fn call_of(
@@ -34,14 +34,18 @@ impl RunCheck for PgRuns {
 }
 
 impl Allowance for Platform {
-    async fn grant(
+    async fn called(
         &self,
         work: &mut Work,
         tool: &ToolName,
-        endpoint: &Endpoint,
-    ) -> Result<Standing, StoreError> {
+        named: (&str, &str),
+    ) -> Result<Option<(Endpoint, Standing)>, StoreError> {
         let stores = (&self.governance, &self.deploys);
-        standing(stores, work, tool, endpoint).await
+        called(stores, work, tool, named).await
+    }
+
+    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
+        writes(&self.governance, work, tool).await
     }
 
     async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {

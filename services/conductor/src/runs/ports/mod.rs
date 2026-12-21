@@ -1,20 +1,23 @@
-//! What runs need from outside: where runs are kept, governance's decision, and the record.
+//! What runs need from outside: where runs are kept, governance's decision, what decides each call
+//! a run asks for, the record, and the sessions a run's end moves.
 
 use std::future::Future;
+use std::pin::Pin;
 
 use serde_json::Value;
 
-use crate::database::StoreError;
-use crate::governance::{DecideError, Endpoint, Grant, Scope, ToolName};
-use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::database::{StoreError, Work};
+use crate::governance::{DecideError, Grant, ToolName};
+use crate::ids::{AgentSessionId, ApprovalId, ProjectId, RunId};
 
-use super::domain::{Outcome, RunCall, RunState, ToolCallView, Work};
+use super::domain::{
+    CallFacts, Ended, Outcome, Refusal, RunCall, RunState, ToolCallView, Work as RunWork,
+};
 
 /// A new run, before it is stored.
 pub struct NewRun<'a> {
     pub tool: &'a ToolName,
     pub input: &'a Value,
-    pub endpoint: &'a Endpoint,
     pub state: RunState,
 }
 
@@ -26,6 +29,9 @@ pub struct Finish<'a> {
 }
 
 pub trait RunStore: Sync {
+    /// A work of `project`, for a run's end to commit with what it moves.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
     fn create(
         &self,
         project: &ProjectId,
@@ -45,15 +51,15 @@ pub trait RunStore: Sync {
     fn claim(
         &self,
         project: &ProjectId,
-    ) -> impl Future<Output = Result<Option<Work>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<RunWork>, StoreError>> + Send;
 
-    /// Stores the result of a running run; false when it was not running.
+    /// Stores, as part of `work`, the result of a running run; `None` when it was not running.
     fn finish(
         &self,
-        project: &ProjectId,
-        run: &RunId,
+        work: &mut Work,
+        ids: (&ProjectId, &RunId),
         finish: Finish<'_>,
-    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<Ended>, StoreError>> + Send;
 
     fn read(
         &self,
@@ -61,37 +67,38 @@ pub trait RunStore: Sync {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<ToolCallView>, StoreError>> + Send;
 
-    /// The tool and the exact endpoint of a run that is running, if it is.
-    fn running_endpoint(
+    /// The tool of a run that is running, if it is.
+    fn running_tool(
         &self,
         project: &ProjectId,
         run: &RunId,
-    ) -> impl Future<Output = Result<Option<(ToolName, Endpoint)>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<ToolName>, StoreError>> + Send;
 
-    /// The tool and the endpoint of a run, and whether it ended, if it exists.
+    /// The tool of a run, and whether it ended, if it exists.
     fn call_of(
         &self,
         project: &ProjectId,
         run: &RunId,
     ) -> impl Future<Output = Result<Option<RunCall>, StoreError>> + Send;
 
-    /// Fails each run that waits or is queued and that `scope` covers, with `reason` as its
-    /// output; their ids.
+    /// Fails, as part of `work`, each run of one of `tools` that waits or is queued, with
+    /// `reason` as its output; the runs it failed.
     fn fail_unstarted(
         &self,
-        project: &ProjectId,
-        scope: &Scope,
+        work: &mut Work,
+        failing: (&ProjectId, &[ToolName]),
         reason: &str,
-    ) -> impl Future<Output = Result<Vec<RunId>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Ended>, StoreError>> + Send;
 }
 
 /// Governance's decision on a tool call, and the approval of its exact effect.
 pub trait Governor: Sync {
+    /// The Grant of each endpoint the tool uses, every one of which applies.
     fn decide(
         &self,
         project: &ProjectId,
         tool: &ToolName,
-    ) -> impl Future<Output = Result<Grant, DecideError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Grant>, DecideError>> + Send;
 
     fn open_approval(
         &self,
@@ -99,6 +106,26 @@ pub trait Governor: Sync {
         run: &RunId,
         effect: &Value,
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
+}
+
+/// What decides a call a run asks for, as the record reads it before it records one.
+pub trait CallChecks: Sync {
+    /// The facts of `run`'s call of the endpoint `name` of `connector` by `tool`; `None` when the
+    /// tool does not use it.
+    fn facts(
+        &self,
+        asked: (&ProjectId, &RunId, &ToolName),
+        named: (&str, &str),
+    ) -> impl Future<Output = Result<Option<CallFacts>, StoreError>> + Send;
+
+    /// Records that `run`'s call of `sequence`, which `facts` decided, was refused for `refusal`,
+    /// as the record records a refusal a revocation caused; once, however often it is asked again.
+    fn refused(
+        &self,
+        ids: (&ProjectId, &RunId),
+        sequence: u32,
+        judged: (&CallFacts, Refusal),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// Records how a run ended.
@@ -109,4 +136,20 @@ pub trait RunRecorder: Sync {
         run: &RunId,
         outcome: Outcome,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// What a session's port answers: a future that may borrow the work it is part of.
+pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
+
+/// The sessions whose steps start runs, which the agent loop keeps. The composition root chooses
+/// whose, so it is a trait object.
+pub trait Sessions: Send + Sync {
+    /// Tells `session` that the run its step `step` started ended, as part of `work`, so the
+    /// session's turn is queued with it.
+    fn run_ended<'a>(
+        &'a self,
+        work: &'a mut Work,
+        project: &'a ProjectId,
+        step: (&'a AgentSessionId, &'a str),
+    ) -> Pending<'a, ()>;
 }

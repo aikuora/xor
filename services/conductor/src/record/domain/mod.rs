@@ -1,5 +1,6 @@
-//! The rules of the record, without I/O: what kinds of entry exist, which call a run may have
-//! recorded, which revocation, if any, refuses it, and, in `models`, which model call may leave.
+//! The rules of the record, without I/O: what kinds of entry exist, which revocation, if any,
+//! refuses a run's call, and, in `models`, which model call may leave. Which of a run's calls may
+//! be recorded is runs' rule, which the record applies again.
 
 mod models;
 
@@ -8,11 +9,8 @@ pub use models::{
     judge_model_call,
 };
 
-use crate::governance::{Endpoint, Standing};
+use crate::governance::Standing;
 use crate::ids::RevocationId;
-
-/// The sequence of a run's one call: a run makes one call until a request names its own.
-pub const FIRST_SEQUENCE: i32 = 1;
 
 /// What an entry records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,45 +77,20 @@ impl EntryKind {
     }
 }
 
-/// A run may have only its own exact call recorded, and only while it is running: `running` is
-/// its endpoint then, or `None` when it is not running.
-pub fn may_record(running: Option<&Endpoint>, asked: &Endpoint) -> bool {
-    running.is_some_and(|endpoint| endpoint == asked)
-}
-
-/// Whether a run's call may leave, given where its Grant and its connector's credential stand: only
-/// with both, and when either was revoked, the revocation that refuses it.
-pub fn allowed(grant: &Standing, credential: &Standing) -> Result<(), Option<RevocationId>> {
+/// The revocation that refuses a run's call, given where its Grant and its connector's credential
+/// stand, if either was revoked.
+pub fn revocation(grant: &Standing, credential: &Standing) -> Option<RevocationId> {
     match (grant, credential) {
-        (Standing::Applies, Standing::Applies) => Ok(()),
         (Standing::Revoked(revocation), _) | (_, Standing::Revoked(revocation)) => {
-            Err(Some(revocation.clone()))
+            Some(revocation.clone())
         }
-        _ => Err(None),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::governance::Method;
-
     use super::*;
-
-    fn endpoint(path: &str) -> Endpoint {
-        Endpoint {
-            connector: "notes".to_owned(),
-            name: "create".to_owned(),
-            method: Method::Post,
-            path: path.to_owned(),
-        }
-    }
-
-    #[test]
-    fn only_the_running_runs_own_call_is_recorded() {
-        assert!(may_record(Some(&endpoint("/notes")), &endpoint("/notes")));
-        assert!(!may_record(Some(&endpoint("/notes")), &endpoint("/admin")));
-        assert!(!may_record(None, &endpoint("/notes")));
-    }
 
     #[test]
     fn kinds_have_their_names() {
@@ -138,17 +111,16 @@ mod tests {
     }
 
     #[test]
-    fn a_call_needs_its_grant_and_its_credential_and_names_what_revoked_either() {
+    fn a_refused_call_names_what_revoked_its_grant_or_its_credential() {
         let grant = crate::ids::GrantId::parse("4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d").unwrap();
-        let revocation = RevocationId::from(grant);
-        let revoked = Standing::Revoked(revocation.clone());
-        assert_eq!(allowed(&Standing::Applies, &Standing::Applies), Ok(()));
+        let revoked = RevocationId::from(grant);
+        let standing = Standing::Revoked(revoked.clone());
+        assert_eq!(revocation(&Standing::Applies, &Standing::Applies), None);
         assert_eq!(
-            allowed(&revoked, &Standing::Applies),
-            Err(Some(revocation.clone()))
+            revocation(&standing, &Standing::Applies),
+            Some(revoked.clone())
         );
-        assert_eq!(allowed(&Standing::Applies, &revoked), Err(Some(revocation)));
-        assert_eq!(allowed(&Standing::Missing, &Standing::Applies), Err(None));
-        assert_eq!(allowed(&Standing::Applies, &Standing::Missing), Err(None));
+        assert_eq!(revocation(&Standing::Missing, &standing), Some(revoked));
+        assert_eq!(revocation(&Standing::Missing, &Standing::Applies), None);
     }
 }

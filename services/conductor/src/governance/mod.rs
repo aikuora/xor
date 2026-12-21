@@ -11,9 +11,10 @@ mod ports;
 mod tests;
 
 pub use adapters::http::router as platform_router;
-pub use adapters::postgres::{PgGovernance, endpoint as endpoint_of_row};
+pub use adapters::postgres::PgGovernance;
 pub use application::{
-    ChangesRefusal, DecideError, approve_changes, approved, decide, open_approval, standing,
+    ChangesRefusal, DecideError, approve_changes, approved, called, decide, open_approval,
+    tools_through, writes,
 };
 pub use domain::{
     Approved, Effect, Endpoint, Grant, Method, Newest, Scope, Standing, TOOL_NAME_MAX, ToolName,

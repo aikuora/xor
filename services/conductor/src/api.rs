@@ -78,16 +78,16 @@ struct PlatformDocument;
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Work",
-    version = "0.2.0",
-    description = "sandbox asks conductor which projects have work, then for a project's next run or build, and returns how each ended."
+    version = "0.3.0",
+    description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended."
 ))]
 struct WorkDocument;
 
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Record before sending",
-    version = "0.4.0",
-    description = "conductor records a run's call before egress sends it, only while a Grant of the run's tool applies to the call and its connector has a live credential, once per sequence of the run; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201."
+    version = "0.5.0",
+    description = "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201."
 ))]
 struct RecordDocument;
 

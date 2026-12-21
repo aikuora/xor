@@ -161,15 +161,7 @@ async fn revoke_handler(
         return no_grant();
     };
     let acting = (&admin.project, admin.person());
-    match revoke(
-        &platform.governance,
-        &platform.runs,
-        &platform,
-        acting,
-        &grant,
-    )
-    .await
-    {
+    match revoke(&platform.governance, &platform, &platform, acting, &grant).await {
         Ok(revoked) => Json(RevocationBody::new(&revoked, false)).into_response(),
         Err(RevokeRefusal::NotFound) => no_grant(),
         Err(RevokeRefusal::Store(_)) => internal(),

@@ -20,7 +20,8 @@ examples included, and reads only that schema's fields, refusing any other; chec
 values mean is the receiving unit's job. The one check it shares is `is_uuid`,
 since every id in the internal contracts is a UUID. Interface: `Request`, `Call`, `Answer`, `Error`,
 `Recorded`, `CredentialRequest`, `ModelProvider` with `PROVIDER_NAME_MAX_CHARS`, `Credential`,
-`ProjectKey`, `Work`, `RunResult`, the outbound
+`ProjectKey`, `Work`, `RunResult`, the call route's `AskedCall` and `CallDecision` with
+`CALL_ENDPOINT_MAX_CHARS`, `CALL_BODY_MAX_CHARS` and `CALL_REFUSALS`, the outbound
 requests' `OidcProviderRequest`, `OidcProvider`, `OidcTokenRequest` and `OidcToken` with their
 limits, the model call types below, `is_uuid`, and `one_of`, the schema of a string with a closed set of values.
 

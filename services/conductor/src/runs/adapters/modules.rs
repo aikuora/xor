@@ -1,5 +1,6 @@
 //! The ports of runs to the other modules of conductor, through their public interfaces. Governance
-//! decides with deploys' newest version, so its port is served by the platform's stores together.
+//! decides with deploys' newest version, and a call's facts are the record's reading of governance
+//! and credentials, so those ports are served by the platform's stores together.
 
 use serde_json::Value;
 
@@ -7,13 +8,17 @@ use crate::database::StoreError;
 use crate::governance::{DecideError, Grant, ToolName, decide, open_approval};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 use crate::platform::Platform;
-use crate::record::{EntryKind, PgRecord, record_event};
+use crate::record::{EntryKind, PgRecord, call_facts, record_event, record_refusal};
 
-use super::super::domain::Outcome;
-use super::super::ports::{Governor, RunRecorder};
+use super::super::domain::{CallFacts, Outcome, Refusal};
+use super::super::ports::{CallChecks, Governor, RunRecorder};
 
 impl Governor for Platform {
-    async fn decide(&self, project: &ProjectId, tool: &ToolName) -> Result<Grant, DecideError> {
+    async fn decide(
+        &self,
+        project: &ProjectId,
+        tool: &ToolName,
+    ) -> Result<Vec<Grant>, DecideError> {
         decide(&self.governance, &self.deploys, project, tool).await
     }
 
@@ -24,6 +29,25 @@ impl Governor for Platform {
         effect: &Value,
     ) -> Result<ApprovalId, StoreError> {
         open_approval(&self.governance, project, run, effect).await
+    }
+}
+
+impl CallChecks for Platform {
+    async fn facts(
+        &self,
+        asked: (&ProjectId, &RunId, &ToolName),
+        named: (&str, &str),
+    ) -> Result<Option<CallFacts>, StoreError> {
+        call_facts((&self.record, self), asked, named).await
+    }
+
+    async fn refused(
+        &self,
+        ids: (&ProjectId, &RunId),
+        sequence: u32,
+        judged: (&CallFacts, Refusal),
+    ) -> Result<(), StoreError> {
+        record_refusal(&self.record, ids, sequence, judged).await
     }
 }
 

@@ -63,18 +63,18 @@ pub enum Standing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
     pub connector: String,
-    /// The tool and the endpoint's name, for a Grant; `None` for a connector's credential.
-    pub use_of: Option<(ToolName, String)>,
+    /// The tool and the endpoint, for a Grant; `None` for a connector's credential.
+    pub use_of: Option<(ToolName, Endpoint)>,
 }
 
 impl Scope {
-    /// Whether a run of `tool`, calling `endpoint` of `connector`, depends on what was revoked.
-    pub fn covers(&self, tool: &ToolName, connector: &str, endpoint: &str) -> bool {
+    /// Whether a call of a run of `tool` that went to `connector` with `method` and `path`, as the
+    /// record keeps it, depends on what was revoked.
+    pub fn covers(&self, tool: &ToolName, (connector, method, path): (&str, &str, &str)) -> bool {
         self.connector == connector
-            && self
-                .use_of
-                .as_ref()
-                .is_none_or(|(covered, name)| covered == tool && name == endpoint)
+            && self.use_of.as_ref().is_none_or(|(covered, endpoint)| {
+                covered == tool && endpoint.method.as_str() == method && endpoint.path == path
+            })
     }
 }
 
@@ -124,15 +124,16 @@ mod tests {
             connector: "notes".to_owned(),
             use_of: None,
         };
-        assert!(credential.covers(&tool, "notes", "create"));
-        assert!(credential.covers(&other, "notes", "list"));
-        assert!(!credential.covers(&tool, "files", "create"));
+        assert!(credential.covers(&tool, ("notes", "POST", "/notes")));
+        assert!(credential.covers(&other, ("notes", "GET", "/notes")));
+        assert!(!credential.covers(&tool, ("files", "POST", "/notes")));
         let grant = Scope {
             connector: "notes".to_owned(),
-            use_of: Some((tool.clone(), "create".to_owned())),
+            use_of: Some((tool.clone(), notes("/notes").endpoint)),
         };
-        assert!(grant.covers(&tool, "notes", "create"));
-        assert!(!grant.covers(&other, "notes", "create"));
-        assert!(!grant.covers(&tool, "notes", "list"));
+        assert!(grant.covers(&tool, ("notes", "POST", "/notes")));
+        assert!(!grant.covers(&other, ("notes", "POST", "/notes")));
+        assert!(!grant.covers(&tool, ("notes", "GET", "/notes")));
+        assert!(!grant.covers(&tool, ("notes", "POST", "/notes/1")));
     }
 }

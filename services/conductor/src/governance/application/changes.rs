@@ -1,11 +1,14 @@
 //! A version's changes, approved by a project admin: each tool's use of each endpoint the newest
 //! version declares becomes a Grant with its values, so what the next version keeps carries over
-//! and what it changes waits again.
+//! and what it changes waits again. And where a tool's call of one endpoint stands.
 
 use crate::database::{StoreError, Work};
 use crate::ids::{PersonId, ProjectId};
 
 use super::super::domain::{Approved, Endpoint, Standing, ToolName, Use, applies};
+
+/// A tool's use of an endpoint, and where its Grant stands.
+pub type Called = (Endpoint, Standing);
 use super::super::ports::{ApprovalRecorder, GovernanceStore, Kept, UseOf, Versions};
 
 #[derive(Debug, thiserror::Error)]
@@ -111,4 +114,64 @@ pub async fn standing(
     } else {
         Ok(Standing::Missing)
     }
+}
+
+/// The endpoint `name` of `connector` as `tool` uses it, and where its Grant stands, read as part of
+/// `work`; `None` when the tool does not use it. The newest version says what the tool uses; a
+/// project with no version, which only a fixture has, uses what its live Grants allow.
+pub async fn called(
+    (store, versions): (&impl GovernanceStore, &impl Versions),
+    work: &mut Work,
+    tool: &ToolName,
+    (connector, name): (&str, &str),
+) -> Result<Option<Called>, StoreError> {
+    let endpoint = if let Some(newest) = versions.newest_in(work).await? {
+        newest
+            .uses
+            .into_iter()
+            .find(|each| {
+                each.tool == *tool
+                    && each.endpoint.connector == connector
+                    && each.endpoint.name == name
+            })
+            .map(|each| each.endpoint)
+    } else {
+        let use_of = UseOf {
+            tool,
+            connector,
+            endpoint: name,
+        };
+        let (live, _) = store.grant_of(work, use_of).await?;
+        live.map(|kept| kept.grant.endpoint)
+    };
+    let Some(endpoint) = endpoint else {
+        return Ok(None);
+    };
+    let standing = standing((store, versions), work, tool, &endpoint).await?;
+    Ok(Some((endpoint, standing)))
+}
+
+/// Every endpoint a Grant of `tool` approved as a write, revoked ones included, read as part of
+/// `work`.
+pub async fn writes(
+    store: &impl GovernanceStore,
+    work: &mut Work,
+    tool: &ToolName,
+) -> Result<Vec<Endpoint>, StoreError> {
+    store.writes(work, tool).await
+}
+
+/// Each tool with a live Grant through `connector`, whose runs need its credential.
+pub async fn tools_through(
+    store: &impl GovernanceStore,
+    project: &ProjectId,
+    connector: &str,
+) -> Result<Vec<ToolName>, StoreError> {
+    let mut tools: Vec<ToolName> = Vec::new();
+    for kept in store.live(project).await? {
+        if kept.grant.endpoint.connector == connector && !tools.contains(&kept.tool) {
+            tools.push(kept.tool);
+        }
+    }
+    Ok(tools)
 }

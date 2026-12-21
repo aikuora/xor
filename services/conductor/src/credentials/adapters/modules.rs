@@ -6,7 +6,7 @@ use protocol::{ModelProvider, Sealed};
 
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_providers, newest_uses};
-use crate::governance::Scope;
+use crate::governance::{Scope, tools_through};
 use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
 use crate::platform::Platform;
 use crate::record::{EntryKind, model_calls_settled, record_act, record_failed_runs, settled};
@@ -87,7 +87,9 @@ impl Revocations for Platform {
         revocation: &RevocationId,
         connector: &str,
     ) -> Result<Vec<RunId>, StoreError> {
-        let failed = fail(&self.runs, project, &scope(connector), REVOKED).await?;
+        let tools = tools_through(&self.governance, project, connector).await?;
+        let stores = (&self.runs, self.sessions.as_ref());
+        let failed = fail(stores, project, &tools, REVOKED).await?;
         record_failed_runs(&self.record, project, revocation, &failed).await?;
         Ok(failed)
     }

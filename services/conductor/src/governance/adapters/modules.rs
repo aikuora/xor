@@ -1,29 +1,31 @@
 //! Governance's ports to the other modules of conductor, through their public interfaces: runs,
 //! the record and deploys' newest version. Recording a revocation and judging its calls need both
-//! the record and runs, so that port is served by the platform's stores together.
+//! the record and runs, and a run's end tells the sessions, so those ports are served by the
+//! platform's stores together.
 
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_uses, newest_uses_in};
 use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
 use crate::platform::Platform;
 use crate::record::{EntryKind, record_act, record_event, record_failed_runs, settled};
-use crate::runs::{PgRuns, fail, queue};
+use crate::runs::{fail, queue};
 
-use super::super::domain::{Newest, Scope};
+use super::super::domain::{Newest, Scope, ToolName};
 use super::super::ports::{ApprovalRecorder, RunQueue, Versions};
 
-impl RunQueue for PgRuns {
+impl RunQueue for Platform {
     async fn queue(&self, project: &ProjectId, run: &RunId) -> Result<(), StoreError> {
-        queue(self, project, run).await
+        queue(&self.runs, project, run).await
     }
 
     async fn fail(
         &self,
         project: &ProjectId,
-        scope: &Scope,
+        tools: &[ToolName],
         reason: &str,
     ) -> Result<Vec<RunId>, StoreError> {
-        fail(self, project, scope, reason).await
+        let stores = (&self.runs, self.sessions.as_ref());
+        fail(stores, project, tools, reason).await
     }
 }
 

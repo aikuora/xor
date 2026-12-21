@@ -1,13 +1,56 @@
-//! A run's work, the one call it may make, and how it ended.
+//! A run's work, its limits, each call it asks to make, and how it ended.
 
-/// The request for the run's one exact call, as `conductor` issued it; it travels unchanged.
+/// The request for one of the run's calls, as `conductor` issued it; it travels unchanged.
 pub use protocol::Request;
 use serde_json::{Map, Value};
 
-/// Whether the tool's call is the one `request` allows: the same endpoint, named
-/// `<connector>.<endpoint>`.
-pub fn allows(request: &Request, endpoint: &str) -> bool {
-    endpoint.split_once('.') == Some((request.connector.as_str(), request.endpoint.as_str()))
+/// The wall time a run may take, its connector calls included, in milliseconds.
+pub const RUN_TIME_LIMIT_MILLIS: u64 = 30_000;
+/// The most memory a run may hold, every memory of its component together.
+pub const RUN_MEMORY_MAX_BYTES: usize = 256 * 1024 * 1024;
+/// What a run stopped at its time limit fails with.
+pub const TIME_LIMIT_REACHED: &str = "the tool ran past its time limit";
+/// What a run stopped at its memory limit fails with.
+pub const MEMORY_LIMIT_REACHED: &str = "the tool ran past its memory limit";
+
+/// How far a run may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunLimits {
+    pub time_millis: u64,
+    pub memory_bytes: usize,
+}
+
+/// The limits of every run.
+pub const RUN_LIMITS: RunLimits = RunLimits {
+    time_millis: RUN_TIME_LIMIT_MILLIS,
+    memory_bytes: RUN_MEMORY_MAX_BYTES,
+};
+
+/// A call a run's tool asks to make: its sequence within the run, the endpoint as
+/// `<connector>.<endpoint>`, and the body it would send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub sequence: u32,
+    pub endpoint: String,
+    pub body: String,
+}
+
+/// What `conductor` decided about an asked call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// It may leave, with this request.
+    Send(Request),
+    /// It may not, for this reason.
+    Refused(String),
+}
+
+/// Whether `request` is the one `conductor` issues for `asked` of `run_id`: the same run, sequence
+/// and endpoint, named `<connector>.<endpoint>`.
+pub fn issued_for(request: &Request, run_id: &str, asked: &Asked) -> bool {
+    request.run_id == run_id
+        && request.sequence == asked.sequence
+        && asked.endpoint.split_once('.')
+            == Some((request.connector.as_str(), request.endpoint.as_str()))
 }
 
 /// The body a tool's call sends, from its request: `{"path"?, "query"?, "body"?}` as JSON text,
@@ -39,7 +82,6 @@ pub struct Work {
     pub tool: String,
     /// The tool's input, as JSON text.
     pub input: String,
-    pub request: Request,
 }
 
 /// The external system's answer, as the tool sees it.

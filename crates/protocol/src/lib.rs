@@ -6,6 +6,7 @@
 //! the format every id shares.
 
 mod builds;
+mod calls;
 mod credentials;
 mod model_call;
 mod models;
@@ -14,6 +15,9 @@ mod sealed;
 
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
+};
+pub use calls::{
+    AskedCall, CALL_BODY_MAX_CHARS, CALL_ENDPOINT_MAX_CHARS, CALL_REFUSALS, CallDecision,
 };
 pub use credentials::{
     Credential, CredentialRequest, ISSUER_MAX_CHARS, ModelProvider, PROVIDER_NAME_MAX_CHARS,
@@ -62,11 +66,12 @@ fn outcomes() -> Object {
     one_of(&OUTCOMES)
 }
 
-/// The request every example shares: the notes connector's one endpoint.
+/// The request every example shares: the first call of a run, to the notes connector's `create`.
 pub(crate) fn request_example() -> Value {
     serde_json::json!({
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "sequence": 1,
         "connector": "notes",
         "endpoint": "create",
         "method": "POST",
@@ -74,7 +79,8 @@ pub(crate) fn request_example() -> Value {
     })
 }
 
-/// The request for one exact call, issued by `conductor` with a run's work. Not signed yet.
+/// The request for one exact call of a run, issued by `conductor` when the run asks for it, naming
+/// the call's sequence within the run. Not signed yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!(request_example())))]
@@ -83,6 +89,9 @@ pub struct Request {
     pub project_id: String,
     #[schema(format = "uuid")]
     pub run_id: String,
+    /// The call's place among the run's calls, from 1.
+    #[schema(minimum = 1)]
+    pub sequence: u32,
     #[schema(min_length = 1, max_length = 64)]
     pub connector: String,
     /// The endpoint's name within its connector, by which the tool calls it.
@@ -134,14 +143,14 @@ pub struct Recorded {
     pub entry_id: i64,
 }
 
-/// One run handed out to `sandbox`, with the request for its one exact call.
+/// One run handed out to `sandbox`: its tool and the input it runs with. Each call the tool makes
+/// is asked for on its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!({
     "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
     "tool": "add_note",
-    "input": {"text": "hello"},
-    "request": request_example()
+    "input": {"text": "hello"}
 })))]
 pub struct Work {
     #[schema(format = "uuid")]
@@ -150,7 +159,6 @@ pub struct Work {
     pub tool: String,
     #[schema(value_type = Object)]
     pub input: Value,
-    pub request: Request,
 }
 
 /// How a run ended.
@@ -219,6 +227,8 @@ mod tests {
         declares_its_examples::<Credential>();
         declares_its_examples::<ProjectKey>();
         declares_its_examples::<Work>();
+        declares_its_examples::<AskedCall>();
+        declares_its_examples::<CallDecision>();
         declares_its_examples::<RunResult>();
         declares_its_examples::<Build>();
         declares_its_examples::<BuildResult>();
@@ -236,15 +246,16 @@ mod tests {
             serde_json::to_value(schema).unwrap()["properties"][field]["maxLength"].as_u64()
         };
         let as_u64 = |value: usize| u64::try_from(value).ok();
-        assert_eq!(limit(Build::schema(), "bundle"), as_u64(BUNDLE_MAX_BYTES));
-        assert_eq!(
-            limit(BuildResult::schema(), "manifest"),
-            as_u64(MANIFEST_MAX_BYTES)
-        );
-        assert_eq!(
-            limit(BuildResult::schema(), "refusal"),
-            as_u64(REFUSAL_MAX_CHARS)
-        );
+        for (schema, field, most) in [
+            (Build::schema(), "bundle", BUNDLE_MAX_BYTES),
+            (AskedCall::schema(), "endpoint", CALL_ENDPOINT_MAX_CHARS),
+            (AskedCall::schema(), "body", CALL_BODY_MAX_CHARS),
+            (Call::schema(), "body", CALL_BODY_MAX_CHARS),
+            (BuildResult::schema(), "manifest", MANIFEST_MAX_BYTES),
+            (BuildResult::schema(), "refusal", REFUSAL_MAX_CHARS),
+        ] {
+            assert_eq!(limit(schema, field), as_u64(most), "{field}");
+        }
         let request = serde_json::to_value(CredentialRequest::schema()).unwrap();
         let issuer = request["oneOf"]
             .as_array()
@@ -368,6 +379,8 @@ mod tests {
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
+        round_trip::<AskedCall>("internal/work.openapi.json", "AskedCall").unwrap();
+        round_trip::<CallDecision>("internal/work.openapi.json", "CallDecision").unwrap();
         let outbound = "internal/outbound.openapi.json";
         round_trip::<OidcProviderRequest>(outbound, "OidcProviderRequest").unwrap();
         round_trip::<OidcProvider>(outbound, "OidcProvider").unwrap();
@@ -397,6 +410,11 @@ mod tests {
         assert_eq!(
             outcome["properties"]["outcome"]["enum"],
             serde_json::json!(["succeeded", "failed"])
+        );
+        let decision = serde_json::to_value(CallDecision::schema()).unwrap();
+        assert_eq!(
+            decision["properties"]["reason"]["enum"],
+            serde_json::json!(CALL_REFUSALS)
         );
     }
 }

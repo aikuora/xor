@@ -264,6 +264,7 @@ pub fn connector(project: &str, connector: &str) -> Value {
     json!({"purpose": "connector", "request": {
         "project_id": project,
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "sequence": 1,
         "connector": connector,
         "endpoint": "create",
         "method": "POST",

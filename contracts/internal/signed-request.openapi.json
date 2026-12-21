@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Signed request",
-    "description": "The request for one exact call, issued by conductor with a run's work, carried by sandbox to egress and by egress to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request.",
+    "description": "The request for one exact call of a run, naming its sequence within the run, issued by conductor when the run asks for the call, carried by sandbox to egress and by egress to the record and to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/calls": {
@@ -103,7 +103,8 @@
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+              "sequence": 1
             }
           }
         ]
@@ -128,10 +129,11 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call, issued by `conductor` with a run's work. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "sequence",
           "connector",
           "endpoint",
           "method",
@@ -171,6 +173,12 @@
           "run_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The call's place among the run's calls, from 1.",
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -181,7 +189,8 @@
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "sequence": 1
           }
         ]
       }

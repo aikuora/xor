@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Record before sending",
-    "description": "conductor records a run's call before egress sends it, only while a Grant of the run's tool applies to the call and its connector has a live credential, once per sequence of the run; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201.",
+    "description": "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/internal/v1/model-calls": {
@@ -84,7 +84,7 @@
             }
           },
           "409": {
-            "description": "Refused: the run is not running, the request is not the run's own, no Grant of its tool applies to it, its connector has no live credential, or the run's call of its sequence, the first until a request names its own, is recorded already; a refusal a revocation caused is recorded with the run and the revocation.",
+            "description": "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, its sequence is not the run's next or is past the 16 calls a run may make, or it would be the run's second call to an endpoint a Grant approved as a write; a refusal a revocation caused is recorded with the run and the revocation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -196,7 +196,8 @@
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+              "sequence": 1
             }
           }
         ]
@@ -641,10 +642,11 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call, issued by `conductor` with a run's work. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "sequence",
           "connector",
           "endpoint",
           "method",
@@ -684,6 +686,12 @@
           "run_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The call's place among the run's calls, from 1.",
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -694,7 +702,8 @@
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "sequence": 1
           }
         ]
       },

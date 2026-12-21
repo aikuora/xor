@@ -5,6 +5,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::database::{Hold, StoreError, Work, in_project, unknown};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RevocationId, RunId};
+use crate::runs::Sent;
 
 use super::super::domain::{EntryKind, ModelCall, SessionStep};
 use super::super::ports::{NewEntry, RecordStore, RecordedCall, Vouched};
@@ -34,6 +35,10 @@ macro_rules! model_call_columns {
 
 /// A model call's columns read back: session, session step, agent, provider, kind, model.
 type ModelRow = (String, String, String, String, String, String);
+
+/// A recorded call read back: its entry, run, connector, method and path, whether it is old, and
+/// whether it was marked uncertain.
+type CallRow = (i64, String, String, String, String, bool, bool);
 
 #[derive(Clone)]
 pub struct PgRecord {
@@ -155,6 +160,38 @@ impl RecordStore for PgRecord {
         append(work.connection(), project, (entry, insert)).await
     }
 
+    async fn sent(&self, work: &mut Work, run: &RunId) -> Result<Vec<Sent>, StoreError> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT connector, method, path FROM record_entry
+             WHERE kind = 'external_call' AND run_id = $1::uuid ORDER BY sequence",
+        )
+        .bind(run.as_str())
+        .fetch_all(work.connection())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(connector, method, path)| Sent {
+                connector,
+                method,
+                path,
+            })
+            .collect())
+    }
+
+    async fn append_uncertain(&self, project: &ProjectId, call: i64) -> Result<(), StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        sqlx::query(
+            "INSERT INTO record_entry (project_id, run_id, kind, connector, method, path, sequence)
+             SELECT project_id, run_id, 'external_call.uncertain', connector, method, path, sequence
+             FROM record_entry WHERE id = $1 AND kind = 'external_call'",
+        )
+        .bind(call)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     async fn model_call_recorded(
         &self,
         work: &mut Work,
@@ -257,7 +294,8 @@ impl RecordStore for PgRecord {
     /// Only calls recorded before the revocation's own entry count: a call is appended while its
     /// work holds the connector's calls and the revocation's entry while its work holds them
     /// alone, so the entries' ids order them exactly. A revocation without its entry counts every
-    /// call.
+    /// call. A call is uncertain once an entry marks its run's call of its sequence so, or any call
+    /// of its run, as entries did before calls named a sequence.
     async fn calls(
         &self,
         project: &ProjectId,
@@ -265,11 +303,12 @@ impl RecordStore for PgRecord {
         seconds: u32,
     ) -> Result<Vec<RecordedCall>, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        let rows: Vec<(String, bool, bool)> = sqlx::query_as(
-            "SELECT c.run_id::text,
+        let rows: Vec<CallRow> = sqlx::query_as(
+            "SELECT c.id, c.run_id::text, c.connector, c.method, c.path,
                     c.recorded_at < clock_timestamp() - make_interval(secs => $2),
                     EXISTS (SELECT 1 FROM record_entry u
-                            WHERE u.kind = 'external_call.uncertain' AND u.run_id = c.run_id)
+                            WHERE u.kind = 'external_call.uncertain' AND u.run_id = c.run_id
+                              AND (u.sequence IS NULL OR u.sequence = c.sequence))
              FROM record_entry c
              WHERE c.kind = 'external_call' AND c.connector = $1 AND c.run_id IS NOT NULL
                AND c.id < COALESCE((SELECT min(r.id) FROM record_entry r
@@ -285,9 +324,15 @@ impl RecordStore for PgRecord {
         .await?;
         transaction.commit().await?;
         rows.into_iter()
-            .map(|(run, old, uncertain)| {
+            .map(|(entry, run, connector, method, path, old, uncertain)| {
                 Ok(RecordedCall {
+                    entry,
                     run: RunId::parse(&run).map_err(|error| StoreError::Unknown(error.0))?,
+                    sent: Sent {
+                        connector,
+                        method,
+                        path,
+                    },
                     old,
                     uncertain,
                 })

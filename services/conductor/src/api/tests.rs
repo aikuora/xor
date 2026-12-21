@@ -42,6 +42,11 @@ const FINISH_RUN: Operation = Operation {
     method: "POST",
     path: "/internal/v1/projects/{project_id}/runs/{run_id}/result",
 };
+const ASK_CALL: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/runs/{run_id}/calls",
+};
 const RECORD_CALL: Operation = Operation {
     contract: RECORD,
     method: "POST",
@@ -117,6 +122,7 @@ fn notes_call(run: &str) -> Value {
         "request": {
             "project_id": PROJECT,
             "run_id": run,
+            "sequence": 1,
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
@@ -178,6 +184,21 @@ async fn work_and_record_refusals_are_declared() {
     );
     let malformed = Some(notes_call("nope"));
     assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
+    let asked = Some(asked_call(1, "notes.create"));
+    assert_eq!(
+        status(&internal, &ASK_CALL, &[PROJECT, "nope"], asked).await,
+        404
+    );
+    let long = Some(asked_call(1, &"n".repeat(130)));
+    assert_eq!(
+        status(&internal, &ASK_CALL, &[PROJECT, NOTHING], long).await,
+        400
+    );
+}
+
+/// The call of `sequence` to `endpoint` a run asks for.
+fn asked_call(sequence: u32, endpoint: &str) -> Value {
+    json!({"sequence": sequence, "endpoint": endpoint, "body": "{\"text\":\"hello\"}"})
 }
 
 /// An answer of the model that chose the tool `tool`, for the project `project`.
@@ -309,6 +330,21 @@ async fn internal_answers_are_declared_in_postgres() {
         status(&internal, &RECORD_CALL, &[], call.clone()).await,
         409
     );
+    let asked = Some(asked_call(1, "notes.create"));
+    let ran = [PROJECT, running.as_str()];
+    let decision = |asked: Option<Value>| {
+        let internal = &internal;
+        async move {
+            let answer = internal
+                .call(&ASK_CALL, &ran, asked.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(answer.status, 200);
+            answer.json::<Value>().unwrap()["decision"].clone()
+        }
+    };
+    assert_eq!(decision(asked.clone()).await, "refused");
     allowed(&database, PROJECT).await;
+    assert_eq!(decision(asked).await, "send");
     assert_eq!(status(&internal, &RECORD_CALL, &[], call).await, 201);
 }

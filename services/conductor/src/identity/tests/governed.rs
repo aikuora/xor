@@ -215,15 +215,33 @@ impl Platformed {
         (answer.status == 200).then(|| answer.json())
     }
 
-    /// `egress`'s request to record `run`'s call to `notes.create`.
+    /// `egress`'s request to record `run`'s first call, to `notes.create`.
     pub async fn record(&self, run: &str) -> Answer {
-        let body = json!({
-            "request": {"project_id": self.project, "run_id": run, "connector": "notes",
-                "endpoint": "create", "method": "POST", "path": "/notes"},
-            "body": "{\"text\":\"hello\"}"
-        });
+        self.record_request(
+            run,
+            &json!({"sequence": 1, "connector": "notes",
+            "endpoint": "create", "method": "POST", "path": "/notes"}),
+        )
+        .await
+    }
+
+    /// `egress`'s request to record `run`'s call that `request` names beside its project and run.
+    pub async fn record_request(&self, run: &str, request: &Value) -> Answer {
+        let mut request = request.clone();
+        request["project_id"] = self.project.clone().into();
+        request["run_id"] = run.into();
+        let body = json!({"request": request, "body": "{\"text\":\"hello\"}"});
         let call = Call::new("POST", "/internal/v1/records", &[]).json(&body);
         self.send_to(&self.internal, RECORD, call).await
+    }
+
+    /// `sandbox`'s request to make `run`'s call of `sequence` to `endpoint`: what conductor
+    /// decided.
+    pub async fn ask_call(&self, run: &str, sequence: u32, endpoint: &str) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/runs/{run_id}/calls";
+        let body = json!({"sequence": sequence, "endpoint": endpoint, "body": "{}"});
+        let call = Call::new("POST", path, &[&self.project, run]).json(&body);
+        self.send_to(&self.internal, WORK, call).await
     }
 
     /// `sandbox`'s report that `run` ended with `outcome`.

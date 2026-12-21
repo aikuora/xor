@@ -15,8 +15,8 @@ use crate::oidc::{self, OidcPorts};
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Signed request",
-    version = "0.2.0",
-    description = "The request for one exact call, issued by conductor with a run's work, carried by sandbox to egress and by egress to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request."
+    version = "0.3.0",
+    description = "The request for one exact call of a run, naming its sequence within the run, issued by conductor when the run asks for the call, carried by sandbox to egress and by egress to the record and to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request."
 ))]
 struct SignedRequestDocument;
 

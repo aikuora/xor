@@ -86,24 +86,43 @@ public interface; the `layers` check keeps it so.
   the project's newest version declares that use with those values, so a version that changes or
   removes them stops it when it is kept, and approving that version makes it apply again; the
   walking skeleton's fixture Grant keeps no values and applies only while the project has no
-  version. A tool is called only while exactly one of its Grants applies, and a write waits for the
-  approval of its exact effect (the tool and its input), which is answered once; approving a
+  version. A tool is called only while every endpoint it uses has a Grant that applies, and a call
+  any of whose Grants is a write waits for the approval of its exact effect (the tool and its
+  input), which is answered once; approving a
   version's changes writes its Grants and records the approval in one transaction. Revoking a
   Grant, which needs no new sign-in, marks it revoked by its person and records the revocation in
   one transaction that holds its connector's calls alone (a transaction-scoped advisory lock per
   project and connector, which a call being recorded holds shared), so each call is recorded wholly
   before the revocation, and counted by it, or after it, and refused; then it fails the runs
-  waiting or queued on it. The Grant's id is the revocation's. A revocation is `pending` until every
+  of its tool waiting or queued. The Grant's id is the revocation's. A revocation is `pending` until every
   call recorded through it before the revocation's own entry belongs to a run that ended, or was
   recorded longer ago than three of `link`'s call time limits, 90 seconds, and is then marked
   uncertain in the record; then `confirmed`. Three, since after a call is recorded `egress` may
   still be waiting on the record's answer, then opens the credential in `vault`, and only then
   sends, each an exchange `link` ends after 30 seconds. A call recorded after the revocation, once
-  the use is approved again, never moves it back to `pending`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `standing`, the
+  the use is approved again, never moves it back to `pending`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `called` (the
+  endpoint a tool uses by its name, and where its Grant stands), `writes` (every endpoint a Grant
+  of the tool approved as a write, revoked ones included), `tools_through` (the tools with a live
+  Grant through a connector), the
   route that approves an effect, and `console`'s routes of the waiting Grants, revoking one and a
   revocation's state.
-- **runs** owns `run`. Interface: the tool-call routes, the work routes, `queue`, `running_call`,
-  `call_of` and `fail`, which fails the waiting and queued runs a revocation covers with its reason.
+- **runs** owns `run`. A run keeps its tool and input, no longer an endpoint, and may name the
+  agent session and session step that started it, unique per session. Each call a running run
+  makes is asked of the call route first, which answers `send` with the request for it only for
+  the run's next sequence, up to 16 (`CALLS_MAX`), to an endpoint its tool uses with a Grant that
+  applies and a live credential, and at most one call to an endpoint a Grant of the tool approved
+  as a write, since an approval covers the tool's input and not each call's body; reads are bound
+  only by the 16. Anything else is `refused` with its reason (`not_running`, `not_used`,
+  `no_grant`, `credential_revoked`, `out_of_sequence`, `too_many_calls`, `second_write`). Of
+  those, the route records only a refusal a revocation of the call's Grant or credential caused,
+  through the record, as the record does; the record judges a request it sent again with the same
+  rule. A recorded call
+  counts as a write when it went where any write Grant of the tool points, so changing or revoking
+  that Grant never lets a second write through. When a run ends, by its result or failed by a
+  revocation, the run's session is told through `Sessions` in the same transaction; the production
+  adapter, `Sessionless`, does nothing. Interface: the tool-call routes, the work routes with the
+  call route, `queue`, `running_tool`, `call_of`, `fail`, which fails the waiting and queued runs of
+  the tools a revocation covers with its reason, `judge`, `Sessions` and `Sessionless`.
 - **record** owns `record_entry` and `record_content`: an entry per approval, per external call
   (its content, the call's body, kept apart), per finished run, per redemption of an invitation,
   per approval of a version's changes, per credential entered, per revocation, per call a revocation
@@ -111,13 +130,16 @@ public interface; the `layers` check keeps it so.
   retention role once a year old. An entry names the run it is about; for a refused sign-in to
   `console`, the issuer and subject of the person refused; for what a project admin did, the person
   who acted; and for a revocation and each refusal it caused, the revocation. A call is recorded
-  only while its run is running, the call is its own, a Grant of its tool applies to it and its
-  connector has a live credential; a running run's call refused because either was revoked leaves
-  one entry naming its run and the revocation. The Grant and the credential are read and the entry
-  written in one transaction that holds the connector's calls shared, so a revocation, which holds
+  only when the runs rule lets it leave: its run is running, its tool uses the endpoint, the
+  endpoint's Grant applies, its connector has a live credential, its sequence is the run's next up
+  to 16, and it is not a second write; a running run's call refused because its Grant or its
+  credential was revoked leaves one entry naming its run, the call's sequence and the revocation,
+  whether the call route or the record refused it, and only one however often the run asks for that
+  call again. The Grant, the credential and the run's calls are
+  read and the entry written in one transaction that holds the connector's calls shared, so a revocation, which holds
   them alone, either ended before they are read or waits until the entry commits. A run's call
-  carries its sequence, the first until a request names its own, and a sequence already recorded
-  for the run is refused. An entry about what a project
+  carries the sequence its request names, unique per run, so two calls asked at once cannot both
+  take one sequence, and a call recorded through a revocation is marked uncertain by its sequence. An entry about what a project
   admin did is written in the transaction of what they did (`record_act`). A model call is recorded
   before it leaves, naming its agent session, session step (`t<turn>/a<answer>/<attempt>`), agent,
   provider by its declared name and kind, and model, with its prompt's fingerprint as its content,
@@ -291,10 +313,12 @@ client secret and deploy credentials, with the operator's credential as a bearer
 the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, the
 [record before sending](../../contracts/internal/record.openapi.json) API, and the
-[request](../../contracts/internal/signed-request.openapi.json) for each run's exact call, not
-signed yet. The record API refuses, with `409`, a call whose run is not running, that is not the
-run's own, that no applying Grant of its tool allows, whose connector has no live credential, or
-whose sequence the run recorded already; a model call that is not the current model step of a
+[request](../../contracts/internal/signed-request.openapi.json) for each exact call of a run, naming
+its sequence, not signed yet. The work API's call route answers `200` with the decision, `400` for a
+call over its limits and `404` for a malformed id. The record API refuses, with `409` and the
+reason, a call whose run is not running, whose tool does not use its endpoint, that no applying
+Grant allows, whose connector has no live credential, whose sequence is not the run's next or past
+16, or that is a second write; a model call that is not the current model step of a
 running turn, not on the newest version's provider and model for its agent, without a live key
 for the provider's name and kind, or of a session step recorded already; and a model call's second
 outcome. An outcome is at most 2 MiB.
@@ -361,12 +385,14 @@ erDiagram
   and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
   purpose and name. `xor_conductor` may add
   one, and only mark one revoked or deleted.
-- **run:** a tool call: its input, its endpoint, its state, its output and its start-up time in
-  `sandbox`.
+- **run:** a tool call: its tool, its input, its state, its output, its start-up time in
+  `sandbox`, and the agent session and session step that started it, if one did, unique per
+  session; the endpoint columns of earlier runs stay, and new runs leave them empty.
 - **approval:** the exact effect a write waits on, `pending` or `approved`.
 - **record_entry, record_content:** what happened, and its content apart. An entry names its run,
   the person who acted, and the revocation it is about or that caused it, when it has them; a run's
-  call its sequence, unique per run; and a model call's entries its agent session, session step,
+  call its sequence, unique per run, and a call a revocation refused unique per run, revocation
+  and sequence; and a model call's entries its agent session, session step,
   agent, provider, provider kind and model, a model call unique per session step and its outcome
   (answered, failed or uncertain) too, an answer its finish. `xor_conductor` cannot
   change or delete either; it may only run `erase_record_content`, which deletes one entry's content
@@ -458,7 +484,7 @@ sequenceDiagram
   participant S as PgRuns
   H->>A: hand_out_work(project)
   A->>S: claim the oldest queued run, marking it running
-  H-->>H: 200 with the work and its request, 204, or 404 for a malformed project
+  H-->>H: 200 with the run, its tool and its input, 204, or 404 for a malformed project
 ```
 
 Approving a write, the route of the platform API:
@@ -478,6 +504,31 @@ sequenceDiagram
   H-->>H: 200, or 404 and 409
 ```
 
+Deciding a call a run asks for, for `sandbox`:
+
+```mermaid
+sequenceDiagram
+  participant H as runs http adapter
+  participant A as runs application
+  participant S as PgRuns
+  participant C as record and governance
+  H->>A: ask_call(project, run, sequence, endpoint)
+  A->>S: the run's tool while running
+  alt not running
+    H-->>H: 200, refused not_running
+  else running
+    A->>C: the endpoint its tool uses by that name, its Grant, the credential, the tool's writes, the run's calls
+    alt not used
+      H-->>H: 200, refused not_used
+    else its Grant or credential revoked
+      A->>C: call.refused entry naming the run and the revocation, once
+      H-->>H: 200, refused no_grant or credential_revoked
+    else judged
+      H-->>H: 200, send with the request for that sequence, or refused with why
+    end
+  end
+```
+
 Recording a call before it leaves, for `egress`:
 
 ```mermaid
@@ -487,20 +538,23 @@ sequenceDiagram
   participant Q as runs
   participant G as governance and credentials
   participant S as PgRecord
-  H->>A: record_call(request, body)
-  A->>Q: tool and endpoint of the run while running
-  alt not running, or not its endpoint
+  H->>A: record_call(request, sequence, body)
+  A->>Q: tool of the run while running
+  alt not running
     A-->>H: refused, 409
-  else its own call
+  else running
     A->>S: begin a transaction holding the connector's calls shared
-    A->>G: in it: does a Grant of its tool apply? is its connector's credential live?
-    alt either revoked
-      A->>S: call.refused entry naming the run and the revocation
+    A->>G: in it: the endpoint its tool uses, its Grant, the credential, the tool's writes
+    A->>S: in it: the run's calls recorded so far
+    alt not the endpoint the tool uses by that name
       A-->>H: refused, 409
-    else neither
+    else its Grant or credential revoked
+      A->>S: call.refused entry naming the run and the revocation, once
       A-->>H: refused, 409
-    else both
-      A->>S: content and external_call entry, in the held transaction
+    else not the next sequence, past 16, or a second write
+      A-->>H: refused, 409
+    else it may leave
+      A->>S: content and external_call entry with its sequence, in the held transaction
       A-->>H: 201 with the entry's id
     end
   end

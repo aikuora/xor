@@ -3,7 +3,7 @@
 //! outlived the time it may still take to arrive, when it is marked uncertain.
 
 use crate::database::{StoreError, Work};
-use crate::governance::{Endpoint, Scope};
+use crate::governance::Scope;
 use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
 
 use super::super::domain::EntryKind;
@@ -72,32 +72,19 @@ pub async fn settled(
         let Some(run) = runs.call_of(project, &call.run).await? else {
             continue;
         };
-        if run.ended
-            || call.uncertain
-            || !scope.covers(&run.tool, &run.endpoint.connector, &run.endpoint.name)
-        {
+        let went = (
+            call.sent.connector.as_str(),
+            call.sent.method.as_str(),
+            call.sent.path.as_str(),
+        );
+        if run.ended || call.uncertain || !scope.covers(&run.tool, went) {
             continue;
         }
         if call.old {
-            uncertain(store, project, &call.run, &run.endpoint).await?;
+            store.append_uncertain(project, call.entry).await?;
         } else {
             done = false;
         }
     }
     Ok(done)
-}
-
-/// Marks the call `run` recorded to `endpoint` uncertain.
-async fn uncertain(
-    store: &impl RecordStore,
-    project: &ProjectId,
-    run: &RunId,
-    endpoint: &Endpoint,
-) -> Result<(), StoreError> {
-    let entry = NewEntry {
-        run: Some(run),
-        endpoint: Some(endpoint),
-        ..entry(EntryKind::CallUncertain)
-    };
-    store.append(project, entry).await.map(drop)
 }

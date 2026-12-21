@@ -62,13 +62,23 @@ async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode
     (StatusCode::OK, Json(json!({"secret": "a-key"})))
 }
 
+/// `conductor` records the third call of a run, refusing any other, as its record does a
+/// sequence that is not the run's next.
+async fn record(Json(call): Json<Value>) -> (StatusCode, Json<Value>) {
+    if call["request"]["sequence"] == 3 {
+        (StatusCode::CREATED, Json(json!({"entry_id": 1})))
+    } else {
+        (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "refused: out_of_sequence"})),
+        )
+    }
+}
+
 /// `conductor` records, `vault` gives a key and the notes API creates a note, all at one base URL.
 async fn fake() -> String {
     let routes = Router::new()
-        .route(
-            "/internal/v1/records",
-            post(|| async { (StatusCode::CREATED, Json(json!({"entry_id": 1}))) }),
-        )
+        .route("/internal/v1/records", post(record))
         .route("/v1/credentials", post(credential))
         .route(
             "/notes",
@@ -94,6 +104,7 @@ fn notes_call() -> Value {
         "request": {
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "sequence": 3,
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
@@ -112,6 +123,16 @@ async fn a_recorded_call_is_answered_as_declared() {
         .await
         .unwrap();
     assert_eq!(answer.status, 200);
+}
+
+#[tokio::test]
+async fn a_call_is_recorded_with_its_requests_sequence() {
+    let base = fake().await;
+    let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
+    let mut call = notes_call();
+    call["request"]["sequence"] = 2.into();
+    let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+    assert_eq!(answer.status, 502);
 }
 
 #[tokio::test]

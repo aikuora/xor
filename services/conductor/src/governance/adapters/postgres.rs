@@ -169,6 +169,16 @@ impl GovernanceStore for PgGovernance {
         Ok((live, revoked))
     }
 
+    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
+        let kept = select(
+            work.connection(),
+            grants!("WHERE tool = $1 AND effect = 'write'"),
+            &[tool.as_str()],
+        )
+        .await?;
+        Ok(kept.into_iter().map(|kept| kept.grant.endpoint).collect())
+    }
+
     async fn live(&self, project: &ProjectId) -> Result<Vec<Kept>, StoreError> {
         self.select(
             project,
