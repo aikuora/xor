@@ -1,13 +1,23 @@
-//! Live text through PostgreSQL: each piece of an answer's text reaches every replica's listening
-//! connection with its project, session and session step, in order, before the answer is durable.
+//! Live text through PostgreSQL and the session stream: each piece of an answer's text reaches
+//! every replica's listening connection with its project, session and session step before the
+//! answer is durable, and the stream route, read over HTTP as an app reads it, sends the durable
+//! events once each, in order, after `Last-Event-ID`, with the live text between them.
 
 use std::time::Duration;
 
-use serde_json::Value;
+use axum::http::{HeaderMap, HeaderValue};
+use link::{Link, StreamLimits, StreamRequest, Streamed};
+use serde_json::{Value, json};
 use sqlx::postgres::PgListener;
+use tokio::net::TcpListener;
+
+use crate::identity::tests::{Call, project};
 
 use super::super::adapters::postgres::PIECES_CHANNEL;
-use super::{Reply, agents_platform};
+use super::super::adapters::stream::STREAMS_PER_SESSION;
+use super::{Agents, Reply, agents_platform, says};
+
+const STREAM: &str = "/v1/projects/{project_id}/sessions/{session_id}/stream";
 
 #[tokio::test]
 async fn live_text_reaches_every_replica_with_its_session_step_through_notify_in_postgres() {
@@ -45,4 +55,232 @@ async fn live_text_reaches_every_replica_with_its_session_step_through_notify_in
     assert!(pieces > 1, "a piece over 4 KiB was sent whole");
     let events = agents.events(&session).await;
     assert_eq!(events[1]["event"]["text"], text.as_str());
+}
+
+/// The platform API served on a free port, as `conductor serve` serves it: its base URL.
+async fn served(agents: &Agents) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = agents.platformed.router.clone();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    format!("http://{address}")
+}
+
+/// One frame of a session stream: its id, its event name, and its data.
+#[derive(Debug)]
+struct Frame {
+    id: Option<i64>,
+    event: Option<String>,
+    data: Value,
+}
+
+/// A session stream read over HTTP, frame by frame.
+struct Sse {
+    streamed: Streamed,
+    buffer: Vec<u8>,
+}
+
+/// Opens the stream of `session` of `project` at `base`, after `last` when given.
+async fn open(base: &str, (project, session): (&str, &str), last: Option<i64>) -> Streamed {
+    let mut headers = HeaderMap::new();
+    if let Some(last) = last {
+        headers.insert("last-event-id", HeaderValue::from(last));
+    }
+    let path = format!("/v1/projects/{project}/sessions/{session}/stream");
+    let request = StreamRequest {
+        method: "GET",
+        path: &path,
+        headers,
+        body: Vec::new(),
+    };
+    let limits = StreamLimits {
+        bytes: 1 << 20,
+        total: Duration::from_secs(60),
+        silence: Duration::from_secs(20),
+    };
+    let link = Link::new(base).unwrap();
+    link.send_streaming(request, limits).await.unwrap()
+}
+
+impl Sse {
+    async fn open(base: &str, ids: (&str, &str), last: Option<i64>) -> Self {
+        let streamed = open(base, ids, last).await;
+        assert_eq!(streamed.status, 200);
+        assert_eq!(streamed.headers["content-type"], "text/event-stream");
+        Self {
+            streamed,
+            buffer: Vec::new(),
+        }
+    }
+
+    /// The next frame that is not a comment.
+    async fn frame(&mut self) -> Frame {
+        loop {
+            match self.whole().map(|raw| parse(&raw)) {
+                Some(Some(frame)) => return frame,
+                Some(None) => {}
+                None => {
+                    let piece = self.streamed.next().await.unwrap().unwrap();
+                    self.buffer.extend_from_slice(&piece);
+                }
+            }
+        }
+    }
+
+    /// The first whole frame in the buffer, taken out of it.
+    fn whole(&mut self) -> Option<String> {
+        let end = self.buffer.windows(2).position(|pair| pair == b"\n\n")?;
+        let raw: Vec<u8> = self.buffer.drain(..end + 2).collect();
+        Some(String::from_utf8(raw).unwrap())
+    }
+
+    /// The durable frames up to the one of `seq`, as their ids, and the live text between them.
+    async fn until(&mut self, seq: i64) -> (Vec<i64>, String) {
+        let (mut ids, mut text) = (Vec::new(), String::new());
+        while ids.last().is_none_or(|last| *last < seq) {
+            let frame = self.frame().await;
+            match frame.id {
+                Some(id) => ids.push(id),
+                None => text.push_str(frame.data["text"].as_str().unwrap()),
+            }
+        }
+        (ids, text)
+    }
+}
+
+/// The frame `raw` holds, `None` for a comment.
+fn parse(raw: &str) -> Option<Frame> {
+    if raw.starts_with(':') {
+        return None;
+    }
+    let mut frame = Frame {
+        id: None,
+        event: None,
+        data: Value::Null,
+    };
+    for line in raw.lines().filter(|line| !line.is_empty()) {
+        match line.split_once(": ") {
+            Some(("id", id)) => frame.id = Some(id.parse().unwrap()),
+            Some(("event", event)) => frame.event = Some(event.to_owned()),
+            Some(("data", data)) => frame.data = serde_json::from_str(data).unwrap(),
+            _ => panic!("an unexpected line: {line}"),
+        }
+    }
+    Some(frame)
+}
+
+#[tokio::test]
+async fn a_stream_sends_live_text_while_the_model_holds_the_rest_then_the_durable_answer_in_postgres()
+ {
+    let agents = agents_platform().await;
+    let base = served(&agents).await;
+    let session = agents.session().await;
+    agents.say(&session, "Hi.").await;
+    let mut sse = Sse::open(&base, (agents.project(), &session), None).await;
+    let message = sse.frame().await;
+    assert_eq!(message.id, Some(1));
+    assert_eq!(message.data["event"]["type"], "message");
+    agents.script([Reply::Hold {
+        pieces: vec!["Hel".to_owned(), "lo".to_owned()],
+    }]);
+    agents.take().await;
+    let live = sse.frame().await;
+    assert_eq!((live.id, live.event.as_deref()), (None, Some("text")));
+    assert_eq!(
+        live.data,
+        json!({"session_step": "t1/a1/1", "text": "Hello"})
+    );
+    assert_eq!(agents.kinds(&session).await, ["message"]);
+    agents.answer_held("Hello, you.").await;
+    agents.take().await;
+    let answer = sse.frame().await;
+    assert_eq!(answer.id, Some(2));
+    assert_eq!(
+        answer.data["event"],
+        json!({"type": "answer", "text": "Hello, you.", "finish": "stop"})
+    );
+    assert_eq!(sse.frame().await.data["event"]["reason"], "answered");
+}
+
+#[tokio::test]
+async fn a_stream_reopened_after_an_event_gets_every_later_event_in_order_once_in_postgres() {
+    let agents = agents_platform().await;
+    let base = served(&agents).await;
+    let session = agents.session().await;
+    agents.say(&session, "One.").await;
+    agents.script([says("First.")]);
+    agents.take().await;
+    let ids = (agents.project(), session.as_str());
+    let mut sse = Sse::open(&base, ids, Some(1)).await;
+    agents.say(&session, "Two.").await;
+    agents.script([says("Second.")]);
+    agents.take().await;
+    let (seen, text) = sse.until(6).await;
+    assert_eq!(seen, [2, 3, 4, 5, 6]);
+    assert_eq!(text, "Second.");
+    let mut whole = Sse::open(&base, ids, None).await;
+    assert_eq!(whole.until(6).await.0, [1, 2, 3, 4, 5, 6]);
+}
+
+#[tokio::test]
+async fn a_ninth_stream_of_a_session_is_refused_until_one_closes_in_postgres() {
+    let agents = agents_platform().await;
+    let base = served(&agents).await;
+    let session = agents.session().await;
+    let ids = (agents.project(), session.as_str());
+    let mut open_streams = Vec::new();
+    for _ in 0..STREAMS_PER_SESSION {
+        open_streams.push(Sse::open(&base, ids, None).await);
+    }
+    let call = Call::new("GET", STREAM, &[agents.project(), &session]);
+    assert_eq!(agents.platformed.send(call).await.status, 429);
+    let other = agents.session().await;
+    let elsewhere = Sse::open(&base, (agents.project(), &other), None).await;
+    drop(open_streams.pop());
+    let mut status = 429;
+    for _ in 0..100 {
+        status = open(&base, ids, None).await.status;
+        if status == 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(status, 200, "a closed stream kept its slot");
+    drop(elsewhere);
+}
+
+#[tokio::test]
+async fn a_stream_of_another_projects_session_is_not_found_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    let platformed = &agents.platformed;
+    let (other, _) = project(&platformed.router, &platformed.operator, "other-notes").await;
+    let call = Call::new("GET", STREAM, &[&other, &session]);
+    assert_eq!(platformed.send(call).await.status, 404);
+    let missing = super::new_id(platformed).await;
+    let call = Call::new("GET", STREAM, &[agents.project(), &missing]);
+    assert_eq!(platformed.send(call).await.status, 404);
+    let mut headers = HeaderMap::new();
+    headers.insert("last-event-id", HeaderValue::from_static("x"));
+    let base = served(&agents).await;
+    let link = Link::new(&base).unwrap();
+    let path = format!(
+        "/v1/projects/{}/sessions/{session}/stream",
+        agents.project()
+    );
+    let request = StreamRequest {
+        method: "GET",
+        path: &path,
+        headers,
+        body: Vec::new(),
+    };
+    let limits = StreamLimits {
+        bytes: 1 << 16,
+        total: Duration::from_secs(10),
+        silence: Duration::from_secs(10),
+    };
+    assert_eq!(
+        link.send_streaming(request, limits).await.unwrap().status,
+        400
+    );
 }

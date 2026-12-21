@@ -13,6 +13,9 @@ use super::super::ports::{Held, Live, Posted, SessionStore, SessionView, ToolTra
 
 /// The channel that tells every replica a turn was queued.
 pub const TURNS_CHANNEL: &str = "xor_turns";
+/// The channel that tells every replica a session kept an event, naming its project, session and
+/// sequence.
+pub const EVENTS_CHANNEL: &str = "xor_session_events";
 /// The channel live text pieces travel on, each naming its project, session and session step.
 pub const PIECES_CHANNEL: &str = "xor_session_pieces";
 
@@ -67,7 +70,7 @@ pub(super) fn kept(row: &PgRow) -> Result<Kept, StoreError> {
 }
 
 /// Keeps `event` as the session's next event, on `connection`, whose transaction holds the
-/// session's row; its sequence.
+/// session's row, and tells every replica's streams of the session, once it commits.
 pub(super) async fn insert_event(
     connection: &mut PgConnection,
     (project, session): (&ProjectId, &AgentSessionId),
@@ -76,8 +79,11 @@ pub(super) async fn insert_event(
 ) -> Result<(), StoreError> {
     let body = serde_json::to_string(event).map_err(|error| unknown(&error.to_string()))?;
     sqlx::query(
-        "INSERT INTO session_event (project_id, session_id, seq, turn, kind, body, origin)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7)",
+        "WITH kept AS (
+             INSERT INTO session_event (project_id, session_id, seq, turn, kind, body, origin)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7) RETURNING seq)
+         SELECT pg_notify($8, json_build_object('project_id', $1, 'session_id', $2, 'seq', $3)::text)
+         FROM kept",
     )
     .bind(project.as_str())
     .bind(session.as_str())
@@ -86,6 +92,7 @@ pub(super) async fn insert_event(
     .bind(event.kind())
     .bind(body)
     .bind(origin)
+    .bind(EVENTS_CHANNEL)
     .execute(connection)
     .await?;
     Ok(())

@@ -96,6 +96,8 @@ pub fn fails(code: &'static str) -> Reply {
 struct Script {
     replies: VecDeque<Reply>,
     asked: Vec<Value>,
+    /// The entry of the last call held without an outcome.
+    held: Option<i64>,
 }
 
 /// The fake of `egress`'s model calls; its script, and conductor's internal API it records through.
@@ -196,6 +198,9 @@ async fn model_call(State(models): State<FakeModels>, Json(asked): Json<Value>) 
         return (status, Json(json!({"error": "refused"}))).into_response();
     }
     let entry = recorded["entry_id"].as_i64().unwrap();
+    if matches!(reply, Reply::Hold { .. }) {
+        models.script.lock().unwrap().held = Some(entry);
+    }
     let (posted, sent) = outcome(&asked["project_id"], reply, entry);
     if let Some(posted) = posted {
         let path = format!("/internal/v1/records/{entry}/outcome");
@@ -400,6 +405,19 @@ impl Agents {
         assert_eq!(status, 201, "{recorded}");
         let entry = recorded["entry_id"].as_i64().unwrap();
         let (posted, _) = outcome(&json!(self.project()), says("Recorded."), entry);
+        let path = format!("/internal/v1/records/{entry}/outcome");
+        assert_eq!(
+            send_internal(internal, &path, &posted.unwrap()).await.0,
+            201
+        );
+    }
+
+    /// Posts the held model call's outcome, an answer of `text`, as `egress` does once the model
+    /// wrote the rest.
+    pub async fn answer_held(&self, text: &str) {
+        let entry = self.models.script.lock().unwrap().held.take().unwrap();
+        let internal = self.models.internal.get().unwrap();
+        let (posted, _) = outcome(&json!(self.project()), says(text), entry);
         let path = format!("/internal/v1/records/{entry}/outcome");
         assert_eq!(
             send_internal(internal, &path, &posted.unwrap()).await.0,

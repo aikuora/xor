@@ -266,7 +266,20 @@ fn invalid_message() -> Response {
     )
 }
 
-fn event_body(kept: Kept) -> SessionEventBody {
+/// Whether `session` is one of `project`'s, as the answer to send when it is not.
+pub(super) async fn found(
+    platform: &Platform,
+    project: &ProjectId,
+    session: &AgentSessionId,
+) -> Result<(), Response> {
+    match read_session(&platform.agents, project, session).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(no_session()),
+        Err(_) => Err(internal()),
+    }
+}
+
+pub(super) fn event_body(kept: Kept) -> SessionEventBody {
     SessionEventBody {
         seq: kept.seq,
         turn: kept.turn,
@@ -311,10 +324,8 @@ async fn events_handler(
             "`after` must be at least 0 and `limit` from 1 to 500",
         );
     };
-    match read_session(&platform.agents, &project, &session).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return no_session(),
-        Err(_) => return internal(),
+    if let Err(refused) = found(&platform, &project, &session).await {
+        return refused;
     }
     match read_events(&platform.agents, &project, &session, page).await {
         Ok(events) => Json(SessionEventsBody {

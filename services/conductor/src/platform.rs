@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
-use crate::agents::{EgressModels, PgAgents, SessionTurns};
+use crate::agents::{EgressModels, PgAgents, SessionTurns, Streams};
 use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::governance::PgGovernance;
@@ -28,6 +28,8 @@ pub struct Platform {
     pub credentials: PgCredentials,
     pub metering: PgMetering,
     pub agents: PgAgents,
+    /// This replica's open session streams.
+    pub streams: Streams,
     /// Sessions' turns, which the record asks before a model call leaves.
     pub turns: Arc<dyn Turns>,
     /// The sessions a run's end moves.
@@ -63,6 +65,7 @@ impl Platform {
             credentials: PgCredentials::new(pool.clone()),
             metering: PgMetering,
             agents: PgAgents::new(pool.clone()),
+            streams: Streams::new(pool.clone()),
             turns: Arc::new(SessionTurns),
             sessions: Arc::new(SessionTurns),
             vault: units.vault,

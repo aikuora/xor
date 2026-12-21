@@ -12,6 +12,8 @@ axum.workspace = true
 # Reads the key id of an ID token's header, to ask egress for a key set that holds it.
 base64.workspace = true
 config.workspace = true
+# The `Stream` an agent session's event stream is written from, in that route's adapter alone.
+futures-util.workspace = true
 garde.workspace = true
 # The named adapters of `vault` and `egress`, each reached only at the base URL the operator
 # configures.
@@ -23,7 +25,7 @@ serde_json.workspace = true
 sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
 protocol.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
 utoipa.workspace = true
 utoipa-axum.workspace = true
 

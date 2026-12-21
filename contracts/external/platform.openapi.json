@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "paths": {
     "/v1/projects/{project_id}/acts": {
@@ -1118,6 +1118,87 @@
         }
       }
     },
+    "/v1/projects/{project_id}/sessions/{session_id}/stream": {
+      "get": {
+        "summary": "Streams a session's durable events, each with `id: <seq>` and the session event as `data`,\nfrom after `Last-Event-ID`, and the live text of its answers as `event: text` frames with no\nid and a `LiveText` as `data`; a live piece belongs to its session step's attempt, whose text an\n`attempt_dropped` event drops. A quiet stream sends a comment every 15 seconds.",
+        "operationId": "streamSession",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The sequence of the last event read; the stream starts after it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream, until the client goes away.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`Last-Event-ID` is not a sequence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The session has 8 streams open on this replica.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/projects/{project_id}/sign-in": {
       "post": {
         "summary": "Starts a sign-in at one of the project's providers, to redeem an invitation or to open a\nsession for a project admin; it sets the sign-in cookie, which the callback must find.",
@@ -2194,6 +2275,28 @@
         "examples": [
           {
             "grants": []
+          }
+        ]
+      },
+      "LiveText": {
+        "type": "object",
+        "description": "A live piece of an answer's text, the `data` of an `event: text` frame, by the session step\nwhose attempt wrote it.",
+        "required": [
+          "session_step",
+          "text"
+        ],
+        "properties": {
+          "session_step": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "session_step": "t1/a1/1",
+            "text": "I added "
           }
         ]
       },

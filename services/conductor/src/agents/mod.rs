@@ -11,10 +11,11 @@ mod domain;
 mod ports;
 
 pub use adapters::egress::EgressModels;
-pub use adapters::http::router as platform_router;
 pub use adapters::operation::router as operation_router;
+pub use adapters::platform_router;
 pub use adapters::postgres::PgAgents;
 pub use adapters::serve::serve_turns;
+pub use adapters::stream::{LiveTextBody, Streams};
 pub use adapters::turns::SessionTurns;
 
 #[cfg(test)]

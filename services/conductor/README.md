@@ -323,9 +323,17 @@ public interface; the `layers` check keeps it so.
   an input that cannot run, or with no Grant gives the model an error, and an output over 64 KiB
   gives it `output_too_large`. A turn whose tool call waits for its run lets go of itself and holds
   nothing; the run's end queues it. A turn has at most 16 answers, 16 tool calls per answer, and 15
-  minutes not counting its waits for runs. The trace reads the record, metering, runs and the
-  events' tool calls, never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`,
-  `serve_turns`, the platform API's session routes and the operation API's sessions and trace.
+  minutes not counting its waits for runs. Each kept event is told with `NOTIFY` on
+  `xor_session_events`, naming the project, session and sequence. A session's stream, as
+  `text/event-stream`, sends each durable event with `id: <seq>`, from after `Last-Event-ID`, and
+  its live text as `event: text` with no id and the session step; each replica listens on one
+  connection, opened with its first stream, and hands each piece and kept event to the open
+  streams of its session, and a stream reads from the database the events after the last it sent,
+  once subscribed, so it misses none and sends none twice, and again when quiet for 15 seconds. A
+  session has at most 8 streams open on a replica; one more gets `429`, and a stream that closes
+  gives its place back. The trace reads the record, metering, runs and the events' tool calls,
+  never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`, `serve_turns`, `Streams`,
+  the platform API's session routes with the stream and the operation API's sessions and trace.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
