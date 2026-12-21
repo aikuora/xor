@@ -103,7 +103,33 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
     ) -> Result<T, SettingError> {
         serde_json::from_str(&self.required(name)?).map_err(|_| invalid(name, expected))
     }
+
+    /// The duration in `name`, a whole number of seconds, minutes or hours such as `90s`, `30m`
+    /// or `12h`, in seconds; `None` when it is not set or set to nothing. `expected` says what it
+    /// must be, its bounds included, which the caller checks.
+    ///
+    /// # Errors
+    ///
+    /// When it is set to something else, or to more seconds than a `u32` holds.
+    pub fn seconds(&self, name: &str, expected: &'static str) -> Result<Option<u32>, SettingError> {
+        let Some(text) = self.optional(name) else {
+            return Ok(None);
+        };
+        let refused = || invalid(name, expected);
+        let unit = text.chars().last().ok_or_else(refused)?;
+        let (_, per) = SECONDS_PER
+            .iter()
+            .find(|(named, _)| *named == unit)
+            .ok_or_else(refused)?;
+        let count: u32 = text[..text.len() - unit.len_utf8()]
+            .parse()
+            .map_err(|_| refused())?;
+        count.checked_mul(*per).map(Some).ok_or_else(refused)
+    }
 }
+
+/// The seconds in each unit a duration may be written in.
+const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
 
 /// `port` on every interface, the default address a unit listens on in its container.
 #[must_use]
@@ -195,6 +221,43 @@ mod tests {
         assert_eq!(read.postgres_url("LONG").unwrap(), "postgresql://db/x");
         for name in ["OTHER", "BARE", "UNSET"] {
             assert!(read.postgres_url(name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_duration_is_whole_seconds_minutes_or_hours() {
+        let pairs = [
+            ("S", "90s"),
+            ("M", "30m"),
+            ("H", "12h"),
+            ("Z", "0s"),
+            ("E", ""),
+        ];
+        let read = settings(&pairs);
+        for (name, seconds) in [("S", 90), ("M", 1800), ("H", 43_200), ("Z", 0)] {
+            assert_eq!(
+                read.seconds(name, "a duration"),
+                Ok(Some(seconds)),
+                "{name}"
+            );
+        }
+        assert_eq!(read.seconds("E", "a duration"), Ok(None));
+        assert_eq!(read.seconds("UNSET", "a duration"), Ok(None));
+        for text in [
+            "12",
+            "h",
+            "1.5h",
+            "-1m",
+            "1d",
+            "99999999999h",
+            "1193047h",
+            "5 s",
+        ] {
+            assert_eq!(
+                settings(&[("D", text)]).seconds("D", "a duration"),
+                Err(invalid("D", "a duration")),
+                "{text}"
+            );
         }
     }
 

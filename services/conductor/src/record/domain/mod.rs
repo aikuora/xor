@@ -6,8 +6,7 @@ mod models;
 mod steps;
 
 pub use models::{
-    MODEL_CALL_SECONDS, ModelCall, ModelRefusal, Observed, SessionStep, answer_content,
-    judge_model_call,
+    ModelCall, ModelCallTime, ModelRefusal, Observed, SessionStep, answer_content, judge_model_call,
 };
 pub use steps::{KeptOutcome, KeptStep};
 

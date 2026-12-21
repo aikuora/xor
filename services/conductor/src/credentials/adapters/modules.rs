@@ -110,6 +110,12 @@ impl Revocations for Platform {
         provider: &ModelProvider,
         revocation: &RevocationId,
     ) -> Result<bool, StoreError> {
-        model_calls_settled(&self.record, project, (provider, revocation)).await
+        model_calls_settled(
+            &self.record,
+            project,
+            (provider, revocation),
+            self.models.time(),
+        )
+        .await
     }
 }

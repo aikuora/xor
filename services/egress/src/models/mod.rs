@@ -13,4 +13,4 @@ pub use adapters::conductor::ConductorRecords;
 pub use adapters::http::{ModelPorts, router};
 pub use adapters::rig_providers::{ANSWER_LIMITS, RigProviders};
 pub use adapters::vault::VaultKeys;
-pub use application::{CallModel, Ports};
+pub use application::{ANSWER_TIME, CallModel, Ports};

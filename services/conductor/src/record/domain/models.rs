@@ -7,10 +7,36 @@ use serde_json::json;
 use crate::governance::Standing;
 use crate::ids::{AgentSessionId, RevocationId};
 
-/// The longest `egress` reads a model's answer, in seconds.
+/// The longest `egress` reads a model's answer, in seconds, unless its operator shortens it.
 pub const MODEL_CALL_SECONDS: u32 = 600;
 /// The most digits of each number of a session step.
 const STEP_DIGITS: usize = 9;
+
+/// How long `egress` reads a model's answer, in seconds, as its operator set it: positive and at
+/// most `MODEL_CALL_SECONDS`, which it is unless shortened, as a test that waits for a lost call
+/// does. `conductor` must be given the same as `egress`, so it never takes a call for lost while
+/// `egress` may still post its outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelCallTime(u32);
+
+impl ModelCallTime {
+    /// `seconds`, only when positive and at most `MODEL_CALL_SECONDS`.
+    pub fn new(seconds: u32) -> Option<Self> {
+        (1..=MODEL_CALL_SECONDS)
+            .contains(&seconds)
+            .then_some(Self(seconds))
+    }
+
+    pub fn seconds(self) -> u32 {
+        self.0
+    }
+}
+
+impl Default for ModelCallTime {
+    fn default() -> Self {
+        Self(MODEL_CALL_SECONDS)
+    }
+}
 
 /// A model call's session step, `t<turn>/a<answer>/<attempt>`, each number of 1 to 9 digits.
 #[derive(Debug, Clone, PartialEq, Eq)]

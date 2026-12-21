@@ -52,3 +52,24 @@ curl -X POST <the platform's address>/v1/projects/<the project's id>/approvals/<
 ```
 
 Ctrl-D ends the chat.
+
+## On this repository's local run
+
+`moon run local:up` prints the platform's address, how to sign in, the notes API's key and a model
+provider's key to enter in `console`, and the line that starts the chat. Every model call there
+reaches the test model provider, which accepts any key and, with nothing scripted, answers from the
+last message: `add a note <text>` asks for `add_note` with that text, `list my notes` for
+`list_notes`, and a tool's result is answered with its text. After `xor login --operator
+<platform>`, from this folder, which holds `xor/`:
+
+```sh
+xor projects create notes --oidc <issuer> --client-id xor-console
+xor deploy
+(cd ../.. && moon run local:tool -- <the project's id> examples/notes/xor)
+cd apps/chat && pnpm start --platform <platform> --project <the project's id>
+```
+
+Then, in `console`, approve the version, enter both keys, and in the chat write `add a note buy
+milk`: the tool call waits for its approval, which the `curl` above gives, and its result follows;
+`list my notes` lists it at once. To talk to Anthropic itself, start the run with
+`XOR_EGRESS_MODEL_PROVIDERS= moon run local:up` and enter a real key instead.

@@ -39,13 +39,14 @@ fn outbound_api(oidc: OidcPorts, models: ModelPorts) -> Router {
 }
 
 /// The model calls' ports, each reaching what `config` names, every answer within the production
-/// limits.
+/// limits and read for as long as the operator set.
 fn model_ports(config: &Config) -> anyhow::Result<ModelPorts> {
     Ok(CallModel::new(models::Ports {
         records: ConductorRecords::new(&config.conductor_url)?,
         keys: VaultKeys::new(&config.vault_url, &config.vault_key)?,
         providers: RigProviders::new(&config.model_providers, ANSWER_LIMITS)?,
-    }))
+    })
+    .with_answer_time(config.model_call_time))
 }
 
 #[tokio::main]

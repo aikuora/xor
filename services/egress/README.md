@@ -24,8 +24,12 @@ base must be an http or https URL, and an issuer has no query or fragment. Each 
 provider is reached at its official address, `https://api.anthropic.com` for `anthropic` and
 `https://api.openai.com/v1` for `openai`, unless `XOR_EGRESS_MODEL_PROVIDERS`, a JSON object of
 kinds to base URLs such as `{"anthropic": "http://model:8080"}`, replaces the whole table: a kind
-it leaves out is not reached at all. Each base must be an http or https URL with no query or
-fragment. It refuses to start when any setting is missing or invalid. Every connection goes
+it leaves out is not reached at all, and set to nothing it is as if unset. Each base must be an http or https URL with no query or
+fragment. `XOR_EGRESS_MODEL_CALL_TIME` is how long a model's answer is read, from asking it: a
+duration such as `90s` or `10m`, positive and at most `600s`, the default, and the same as
+`conductor`'s `XOR_CONDUCTOR_MODEL_CALL_TIME`, so `conductor` never takes a call for lost while
+`egress` may still post its outcome; only a test that waits for a lost call shortens it. It refuses
+to start when any setting is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
 no proxy, and reads at most 64 KiB of an external system's or an OIDC provider's answer. `egress`
 turns on `link`'s `tls` feature, so it reaches model providers over HTTPS, verified against the
@@ -114,7 +118,8 @@ OpenAI's Responses API. The cache asks for the short retention and is ignored wh
 and a reasoning effort is rig's `Reasoning::Effort`. rig's transport is `link`, through rig's
 `HttpClientExt`, so a provider's answer is cut at 16 MiB (`ANSWER_BYTES`), 600 seconds
 (`ANSWER_TOTAL`) and 120 seconds of silence (`ANSWER_SILENCE`), and the whole answer at 600 seconds
-(`ANSWER_TIME`); each limit is injectable for the tests. Text is told as it arrives; a tool choice
+(`ANSWER_TIME`), or the shorter `XOR_EGRESS_MODEL_CALL_TIME`; each limit is injectable for the
+tests. Text is told as it arrives; a tool choice
 only once whole, at the end of its block; usage and why the answer ended only from the end of the
 stream. The model's reasoning is never told. Every form of the key (raw, JSON-escaped,
 percent-encoded, form-encoded and base64, also inside a longer encoded text) is struck from each

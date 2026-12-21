@@ -102,7 +102,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let units = platform::Units {
         vault: vault::VaultApi::new(&config.vault_url, &config.vault_key)?,
         egress: identity::EgressApi::new(&config.egress_url)?,
-        models: agents::EgressModels::new(&config.egress_url)?,
+        models: agents::EgressModels::new(&config.egress_url, config.model_calls)?,
     };
     let files = config
         .console_dir

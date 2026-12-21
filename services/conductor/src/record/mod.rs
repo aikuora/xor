@@ -16,7 +16,7 @@ pub use application::{
     record_failed_runs, record_refusal, record_refused_sign_in, refused_sign_ins,
     session_model_steps, settled,
 };
-pub use domain::{EntryKind, KeptOutcome, KeptStep, SessionStep};
+pub use domain::{EntryKind, KeptOutcome, KeptStep, ModelCallTime, SessionStep};
 pub use ports::{Pending, Turns};
 
 #[cfg(test)]

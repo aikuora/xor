@@ -1,5 +1,6 @@
-// What console's end-to-end test asks outside the browser: tool calls through the platform API, which
-// has no identity yet, a session read with a copied cookie, and the notes API's notes.
+// What console's end-to-end test asks outside the browser: tool calls and sessions' events through
+// the platform API, which has no identity yet, a session read with a copied cookie, and the notes
+// API's notes.
 import { setTimeout as pause } from "node:timers/promises";
 
 /** How often a state is asked again, and for how long, before the test gives up on it. */
@@ -66,6 +67,27 @@ export class Platform {
       await pause(POLL_MS);
     }
     throw new Error(`the tool call ${id} did not finish`);
+  }
+
+  /** The durable events of an agent's session after the event `after`, in order. */
+  async events(session: string, after: number): Promise<unknown[]> {
+    const { status, body } = await this.ask(`/sessions/${session}/events?after=${after}&limit=500`);
+    const events = field(body, "events");
+    if (status !== 200 || !Array.isArray(events)) throw new Error(`no events: ${body}`);
+    return events;
+  }
+
+  /** Once the platform API answers again, as after `conductor` started: the session's state. */
+  async upAgain(session: string): Promise<string> {
+    const started = Date.now();
+    while (Date.now() - started < CALL_LIMIT_MS) {
+      const answer = await send(
+        `${this.address}/v1/projects/${this.project}/sessions/${session}`,
+      ).catch(() => undefined);
+      if (answer?.status === 200) return text(answer.body, "state");
+      await pause(POLL_MS);
+    }
+    throw new Error("the platform API did not answer again");
   }
 
   /** The status the session route answers a request that carries `cookie`, as a copy would. */

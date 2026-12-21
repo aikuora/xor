@@ -5,8 +5,6 @@
 
 use protocol::{ModelCallRequest, ModelLine};
 
-use crate::record::model_call_limit;
-
 use super::super::domain::{
     Answer, Attempt, Event, INPUT_TOO_LONG, KeptAttempt, MAX_ATTEMPTS, ModelStep, Next, Seen, Stop,
     conversation, next, origin, pieces,
@@ -93,7 +91,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             Next::Lost => return Err(TurnError::Lost),
             Next::Wait => {
                 self.store
-                    .await_outcome(turn.held, model_call_limit())
+                    .await_outcome(turn.held, self.models.outcome_seconds())
                     .await?;
                 Settled::Done(Answered::Waits)
             }

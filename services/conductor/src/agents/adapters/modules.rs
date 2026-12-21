@@ -115,7 +115,13 @@ impl Steps for Platform {
         turn: u32,
     ) -> Result<Vec<(ModelStep, KeptAttempt)>, StoreError> {
         let prefix = turn_prefix(turn);
-        let kept = session_model_steps(&self.record, project, (session, &prefix)).await?;
+        let kept = session_model_steps(
+            &self.record,
+            project,
+            (session, &prefix),
+            self.models.time(),
+        )
+        .await?;
         let mut attempts = Vec::new();
         for step in kept {
             attempts.extend(attempt(step)?);
@@ -130,7 +136,8 @@ impl Steps for Platform {
         step: &ModelStep,
     ) -> Result<bool, StoreError> {
         let step = step.to_string();
-        let kept = session_model_steps(&self.record, project, (session, &step)).await?;
+        let kept = session_model_steps(&self.record, project, (session, &step), self.models.time())
+            .await?;
         let Some(kept) = kept.into_iter().find(|kept| kept.step == step) else {
             return Ok(false);
         };
@@ -209,7 +216,8 @@ impl Traces for Platform {
         project: &ProjectId,
         session: &AgentSessionId,
     ) -> Result<Vec<ModelTrace>, StoreError> {
-        let kept = session_model_steps(&self.record, project, (session, "")).await?;
+        let kept =
+            session_model_steps(&self.record, project, (session, ""), self.models.time()).await?;
         let entries: Vec<i64> = kept.iter().filter_map(|step| step.outcome_entry).collect();
         let mut work = Work::begin(&self.agents.pool, project).await?;
         let tokens = model_tokens_of(&self.metering, &mut work, &entries).await?;

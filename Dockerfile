@@ -2,10 +2,13 @@
 # Compose builds every unit from here; the build stage is shared, and its caches persist between
 # builds so a change recompiles only what it touches. egress is built on its own, since cargo unifies
 # the features of the packages one build names: built together, its TLS would reach every unit.
+# The local run's test model provider, `model`, has a stage of its own that no unit's image builds.
 
-FROM rust:1.100.1-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS source
 WORKDIR /src
 COPY . .
+
+FROM source AS build
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=xor-cargo-target,target=/src/target,sharing=locked \
     cargo build --release --locked -p conductor -p vault -p sandbox \
@@ -39,6 +42,21 @@ RUN apt-get update \
 USER xor
 COPY --from=build /out/egress /usr/local/bin/egress
 ENTRYPOINT ["egress"]
+
+# The test model provider, for the local run and the tests only: built in a cargo build of its own,
+# so it shares no features with a unit, and copied into no unit's image.
+FROM source AS model-build
+RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=xor-cargo-target,target=/src/target,sharing=locked \
+    cargo build --release --locked -p test-model \
+    && mkdir -p /out \
+    && cp target/release/model /out/
+
+# Its provider port and its control port.
+FROM runtime AS model
+COPY --from=model-build /out/model /usr/local/bin/model
+EXPOSE 8080 8081
+ENTRYPOINT ["model"]
 
 # sandbox's builds compile a bundle with ComponentizeJS on Node: its dependencies come from the
 # lockfile, and only the compiler's own reach the image.

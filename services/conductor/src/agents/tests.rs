@@ -28,6 +28,7 @@ use crate::identity::tests::governed::ADMIN;
 use crate::identity::tests::modelled::agents;
 use crate::identity::tests::{Answer, Call, Platformed, platformed_with};
 use crate::platform::Platform;
+use crate::record::ModelCallTime;
 
 use super::adapters::egress::EgressModels;
 use super::application::{Loop, Taken, claim_turn, take_up};
@@ -252,7 +253,7 @@ pub async fn agents_platform() -> Agents {
     let mut kept = None;
     let platformed = platformed_with(|platform| {
         let platform = Platform {
-            models: EgressModels::new(&base).unwrap(),
+            models: EgressModels::new(&base, ModelCallTime::default()).unwrap(),
             ..platform
         };
         kept = Some(platform.clone());

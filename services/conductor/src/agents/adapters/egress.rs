@@ -8,7 +8,7 @@ use axum::http::header::CONTENT_TYPE;
 use link::{ClientError, HeaderMap, Link, StreamLimits, StreamRequest, Streamed};
 use protocol::{ModelCallRequest, ModelLine};
 
-use crate::record::model_call_limit;
+use crate::record::{ModelCallTime, model_call_limit};
 
 use super::super::ports::{AskError, Lines, Models};
 
@@ -19,17 +19,25 @@ const ANSWER_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// only while a form of a key may run across it, and a model thinks before it writes.
 const SILENCE: Duration = Duration::from_secs(150);
 
-/// `egress`'s model calls at `base`.
+/// `egress`'s model calls at `base`, each answer read for as long as `egress` may take on it.
 #[derive(Clone)]
 pub struct EgressModels {
     link: Link,
+    time: ModelCallTime,
 }
 
 impl EgressModels {
-    pub fn new(base: &str) -> Result<Self, ClientError> {
+    /// `egress`'s model calls at `base`, where it reads each answer for `time`.
+    pub fn new(base: &str, time: ModelCallTime) -> Result<Self, ClientError> {
         Ok(Self {
             link: Link::new(base)?.with_answer_limit(ANSWER_MAX_BYTES),
+            time,
         })
+    }
+
+    /// How long `egress` reads each answer, as its operator set it.
+    pub fn time(&self) -> ModelCallTime {
+        self.time
     }
 }
 
@@ -73,6 +81,10 @@ impl Lines for EgressLines {
 impl Models for EgressModels {
     type Lines = EgressLines;
 
+    fn outcome_seconds(&self) -> u32 {
+        model_call_limit(self.time)
+    }
+
     async fn ask(&self, request: &ModelCallRequest) -> Result<EgressLines, AskError> {
         let body = serde_json::to_vec(request).map_err(|_| AskError::Invalid)?;
         let mut headers = HeaderMap::new();
@@ -85,7 +97,7 @@ impl Models for EgressModels {
         };
         let limits = StreamLimits {
             bytes: ANSWER_MAX_BYTES,
-            total: Duration::from_secs(u64::from(model_call_limit())),
+            total: Duration::from_secs(u64::from(self.outcome_seconds())),
             silence: SILENCE,
         };
         let streamed = self

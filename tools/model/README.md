@@ -2,8 +2,11 @@
 
 The test model provider. It answers as Anthropic's Messages API and OpenAI's Responses API, the
 way rig 0.47.2 reads them, with what each test scripts, and keeps every request it receives. It is
-test support for `egress` and for whoever runs the platform against it. It is no unit: no image
-and no part of the local run.
+test support for `egress` and for whoever runs the platform against it. It is no unit and is never
+deployed outside the local run and the tests: the root `Dockerfile` builds it as the target `model`,
+in a cargo build of its own that no unit's image copies, and the local run
+(`deploy/local/compose.yaml`) starts it as the service `model`, which `egress` sends every model
+call to, and publishes its control port, which `moon run local:ports` prints as `model`.
 
 ## How it works
 

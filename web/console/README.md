@@ -90,13 +90,15 @@ moon run local:up
 
 `tests/e2e/governs.test.ts` drives Chromium with Playwright over the local stack, which it starts
 with `deploy/local/run.sh` under a Compose project of its own, `xor-e2e-console-<pid>`, with console
-sessions lasting 60 seconds, and removes when it ends, whatever the outcome. `moon run repo:e2e` runs
-it after the walking skeleton's tests, with `console`'s build, `target/debug/xor` and Playwright's
-Chromium (`moon run repo:browsers`); alone, against a stack it starts itself, it runs with
-`pnpm --filter console run e2e`. It:
+sessions lasting 60 seconds and `egress` reading a model's answer for 45 seconds
+(`XOR_MODEL_CALL_TIME`), and removes when it ends, whatever the outcome. `moon run repo:e2e` runs
+it after the walking skeleton's tests, with `console`'s build, `target/debug/xor`, the SDK's build
+and Playwright's Chromium (`moon run repo:browsers`); alone, against a stack it starts itself, it
+runs with `pnpm --filter console run e2e`. It:
 
 1. signs `xor` in, creates a project trusting the stack's Dex with the client secret on standard
-   input, deploys `examples/notes` and places its component with `run.sh tool`;
+   input, deploys `examples/notes`, which says its model provider `anthropic` needs a key, and
+   places its component with `run.sh tool`;
 2. redeems the invitation at Dex: the page comes with its content security policy, no framing and
    its opener policy, the browser holds only the HttpOnly session cookie and no token, and the
    person is known by issuer and subject; the link then works no more, and Dex's user who is never a
@@ -107,15 +109,41 @@ Chromium (`moon run repo:browsers`); alone, against a stack it starts itself, it
    kept nowhere in it;
 5. makes an approved call of `add_note` through the platform API, which reaches the notes API with
    that key, as the note the API keeps says, and the call's answer does not show it;
-6. revokes the key, signing in again, until console shows the revocation confirmed; a call approved
-   afterwards fails and reaches nothing, and the record names who redeemed, approved, entered and
-   revoked, and the revocation behind the refused call;
-7. signs out, sees the copied session cookie refused, and signs in again at the console's address;
-8. waits until the session expires, sees its cookie refused and console ask for a sign-in, and
-   signs in again;
-9. searches every container's log, OpenBao's audit log, both databases' rows and every answer of
-   the platform API for the key, and those answers for a token, and fails on any
-   content-security-policy violation a page reported, as an event or on its console.
+6. enters a key made for the run for the provider `anthropic`, signing in again, sealed in the
+   page; a third deploy no longer says it needs a key;
+7. talks to the agent `assistant` through `@aikuora/xor/client`, each answer scripted at the test
+   model provider with the usage it reports (`agents.ts`, `talk.ts`, `model.ts`): `add a note`
+   picks `add_note`, which waits for its approval until the platform API gives it, and the turn
+   ends answered with the note kept; `list my notes` runs `list_notes` at once; in another session,
+   a model a note tells to write asks for `add_note`, which still waits, and nothing is written; a
+   client that drops its stream mid-answer and connects again after its last event gets every
+   durable event once; `conductor` stopped while an answer streams comes back, the stream
+   reconnects by itself, and the turn reads the answer `egress` recorded, the model asked once;
+   `egress` killed while another streams leaves the call uncertain, the app told to drop its text
+   (`attempt_dropped`) and the model asked again; every answered model call has the usage the model
+   reported and every usage row one answered call, none for the uncertain one; every model call
+   carried the entered key and no prompt holds either key;
+8. revokes the model key, signing in again, until console shows it confirmed; the next turn ends
+   `key_revoked` and no model call leaves;
+9. revokes the notes API key, signing in again, until console shows the revocation confirmed; a
+   call approved afterwards fails and reaches nothing, and the record names who redeemed, approved,
+   entered both keys and revoked them, and the revocation behind the refused call;
+10. signs out, sees the copied session cookie refused, and signs in again at the console's address;
+11. waits until the session expires, sees its cookie refused and console ask for a sign-in, and
+    signs in again;
+12. searches every container's log, OpenBao's audit log, both databases' rows, the sessions'
+    events, the record's content, the runs' inputs, every answer the platform API and the session
+    stream gave and every prompt the model received for both keys, and those answers for a token,
+    and fails on any content-security-policy violation a page reported, as an event or on its
+    console.
+
+With `XOR_E2E_MEASURE=1` it also opens 50 sessions that each ask `list my notes` at once, twice in
+a row (`first`, when `sandbox` may still have to start the project's process and load its tools,
+and `again`), and prints and writes to `target/e2e/console/latency.json` the time the platform added
+per tool call (`latency.ts`), as p50, p95 and the most, in milliseconds: from each model step's outcome to its run made, from then to its call recorded just
+before `egress` opens the key and sends it, and from then to the notes API receiving it (`GET
+/reads` of the notes API, paired with the calls in the order both happened, since every list is the
+same request), and their sum, which also holds the tool's own code up to its call.
 
 The key is one the notes API accepts and `vault`'s configuration never holds, so a call that carried
 it used the one sealed in the browser.

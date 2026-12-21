@@ -1,13 +1,15 @@
 #!/bin/sh
 # The governed chain on this machine, in Docker: the platform's compose.yaml with the end-to-end
-# fixture's overlay and the local run's, which adds Dex as the test OIDC provider, under a Compose
-# project named after this worktree.
+# fixture's overlay and the local run's, which adds Dex as the test OIDC provider and the test model
+# provider, under a Compose project named after this worktree.
 #
 #   run.sh up       builds the tool, then builds and starts everything, and prints the platform's
 #                   address, how to sign in at Dex (its issuer, the platform's client id and secret,
 #                   its two test users with their passwords, and the notes API key to enter in
-#                   console) and, the first time, the operator's credential
-#   run.sh ports    prints `platform=<port>`, `dex=<port>`, `notes=<port>` and `postgres=<port>`
+#                   console), a model provider's key to enter in console, how to start the notes
+#                   example's chat and, the first time, the operator's credential
+#   run.sh ports    prints `platform=<port>`, `dex=<port>`, `notes=<port>`, `postgres=<port>` and
+#                   `model=<port>`, the test model provider's control port
 #   run.sh tool <project id> <folder>
 #                   builds the project in <folder>, absolute or from the repository's root, and
 #                   places its component where sandbox runs that project's tools
@@ -28,7 +30,10 @@
 # and the client secret at its prompt. console's build, once web/console/dist holds one, is served
 # under /console/. A project's tools run once `run.sh tool` placed its component, as `up` places
 # the end-to-end fixture's. XOR_CONDUCTOR_SESSION_LIFETIME, when set, is how long a console session
-# lasts, as the end-to-end test of console shortens it.
+# lasts, and XOR_MODEL_CALL_TIME how long egress reads a model's answer, as the end-to-end test of
+# console shortens both. Every model call reaches the test model provider, which accepts any key;
+# with XOR_EGRESS_MODEL_PROVIDERS set to nothing, each kind's official address instead, with the
+# real key a project admin entered.
 set -eu
 cd "$(dirname "$0")/../.."
 root=$(pwd)
@@ -86,6 +91,13 @@ service_keys() {
 entered_key() {
   mkdir -p "$secrets"
   secret "$secrets/notes-entered-key" 24
+}
+
+# A key for a model provider, made once per Compose project, for a project admin to enter in
+# console: the test model provider accepts any, so it stands for one only this run uses.
+model_key() {
+  mkdir -p "$secrets"
+  secret "$secrets/model-key" 24
 }
 
 # A loopback port the operating system gives as free now.
@@ -198,6 +210,12 @@ sign_in() {
   printf 'never a project admin: %s\n' "$visitor"
   printf 'never a project admin password: %s\n' "$(cat "$secrets/visitor-password")"
   printf 'notes API key, to enter in console: %s\n' "$(cat "$secrets/notes-entered-key")"
+  printf 'model provider key, to enter in console: %s\n' "$(cat "$secrets/model-key")"
+}
+
+# How to talk to the notes example's agent once it is deployed and governed.
+chat() {
+  printf 'chat, once examples/notes is deployed: cd examples/notes/apps/chat && pnpm start --platform %s --project <the project id>\n' "$(platform)"
 }
 
 # A project's component where sandbox runs that project's tools, target/e2e/tools/<project id>.wasm:
@@ -245,6 +263,7 @@ case "${1:-}" in
     notes_key
     service_keys
     entered_key
+    model_key
     keep_port platform conductor 8080
     keep_port dex dex 5556
     dex_config
@@ -257,6 +276,7 @@ case "${1:-}" in
     # stopped containers would only make the project look half up.
     compose rm --force conductor-migrate conductor-install vault-migrate openbao-init seed >/dev/null
     sign_in
+    chat
     ;;
   ports)
     # Each assigned apart, so a service that is not running stops the script.
@@ -264,8 +284,9 @@ case "${1:-}" in
     dex_port=$(port dex 5556)
     notes_port=$(port notes 8080)
     postgres_port=$(port postgres 5432)
-    printf 'platform=%s\ndex=%s\nnotes=%s\npostgres=%s\n' \
-      "$platform_port" "$dex_port" "$notes_port" "$postgres_port"
+    model_port=$(port model 8081)
+    printf 'platform=%s\ndex=%s\nnotes=%s\npostgres=%s\nmodel=%s\n' \
+      "$platform_port" "$dex_port" "$notes_port" "$postgres_port" "$model_port"
     ;;
   tool)
     if [ "$#" -ne 3 ]; then

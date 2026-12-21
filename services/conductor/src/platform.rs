@@ -91,6 +91,7 @@ pub mod testing {
 
     use crate::agents::EgressModels;
     use crate::identity::{Address, Console, EgressApi, Lifetime};
+    use crate::record::ModelCallTime;
     use crate::tenancy::Issuers;
     use crate::vault::VaultApi;
 
@@ -113,7 +114,7 @@ pub mod testing {
         let units = Units {
             vault: vault.unwrap_or_else(|| VaultApi::new(NOWHERE, "unused-key").unwrap()),
             egress: EgressApi::new(egress.unwrap_or(NOWHERE)).unwrap(),
-            models: EgressModels::new(egress.unwrap_or(NOWHERE)).unwrap(),
+            models: EgressModels::new(egress.unwrap_or(NOWHERE), ModelCallTime::default()).unwrap(),
         };
         Platform::new(pool, units, console(Lifetime::default()), Issuers::Https)
     }

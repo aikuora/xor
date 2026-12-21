@@ -8,7 +8,7 @@ error before it listens when one is missing or invalid. It serves flow 1, the go
 ```mermaid
 flowchart LR
   unit["a unit's config: its settings and their checks"]
-  config["config: required, optional, secret_file, postgres_url, address, json"]
+  config["config: required, optional, secret_file, postgres_url, address, json, seconds"]
   environment["the process's environment"]
   unit -- "asks for each setting" --> config
   config -- "reads" --> environment
@@ -18,8 +18,9 @@ flowchart LR
 lookup in a test. `required` refuses a setting that is not set, `optional` treats an empty one as
 not set, `secret_file` reads a secret from the file a setting names, without its final line break,
 and refuses an unreadable or empty file, `postgres_url` refuses a URL of another scheme, `address` reads an address and
-port with a default, and `json` reads JSON of a given type; each error names the setting and what
-it must be. `every_interface(port)` is the default address a unit listens on in its container.
+port with a default, `json` reads JSON of a given type, and `seconds` reads a duration written as
+whole seconds, minutes or hours (`90s`, `30m`, `12h`), leaving its bounds to the unit; each error
+names the setting and what it must be. `every_interface(port)` is the default address a unit listens on in its container.
 Interface: `Settings`, `SettingError`, `environment`, `every_interface`, `invalid`.
 
 ## Contracts

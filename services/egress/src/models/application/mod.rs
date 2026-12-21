@@ -15,7 +15,7 @@ use super::domain::{
 };
 use super::ports::{Asking, Keys, Listener, PortError, Providers, Records};
 
-/// The longest a provider's answer may take, from asking it.
+/// The longest a provider's answer may take, from asking it, unless the operator shortens it.
 pub const ANSWER_TIME: Duration = Duration::from_secs(600);
 
 /// Why a model call was not sent; nothing left egress.
@@ -62,7 +62,7 @@ impl<R: Records, K: Keys, P: Providers> CallModel<R, K, P> {
         }
     }
 
-    /// The same use case, with answers cut at `answer_time`, as a test's short limit.
+    /// The same use case, with answers cut at `answer_time`, as the operator or a test set it.
     #[must_use]
     pub fn with_answer_time(mut self, answer_time: Duration) -> Self {
         self.answer_time = answer_time;

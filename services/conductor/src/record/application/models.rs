@@ -10,7 +10,7 @@ use crate::database::StoreError;
 use crate::ids::{AgentSessionId, ProjectId, RevocationId};
 
 use super::super::domain::{
-    EntryKind, KeptOutcome, KeptStep, MODEL_CALL_SECONDS, ModelCall, ModelRefusal, Observed,
+    EntryKind, KeptOutcome, KeptStep, ModelCall, ModelCallTime, ModelRefusal, Observed,
     SessionStep, answer_content, judge_model_call,
 };
 use super::super::ports::{Agents, Allowance, Meter, NewEntry, RecordStore, SessionSteps, Turns};
@@ -22,12 +22,13 @@ use super::entry;
 /// limit.
 const EXCHANGES_AROUND_ANSWER: u32 = 3;
 
-/// How long after a model call is recorded `egress` may still post its outcome, in seconds.
-pub fn model_call_limit() -> u32 {
+/// How long after a model call is recorded `egress`, reading answers for `time`, may still post
+/// its outcome, in seconds.
+pub fn model_call_limit(time: ModelCallTime) -> u32 {
     let exchange = u32::try_from(link::CALL_TIME_LIMIT.as_secs()).unwrap_or(u32::MAX);
     exchange
         .saturating_mul(EXCHANGES_AROUND_ANSWER)
-        .saturating_add(MODEL_CALL_SECONDS)
+        .saturating_add(time.seconds())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -149,16 +150,17 @@ fn outcome_entry(outcome: &ModelCallOutcome) -> (NewEntry<'_>, Option<&Usage>, O
 }
 
 /// Whether every model call recorded through `provider`'s name and kind before `revocation` has its
-/// outcome, or was recorded longer ago than `egress` may still take on it, and is then marked
-/// uncertain, once, with no usage.
+/// outcome, or was recorded longer ago than `egress`, reading answers for `time`, may still take on
+/// it, and is then marked uncertain, once, with no usage.
 pub async fn model_calls_settled(
     store: &impl RecordStore,
     project: &ProjectId,
     (provider, revocation): (&ModelProvider, &RevocationId),
+    time: ModelCallTime,
 ) -> Result<bool, StoreError> {
     let mut done = true;
     for (call, old) in store
-        .open_model_calls(project, (provider, revocation), model_call_limit())
+        .open_model_calls(project, (provider, revocation), model_call_limit(time))
         .await?
     {
         if !old {
@@ -177,14 +179,15 @@ pub async fn model_calls_settled(
 }
 
 /// Every model step of `session` whose session step starts with `prefix`, as the record keeps it,
-/// each old once `egress` may no longer post its outcome.
+/// each old once `egress`, reading answers for `time`, may no longer post its outcome.
 pub async fn session_model_steps(
     store: &impl SessionSteps,
     project: &ProjectId,
     (session, prefix): (&AgentSessionId, &str),
+    time: ModelCallTime,
 ) -> Result<Vec<KeptStep>, StoreError> {
     store
-        .session_steps(project, (session, prefix), model_call_limit())
+        .session_steps(project, (session, prefix), model_call_limit(time))
         .await
 }
 

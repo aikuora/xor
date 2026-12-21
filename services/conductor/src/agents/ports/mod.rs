@@ -287,6 +287,9 @@ pub trait Lines: Send {
 pub trait Models: Sync {
     type Lines: Lines;
 
+    /// How long after a model call is recorded `egress` may still post its outcome, in seconds.
+    fn outcome_seconds(&self) -> u32;
+
     fn ask(
         &self,
         request: &ModelCallRequest,

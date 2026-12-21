@@ -23,8 +23,8 @@ moon run repo:check
 ```
 
 Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
-service, Dex as the test OIDC provider and the end-to-end test's notes API, isolated per worktree),
-print its host ports, and remove it:
+service, Dex as the test OIDC provider, the end-to-end test's notes API and the test model provider,
+isolated per worktree), print its host ports, and remove it:
 
 ```sh
 moon run local:up
@@ -37,7 +37,9 @@ platform's client id and secret at Dex, and Dex's two test users with their pass
 `admin@xor.example`, who redeems a project's invitation and so becomes its project admin, and
 `visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in, and the
 notes API key to enter in `console`, which the notes API accepts and `vault`'s configuration never
-holds. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+holds; a model provider's key to enter in `console`, which the test model provider accepts, as it
+accepts any; and how to start the notes example's chat. The first time, it also prints the operator
+credential. These values are made once per Compose project, one per worktree, and
 kept in `target/local/<Compose project>/`, never committed; the platform's and Dex's host ports are
 kept there too, since Dex's configuration names them, and every other host port is left to Docker.
 `moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
@@ -62,6 +64,21 @@ place it with the project's id and folder, from the repository's root:
 moon run local:tool -- <project id> examples/notes/xor
 ```
 
+Every model call of the local run reaches the test model provider, `egress` sending both kinds,
+`anthropic` and `openai`, to it over plain HTTP on the Compose network; with nothing scripted, it
+answers from the last message, so `add a note <text>` asks for `add_note` and `list my notes` for
+`list_notes`. `moon run local:ports` prints its control port as `model`, where a test scripts its
+answers ([`tools/model`](tools/model/README.md)). To talk to a real provider instead, start the run
+with the override set to nothing, so `egress` reaches each kind's official address over TLS, and
+enter the provider's real key in `console`:
+
+```sh
+XOR_EGRESS_MODEL_PROVIDERS= moon run local:up
+```
+
+Talking to the notes example's agent from a terminal is in
+[examples/notes](examples/notes/README.md).
+
 Format the Rust and TypeScript code:
 
 ```sh
@@ -75,7 +92,7 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console`, in Docker and Chromium | `moon run repo:e2e` |
+| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console` while an app talks to its agent, in Docker and Chromium | `moon run repo:e2e` |
 | Install the Chromium `console`'s end-to-end test drives | `moon run repo:browsers` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |
@@ -104,7 +121,8 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 
 `tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
 shared checks, with jsonschema, and [`tools/model`](tools/model/README.md) is the test model
-provider the tests script.
+provider the tests script and the local run answers every model call with, never deployed
+elsewhere.
 
 ## Documentation
 

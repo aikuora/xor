@@ -33,7 +33,10 @@ or http only on `localhost`, `127.0.0.1` or `[::1]`, since a browser keeps `__Ho
 from a secure origin; the provider sends the browser back to its `/v1/sign-in/callback`, and every
 console request that changes something must come from it. `XOR_CONDUCTOR_SESSION_LIFETIME` is how
 long a console session lasts, such as `90s`, `30m` or `12h`, positive and at most `12h`, the
-default. `XOR_CONDUCTOR_CONSOLE_DIR` is the folder of `console`'s build, read whole at start and
+default. `XOR_CONDUCTOR_MODEL_CALL_TIME` is how long `egress` reads a model's answer, as
+`egress`'s own `XOR_EGRESS_MODEL_CALL_TIME` sets it, which it must equal: positive and at most
+`600s`, the default; `conductor` takes a model call recorded longer ago than that and three of
+`link`'s call time limits for lost. Only a test that waits for a lost call shortens it. `XOR_CONDUCTOR_CONSOLE_DIR` is the folder of `console`'s build, read whole at start and
 served under `/console/`; without it no console is served. `XOR_CONDUCTOR_LOCAL_ISSUERS=true` lets a
 project trust an `http://localhost` issuer, such as a local Dex; only the local stack sets it, and
 without it a project trusts only `https://` issuers. It refuses to start with a missing or invalid
@@ -170,13 +173,15 @@ public interface; the `layers` check keeps it so.
   `SessionTurns` serves, reading the turn's model step while it holds the session's row. A model
   key's revocation counts the model calls
   recorded through its name and kind before the revocation's entry: each has its outcome, or, once
-  recorded longer ago than `egress` may still take on it (600 seconds of answer and three of
-  `link`'s call time limits), is marked `model_call.uncertain`, once, with no usage, and a late
+  recorded longer ago than `egress` may still take on it (its time to read an answer,
+  `XOR_CONDUCTOR_MODEL_CALL_TIME`, 600 seconds by default, and three of `link`'s call time
+  limits), is marked `model_call.uncertain`, once, with no usage, and a late
   outcome is refused. A session's model steps are read with their outcome and its content
   (`session_model_steps`), and one older than `egress` may still take on it is marked uncertain
   (`lose_model_call`), so the next attempt asks again. Interface: `record_event`, `record_act`,
   `record_failed_runs`, `settled`, `model_calls_settled`, `record_refused_sign_in`,
-  `refused_sign_ins`, `session_model_steps`, `lose_model_call`, `model_call_limit`, `Turns`, and the
+  `refused_sign_ins`, `session_model_steps`, `lose_model_call`, `model_call_limit`, `ModelCallTime`,
+  `Turns`, and the
   record, model-call and outcome routes.
 - **metering** owns `usage`: one row per answered model call's outcome entry, meter
   (`model_tokens`) and kind of token (`input`, `output`, `cache_read`, `cache_write`,
@@ -498,6 +503,9 @@ starts a process for each, and `projects_with_turns()` which have a working turn
 looks for one to take up. They read across every project, so they run with the rights of
 `xor_work`, a role that may log in nowhere and reads only `project_id` and `state` of the rows with
 work through policies of its own; only `xor_conductor` may call them, and they answer only ids.
+Each is called in a transaction set to the nil uuid, which no project has
+(`database::projects_answered`): a pooled connection otherwise keeps an empty project setting from
+its last project's transaction, which the projects' isolation policies cannot read as a uuid.
 
 Every table but `operator_credential` has `project_id` with forced row-level security;
 `operator_credential` is a restricted table that only `xor_conductor` reads, through its own
