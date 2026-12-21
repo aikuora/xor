@@ -11,14 +11,16 @@ use crate::governance::{DecideError, Grant, ToolName};
 use crate::ids::{AgentSessionId, ApprovalId, ProjectId, RunId};
 
 use super::domain::{
-    CallFacts, Ended, Outcome, Refusal, RunCall, RunState, ToolCallView, Work as RunWork,
+    CallFacts, Ended, Outcome, Refusal, RunCall, RunState, SessionRun, ToolCallView,
+    Work as RunWork,
 };
 
-/// A new run, before it is stored.
+/// A new run, before it is stored, and the session step that asked for it, if one did.
 pub struct NewRun<'a> {
     pub tool: &'a ToolName,
     pub input: &'a Value,
     pub state: RunState,
+    pub session: Option<(&'a AgentSessionId, &'a str)>,
 }
 
 /// How a run ended, as `sandbox` reported it.
@@ -67,6 +69,20 @@ pub trait RunStore: Sync {
         run: &RunId,
     ) -> impl Future<Output = Result<Option<ToolCallView>, StoreError>> + Send;
 
+    /// The run the session step `step` of `session` started, if one did.
+    fn of_session_step(
+        &self,
+        project: &ProjectId,
+        step: (&AgentSessionId, &str),
+    ) -> impl Future<Output = Result<Option<SessionRun>, StoreError>> + Send;
+
+    /// Every run a step of `session` started, oldest first.
+    fn of_session(
+        &self,
+        project: &ProjectId,
+        session: &AgentSessionId,
+    ) -> impl Future<Output = Result<Vec<SessionRun>, StoreError>> + Send;
+
     /// The tool of a run that is running, if it is.
     fn running_tool(
         &self,
@@ -106,6 +122,13 @@ pub trait Governor: Sync {
         run: &RunId,
         effect: &Value,
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
+
+    /// The approval opened for `run`, if one was.
+    fn approval_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<ApprovalId>, StoreError>> + Send;
 }
 
 /// What decides a call a run asks for, as the record reads it before it records one.

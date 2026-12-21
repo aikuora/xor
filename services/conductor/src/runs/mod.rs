@@ -10,7 +10,8 @@ mod tests;
 
 pub use adapters::http::{internal_router, platform_router};
 pub use adapters::postgres::PgRuns;
-pub use adapters::sessions::Sessionless;
-pub use application::{call_of, fail, queue, running_tool};
-pub use domain::{CallFacts, Refusal, RunCall, Sent, judge};
-pub use ports::Sessions;
+pub use application::{
+    call_of, fail, queue, request_session_tool_call, running_tool, session_run, session_runs,
+};
+pub use domain::{CallFacts, Refusal, RunCall, RunState, Sent, holds_nul, judge};
+pub use ports::{Pending, Sessions};

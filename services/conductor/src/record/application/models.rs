@@ -7,13 +7,13 @@
 use protocol::{ModelCallOutcome, ModelProvider, Usage};
 
 use crate::database::StoreError;
-use crate::ids::{ProjectId, RevocationId};
+use crate::ids::{AgentSessionId, ProjectId, RevocationId};
 
 use super::super::domain::{
-    EntryKind, MODEL_CALL_SECONDS, ModelCall, ModelRefusal, Observed, answer_content,
-    judge_model_call,
+    EntryKind, KeptOutcome, KeptStep, MODEL_CALL_SECONDS, ModelCall, ModelRefusal, Observed,
+    SessionStep, answer_content, judge_model_call,
 };
-use super::super::ports::{Agents, Allowance, Meter, NewEntry, RecordStore, Turns};
+use super::super::ports::{Agents, Allowance, Meter, NewEntry, RecordStore, SessionSteps, Turns};
 use super::entry;
 
 /// How many exchanges through `link` may still come after a model call is recorded, besides its
@@ -23,7 +23,7 @@ use super::entry;
 const EXCHANGES_AROUND_ANSWER: u32 = 3;
 
 /// How long after a model call is recorded `egress` may still post its outcome, in seconds.
-fn model_call_limit() -> u32 {
+pub fn model_call_limit() -> u32 {
     let exchange = u32::try_from(link::CALL_TIME_LIMIT.as_secs()).unwrap_or(u32::MAX);
     exchange
         .saturating_mul(EXCHANGES_AROUND_ANSWER)
@@ -174,4 +174,46 @@ pub async fn model_calls_settled(
         work.commit().await?;
     }
     Ok(done)
+}
+
+/// Every model step of `session` whose session step starts with `prefix`, as the record keeps it,
+/// each old once `egress` may no longer post its outcome.
+pub async fn session_model_steps(
+    store: &impl SessionSteps,
+    project: &ProjectId,
+    (session, prefix): (&AgentSessionId, &str),
+) -> Result<Vec<KeptStep>, StoreError> {
+    store
+        .session_steps(project, (session, prefix), model_call_limit())
+        .await
+}
+
+/// Marks the model step `kept` of `session` uncertain, with no usage, once it is old without an
+/// outcome, so the next attempt asks again; false when it is not, or got its outcome first.
+pub async fn lose_model_call(
+    store: &impl RecordStore,
+    project: &ProjectId,
+    (session, kept): (&AgentSessionId, &KeptStep),
+) -> Result<bool, StoreError> {
+    let Some(step) = SessionStep::model(&kept.step) else {
+        return Ok(false);
+    };
+    if !(kept.old && kept.outcome == KeptOutcome::Open) {
+        return Ok(false);
+    }
+    let call = ModelCall {
+        session: session.clone(),
+        step,
+        agent: kept.agent.clone(),
+        provider: kept.provider.clone(),
+        model: kept.model.clone(),
+    };
+    let mut work = store.begin(project).await?;
+    let uncertain = NewEntry {
+        model: Some(&call),
+        ..entry(EntryKind::ModelCallUncertain)
+    };
+    let appended = store.append_once(&mut work, project, uncertain).await?;
+    work.commit().await?;
+    Ok(appended.is_some())
 }

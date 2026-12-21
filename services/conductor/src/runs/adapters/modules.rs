@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use crate::database::StoreError;
-use crate::governance::{DecideError, Grant, ToolName, decide, open_approval};
+use crate::governance::{DecideError, Grant, ToolName, approval_of_run, decide, open_approval};
 use crate::ids::{ApprovalId, ProjectId, RunId};
 use crate::platform::Platform;
 use crate::record::{EntryKind, PgRecord, call_facts, record_event, record_refusal};
@@ -29,6 +29,14 @@ impl Governor for Platform {
         effect: &Value,
     ) -> Result<ApprovalId, StoreError> {
         open_approval(&self.governance, project, run, effect).await
+    }
+
+    async fn approval_of(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<ApprovalId>, StoreError> {
+        approval_of_run(&self.governance, project, run).await
     }
 }
 

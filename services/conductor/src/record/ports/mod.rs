@@ -12,7 +12,7 @@ use crate::governance::{Endpoint, Standing, ToolName};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RevocationId, RunId};
 use crate::runs::{RunCall, Sent};
 
-use super::domain::{EntryKind, ModelCall, SessionStep};
+use super::domain::{EntryKind, KeptStep, ModelCall, SessionStep};
 
 /// Whom an OIDC provider vouched for: its issuer and their subject there, always together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +146,18 @@ pub trait RecordStore: Sync {
         through: (&str, &RevocationId),
         seconds: u32,
     ) -> impl Future<Output = Result<Vec<RecordedCall>, StoreError>> + Send;
+}
+
+/// A session's model steps, as the record keeps them.
+pub trait SessionSteps: Sync {
+    /// Every model step of `session` whose session step starts with `prefix`, in the order they
+    /// were recorded, with whether each is older than `seconds`.
+    fn session_steps(
+        &self,
+        project: &ProjectId,
+        steps: (&AgentSessionId, &str),
+        seconds: u32,
+    ) -> impl Future<Output = Result<Vec<KeptStep>, StoreError>> + Send;
 }
 
 /// A call as recorded: its entry, its run, where it went, whether it is older than a call may

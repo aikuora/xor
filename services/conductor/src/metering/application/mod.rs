@@ -1,4 +1,4 @@
-//! Metering's use cases: counting what an answered model call consumed.
+//! Metering's use cases: counting what an answered model call consumed, and reading it back.
 
 use protocol::Usage;
 
@@ -19,4 +19,14 @@ pub async fn meter_model_tokens(
     (entry, usage): (i64, &Usage),
 ) -> Result<(), StoreError> {
     store.add(work, project, entry, &model_tokens(usage)).await
+}
+
+/// The model tokens metered against each of `entries`, read as part of `work`, as `(entry, kind,
+/// quantity)`; an entry with none reported has no row.
+pub async fn model_tokens_of(
+    store: &impl UsageStore,
+    work: &mut Work,
+    entries: &[i64],
+) -> Result<Vec<(i64, String, i64)>, StoreError> {
+    store.model_tokens_of(work, entries).await
 }

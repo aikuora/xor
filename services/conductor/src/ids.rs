@@ -1,7 +1,7 @@
 //! Identifiers of projects, runs, approvals, operators, versions, invitations, people, console
-//! sessions, admin acts, Grants, credentials and model keys, agents' sessions and revocations:
-//! UUIDs in their textual form, checked where they enter, so the rest of the code never handles a
-//! malformed one.
+//! sessions, admin acts, Grants, credentials and model keys, agents' sessions, their messages and
+//! revocations: UUIDs in their textual form, checked where they enter, so the rest of the code never
+//! handles a malformed one.
 
 use std::fmt;
 
@@ -89,6 +89,10 @@ identifier!(
 identifier!(
     /// One session an app holds with an agent.
     AgentSessionId
+);
+identifier!(
+    /// One message an app sent to a session, by the id the app made for it.
+    MessageId
 );
 /// One revocation: the id of the Grant or the credential it revoked, which only it ends. It is
 /// only ever made from one of those, so it never enters as text.

@@ -42,7 +42,7 @@ type CallRow = (i64, String, String, String, String, bool, bool);
 
 #[derive(Clone)]
 pub struct PgRecord {
-    pool: PgPool,
+    pub(super) pool: PgPool,
 }
 
 impl PgRecord {

@@ -143,6 +143,18 @@ pub struct ToolCallView {
     pub output: Option<String>,
 }
 
+/// A run a session's step started: the run, its session step, its tool, where it stands, its
+/// output once it ended, and when it was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRun {
+    pub run: RunId,
+    pub step: String,
+    pub tool: String,
+    pub state: RunState,
+    pub output: Option<String>,
+    pub created_at: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

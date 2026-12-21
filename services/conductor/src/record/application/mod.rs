@@ -7,7 +7,8 @@ mod models;
 
 pub use acts::{record_act, record_failed_runs, settled};
 pub use models::{
-    ModelCallError, OutcomeError, model_calls_settled, record_model_call, record_outcome,
+    ModelCallError, OutcomeError, lose_model_call, model_call_limit, model_calls_settled,
+    record_model_call, record_outcome, session_model_steps,
 };
 
 use crate::database::{StoreError, Work};

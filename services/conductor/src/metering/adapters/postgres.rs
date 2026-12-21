@@ -34,4 +34,18 @@ impl UsageStore for PgMetering {
         }
         Ok(())
     }
+
+    async fn model_tokens_of(
+        &self,
+        work: &mut Work,
+        entries: &[i64],
+    ) -> Result<Vec<(i64, String, i64)>, StoreError> {
+        Ok(sqlx::query_as(
+            "SELECT entry_id, kind, quantity FROM usage
+             WHERE meter = 'model_tokens' AND entry_id = ANY($1) ORDER BY entry_id, kind",
+        )
+        .bind(entries)
+        .fetch_all(work.connection())
+        .await?)
+    }
 }

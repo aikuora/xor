@@ -191,14 +191,15 @@ async fn newest_manifest(
     Ok(Some((kept, manifest)))
 }
 
-/// An agent of the project's newest active version, with the model it runs on and that model's
-/// provider.
+/// An agent of the project's newest active version, with the model it runs on, that model's
+/// provider, and the tools it offers, in the order it lists them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewestAgent {
     pub version: VersionId,
     pub agent: Agent,
     pub model: Model,
     pub provider: Provider,
+    pub tools: Vec<Tool>,
 }
 
 /// The agent `name` of the project's newest active version; `None` when no active version declares
@@ -214,11 +215,22 @@ pub async fn newest_agent(
     Ok(
         running(&manifest, name).map(|(agent, model, provider)| NewestAgent {
             version: kept.version,
+            tools: offered(&manifest, agent),
             agent: agent.clone(),
             model: model.clone(),
             provider: provider.clone(),
         }),
     )
+}
+
+/// The tools `agent` offers, as `manifest` declares them, in the order the agent lists them.
+fn offered(manifest: &Manifest, agent: &Agent) -> Vec<Tool> {
+    agent
+        .tools
+        .iter()
+        .filter_map(|name| manifest.tools.iter().find(|tool| tool.name == *name))
+        .cloned()
+        .collect()
 }
 
 /// The model providers the project's newest active version declares, by name and kind; none while

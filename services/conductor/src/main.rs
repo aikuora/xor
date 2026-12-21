@@ -1,7 +1,9 @@
 //! The decider: it governs tool calls, hands out runs to `sandbox`, and records every call before
 //! `egress` sends it. `conductor migrate` runs the database migrations; `conductor install` makes
-//! the operator's credential at first start and prints it; `conductor serve` serves its APIs.
+//! the operator's credential at first start and prints it; `conductor serve` serves its APIs and
+//! takes up agents' turns.
 
+mod agents;
 mod api;
 mod config;
 mod console;
@@ -100,6 +102,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let units = platform::Units {
         vault: vault::VaultApi::new(&config.vault_url, &config.vault_key)?,
         egress: identity::EgressApi::new(&config.egress_url)?,
+        models: agents::EgressModels::new(&config.egress_url)?,
     };
     let files = config
         .console_dir
@@ -111,8 +114,11 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TcpListener::bind(config.internal_address).await?;
     let public = axum::serve(public, public_api(platform.clone(), files));
+    let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let internal = axum::serve(internal, internal_api(platform));
-    tokio::try_join!(public.into_future(), internal.into_future())?;
+    let served = tokio::try_join!(public.into_future(), internal.into_future());
+    turns.abort();
+    served?;
     Ok(())
 }
 

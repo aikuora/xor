@@ -287,6 +287,24 @@ impl GovernanceStore for PgGovernance {
         ApprovalId::parse(&id).map_err(|error| unknown(&error.0))
     }
 
+    async fn approval_of_run(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<ApprovalId>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM approval WHERE project_id = $1::uuid AND run_id = $2::uuid",
+        )
+        .bind(project.as_str())
+        .bind(run.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        id.map(|id| ApprovalId::parse(&id).map_err(|error| unknown(&error.0)))
+            .transpose()
+    }
+
     async fn approval(
         &self,
         project: &ProjectId,

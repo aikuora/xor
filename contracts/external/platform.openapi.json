@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/v1/projects/{project_id}/acts": {
@@ -860,6 +860,262 @@
             "session": []
           }
         ]
+      }
+    },
+    "/v1/projects/{project_id}/sessions": {
+      "post": {
+        "summary": "Opens a session with an agent the project's newest version declares.",
+        "operationId": "openSession",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Opened, idle.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCreated"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project's newest version declares no such agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/sessions/{session_id}": {
+      "get": {
+        "summary": "Reads a session: where it stands and the sequence of its latest event.",
+        "operationId": "readAgentSession",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/sessions/{session_id}/events": {
+      "get": {
+        "summary": "Reads the session's durable events after a sequence, in order.",
+        "operationId": "readSessionEvents",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The sequence of the last event read; 0, the default, reads from the first.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "From 1 to 500; 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events after `after`, oldest first, at most `limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEvents"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is negative, or `limit` is outside 1 to 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/sessions/{session_id}/messages": {
+      "post": {
+        "summary": "Sends a message, which starts the session's next turn. Its id is looked up first: a message\nsent again gets the sequence it was first kept as, even while its turn is under way.",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Kept, now or when its id was first sent; its turn is under way or done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id is not a UUID, or the text is over 32 KiB or holds a NUL character.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A turn is under way, and the message's id is new.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{project_id}/sign-in": {
@@ -1941,6 +2197,51 @@
           }
         ]
       },
+      "MessageAccepted": {
+        "type": "object",
+        "required": [
+          "seq"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The sequence of the event the message was kept as.",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "seq": 5
+          }
+        ]
+      },
+      "MessageRequest": {
+        "type": "object",
+        "description": "A message to the session's agent, by an id the app makes, so sending it again keeps it once.",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string",
+            "description": "At most 32 KiB in UTF-8.",
+            "maxLength": 32768
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "id": "7b1e3c5a-2d4f-4e6a-9b8c-0d1e2f3a4b5c",
+            "text": "Add a note that says hello."
+          }
+        ]
+      },
       "ModelProvider": {
         "type": "object",
         "description": "A model provider a project declares: its name, unique in the project, and the API it speaks.",
@@ -2163,6 +2464,389 @@
           }
         ]
       },
+      "Session": {
+        "type": "object",
+        "description": "A session: its agent, where it stands, and the sequence of its latest event.",
+        "required": [
+          "id",
+          "agent",
+          "state",
+          "last_seq"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "working",
+              "waiting"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "agent": "assistant",
+            "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "last_seq": 4,
+            "state": "idle"
+          }
+        ]
+      },
+      "SessionCreated": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "examples": [
+          {
+            "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f"
+          }
+        ]
+      },
+      "SessionEvent": {
+        "type": "object",
+        "description": "One durable event: its sequence in the session, its turn, when it was kept, and what it says.",
+        "required": [
+          "seq",
+          "turn",
+          "at",
+          "event"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/SessionEventKind"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "turn": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "at": "2026-12-21T10:00:02Z",
+            "event": {
+              "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
+              "tool_call_id": "t1/a1/c1",
+              "type": "tool_waiting"
+            },
+            "seq": 4,
+            "turn": 1
+          }
+        ]
+      },
+      "SessionEventKind": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "What the app wrote, by the id it gave it.",
+            "required": [
+              "id",
+              "text",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A whole answer of the model, once it is recorded, and why it ended.",
+            "required": [
+              "text",
+              "finish",
+              "type"
+            ],
+            "properties": {
+              "finish": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "answer"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The live text pieces of this session step belong to an attempt that was lost: drop them.",
+            "required": [
+              "session_step",
+              "type"
+            ],
+            "properties": {
+              "session_step": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "attempt_dropped"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A tool the model chose, with its whole input, once its answer is recorded.",
+            "required": [
+              "tool_call_id",
+              "tool",
+              "input",
+              "type"
+            ],
+            "properties": {
+              "input": {},
+              "tool": {
+                "type": "string"
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_call"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The tool call's run writes, and waits for this approval.",
+            "required": [
+              "tool_call_id",
+              "approval_id",
+              "type"
+            ],
+            "properties": {
+              "approval_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_waiting"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What the tool gave the model: its output, or its error.",
+            "required": [
+              "tool_call_id",
+              "state",
+              "type"
+            ],
+            "properties": {
+              "error": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolFailure"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "output": {},
+              "state": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "tool_call_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_result"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The turn ended, for this reason; `provider_failed` names the provider's code.",
+            "required": [
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "answered",
+                  "too_many_answers",
+                  "too_many_tool_calls",
+                  "turn_too_long",
+                  "output_limit",
+                  "key_missing",
+                  "key_revoked",
+                  "provider_failed",
+                  "agent_gone"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "turn_ended"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One durable event of a session, by its `type`.",
+        "examples": [
+          {
+            "id": "7b1e3c5a-2d4f-4e6a-9b8c-0d1e2f3a4b5c",
+            "text": "Hi.",
+            "type": "message"
+          },
+          {
+            "error": {
+              "code": "no_grant",
+              "parameters": {
+                "tool": "add_note"
+              }
+            },
+            "state": "failed",
+            "tool_call_id": "t1/a1/c1",
+            "type": "tool_result"
+          },
+          {
+            "code": "rate_limited",
+            "reason": "provider_failed",
+            "type": "turn_ended"
+          }
+        ]
+      },
+      "SessionEvents": {
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionEvent"
+            }
+          }
+        },
+        "examples": [
+          {
+            "events": [
+              {
+                "at": "2026-12-21T10:00:00Z",
+                "event": {
+                  "id": "7b1e3c5a-2d4f-4e6a-9b8c-0d1e2f3a4b5c",
+                  "text": "Hi.",
+                  "type": "message"
+                },
+                "seq": 1,
+                "turn": 1
+              },
+              {
+                "at": "2026-12-21T10:00:02Z",
+                "event": {
+                  "finish": "stop",
+                  "text": "Hello.",
+                  "type": "answer"
+                },
+                "seq": 2,
+                "turn": 1
+              },
+              {
+                "at": "2026-12-21T10:00:02Z",
+                "event": {
+                  "reason": "answered",
+                  "type": "turn_ended"
+                },
+                "seq": 3,
+                "turn": 1
+              }
+            ]
+          }
+        ]
+      },
+      "SessionRequest": {
+        "type": "object",
+        "description": "A session to open, with an agent of the project's newest version.",
+        "required": [
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "agent": "assistant"
+          }
+        ]
+      },
       "SignIn": {
         "type": "object",
         "description": "Where to send the browser to sign in; the answer also sets the sign-in cookie.",
@@ -2327,6 +3011,28 @@
               "text": "hello"
             },
             "tool": "add_note"
+          }
+        ]
+      },
+      "ToolFailure": {
+        "type": "object",
+        "description": "Why a tool failed, as its result event keeps it: its code and what the code says it with.",
+        "required": [
+          "code",
+          "parameters"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "parameters": {}
+        },
+        "examples": [
+          {
+            "code": "no_grant",
+            "parameters": {
+              "tool": "add_note"
+            }
           }
         ]
       },

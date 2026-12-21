@@ -375,8 +375,9 @@ async fn an_operator_replacing_a_stored_client_secret_is_refused_in_postgres() {
 }
 
 /// After a project is made, the operation API offers no route that changes its trusted providers or
-/// its first project admin's invitation, and `conductor`'s database role may change only a
-/// provider's ticket and stored mark: never its issuer or client id, nor delete it.
+/// its first project admin's invitation, only ones that read its sessions beside those that make it,
+/// its deploy credentials and its providers' secrets, and `conductor`'s database role may change
+/// only a provider's ticket and stored mark: never its issuer or client id, nor delete it.
 #[tokio::test]
 async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postgres() {
     let operator = operator().await;
@@ -401,6 +402,8 @@ async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postg
     assert_eq!(
         routes,
         [
+            "get /v1/projects/{project_id}/sessions",
+            "get /v1/projects/{project_id}/sessions/{session_id}/trace",
             "post /v1/projects",
             "post /v1/projects/{project}/deploy-credentials",
             "post /v1/projects/{project}/providers/sealing",

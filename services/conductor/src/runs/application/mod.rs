@@ -6,10 +6,11 @@ use serde_json::Value;
 
 use crate::database::{StoreError, Work};
 use crate::governance::{DecideError, Endpoint, Grant, ToolName};
-use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::ids::{AgentSessionId, ApprovalId, ProjectId, RunId};
 
 use super::domain::{
-    Ended, Outcome, Refusal, RunCall, RunState, ToolCallView, Work as RunWork, exact_effect, judge,
+    Ended, Outcome, Refusal, RunCall, RunState, SessionRun, ToolCallView, Work as RunWork,
+    exact_effect, judge,
 };
 use super::ports::{CallChecks, Finish, Governor, NewRun, RunRecorder, RunStore, Sessions};
 
@@ -39,16 +40,54 @@ pub async fn request_tool_call(
     tool: &ToolName,
     input: &Value,
 ) -> Result<Accepted, DecideError> {
+    start((store, governor), project, (tool, input), None).await
+}
+
+/// Asks for the tool call the session step `step` makes, as `request_tool_call` does, once: a
+/// session step asking again gets the run it started, with its approval, which is opened then if
+/// it never was.
+pub async fn request_session_tool_call(
+    (store, governor): (&impl RunStore, &impl Governor),
+    project: &ProjectId,
+    (tool, input): (&ToolName, &Value),
+    step: (&AgentSessionId, &str),
+) -> Result<Accepted, DecideError> {
+    let Some(started) = store.of_session_step(project, step).await? else {
+        return start((store, governor), project, (tool, input), Some(step)).await;
+    };
+    let approval = if started.state == RunState::Waiting {
+        let opened = governor.approval_of(project, &started.run).await?;
+        match opened {
+            Some(approval) => Some(approval),
+            None => Some(open(governor, project, &started.run, (tool, input)).await?),
+        }
+    } else {
+        None
+    };
+    Ok(Accepted {
+        run: started.run,
+        state: started.state,
+        approval,
+    })
+}
+
+async fn start(
+    (store, governor): (&impl RunStore, &impl Governor),
+    project: &ProjectId,
+    (tool, input): (&ToolName, &Value),
+    session: Option<(&AgentSessionId, &str)>,
+) -> Result<Accepted, DecideError> {
     let grants = governor.decide(project, tool).await?;
     let state = RunState::first(grants.iter().any(Grant::needs_approval));
-    let new = NewRun { tool, input, state };
+    let new = NewRun {
+        tool,
+        input,
+        state,
+        session,
+    };
     let run = store.create(project, new).await?;
     let approval = if state == RunState::Waiting {
-        Some(
-            governor
-                .open_approval(project, &run, &exact_effect(tool, input))
-                .await?,
-        )
+        Some(open(governor, project, &run, (tool, input)).await?)
     } else {
         None
     };
@@ -57,6 +96,35 @@ pub async fn request_tool_call(
         state,
         approval,
     })
+}
+
+async fn open(
+    governor: &impl Governor,
+    project: &ProjectId,
+    run: &RunId,
+    (tool, input): (&ToolName, &Value),
+) -> Result<ApprovalId, StoreError> {
+    governor
+        .open_approval(project, run, &exact_effect(tool, input))
+        .await
+}
+
+/// The run the session step `step` started, if one did.
+pub async fn session_run(
+    store: &impl RunStore,
+    project: &ProjectId,
+    step: (&AgentSessionId, &str),
+) -> Result<Option<SessionRun>, StoreError> {
+    store.of_session_step(project, step).await
+}
+
+/// Every run a step of `session` started, oldest first.
+pub async fn session_runs(
+    store: &impl RunStore,
+    project: &ProjectId,
+    session: &AgentSessionId,
+) -> Result<Vec<SessionRun>, StoreError> {
+    store.of_session(project, session).await
 }
 
 /// Queues a waiting run once its approval is given. A run that is not waiting stays as it is.

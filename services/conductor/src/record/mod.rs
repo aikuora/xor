@@ -9,15 +9,15 @@ mod ports;
 
 pub use adapters::http::internal_router;
 pub use adapters::postgres::PgRecord;
-pub use adapters::turns::NoSessions;
 #[cfg(test)]
-pub use adapters::turns::testing;
+pub use adapters::turns as testing;
 pub use application::{
-    call_facts, model_calls_settled, record_act, record_event, record_failed_runs, record_refusal,
-    record_refused_sign_in, refused_sign_ins, settled,
+    call_facts, lose_model_call, model_call_limit, model_calls_settled, record_act, record_event,
+    record_failed_runs, record_refusal, record_refused_sign_in, refused_sign_ins,
+    session_model_steps, settled,
 };
-pub use domain::EntryKind;
-pub use ports::Turns;
+pub use domain::{EntryKind, KeptOutcome, KeptStep, SessionStep};
+pub use ports::{Pending, Turns};
 
 #[cfg(test)]
 mod tests;

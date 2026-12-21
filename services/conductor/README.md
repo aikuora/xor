@@ -9,7 +9,9 @@ signs a project's admins in to `console` at the project's OIDC providers, throug
 their sessions, and serves `console`'s files. A project admin governs there: they approve a
 version's changes, which writes the Grants, enter each connector's credential, sealed in the
 browser and passed to `vault` unopened, and revoke a Grant or a credential, after which no call
-they allowed is recorded or sent. It serves flow 1, the governed write, the start of flow 2, the
+they allowed is recorded or sent. It keeps an app's sessions with the agents of a project's newest
+version and takes each turn through the model and the tools it chooses. It serves flow 1, the
+governed write, the start of flow 2, the
 deploy, flow 3, a project admin's sign-in, and what a project admin governs in console.
 
 ## How it works
@@ -72,6 +74,16 @@ flowchart LR
   credentials -- "fail the runs a revocation stops, record it" --> runs
   credentials -- "the newest version's providers" --> deploys
   credentials -- "are the model calls through a key done with?" --> record
+  agents["agents: sessions, events, turns"]
+  agents -- "the newest version's agent and its tools" --> deploys
+  agents -- "is the provider's key live?" --> credentials
+  agents -- "the session's model steps, mark one uncertain" --> record
+  agents -- "a tool call of a session step, its run" --> runs
+  agents -- "tokens of each answer" --> metering
+  agents -- "is this the operator's project?" --> tenancy
+  agents -- "model calls, streamed" --> egress
+  record -- "the turn's model step, queue the turn" --> agents
+  runs -- "a session step's run ended" --> agents
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
@@ -103,7 +115,7 @@ public interface; the `layers` check keeps it so.
   the use is approved again, never moves it back to `pending`. Interface: `decide`, `open_approval`, `approve_changes`, `approved`, `called` (the
   endpoint a tool uses by its name, and where its Grant stands), `writes` (every endpoint a Grant
   of the tool approved as a write, revoked ones included), `tools_through` (the tools with a live
-  Grant through a connector), the
+  Grant through a connector), `approval_of_run`, the
   route that approves an effect, and `console`'s routes of the waiting Grants, revoking one and a
   revocation's state.
 - **runs** owns `run`. A run keeps its tool and input, no longer an endpoint, and may name the
@@ -119,10 +131,12 @@ public interface; the `layers` check keeps it so.
   rule. A recorded call
   counts as a write when it went where any write Grant of the tool points, so changing or revoking
   that Grant never lets a second write through. When a run ends, by its result or failed by a
-  revocation, the run's session is told through `Sessions` in the same transaction; the production
-  adapter, `Sessionless`, does nothing. Interface: the tool-call routes, the work routes with the
-  call route, `queue`, `running_tool`, `call_of`, `fail`, which fails the waiting and queued runs of
-  the tools a revocation covers with its reason, `judge`, `Sessions` and `Sessionless`.
+  revocation, the run's session is told through `Sessions` in the same transaction, which agents'
+  `SessionTurns` serves, queuing a turn that waits for it. A session step asks for its tool call
+  once: asked again, it gets the run it started, with its approval. Interface: the tool-call
+  routes, the work routes with the call route, `request_session_tool_call`, `session_run`,
+  `session_runs`, `queue`, `running_tool`, `call_of`, `fail`, which fails the waiting and queued
+  runs of the tools a revocation covers with its reason, `judge`, `holds_nul` and `Sessions`.
 - **record** owns `record_entry` and `record_content`: an entry per approval, per external call
   (its content, the call's body, kept apart), per finished run, per redemption of an invitation,
   per approval of a version's changes, per credential entered, per revocation, per call a revocation
@@ -152,22 +166,25 @@ public interface; the `layers` check keeps it so.
   `model_call.answered` entry, its text, chosen tools and replay kept as content and its finish on
   the entry, with its usage metered in the same transaction, or a `model_call.failed` entry naming
   its code; the session's turn is queued again in that transaction too, and a second outcome is
-  refused and changes nothing. Sessions' turns come through the `Turns` port, which the
-  composition root wires: no module keeps sessions yet, so its adapter (`NoSessions`) has no model
-  step under way and every model call is refused. A model key's revocation counts the model calls
+  refused and changes nothing. Sessions' turns come through the `Turns` port, which agents'
+  `SessionTurns` serves, reading the turn's model step while it holds the session's row. A model
+  key's revocation counts the model calls
   recorded through its name and kind before the revocation's entry: each has its outcome, or, once
   recorded longer ago than `egress` may still take on it (600 seconds of answer and three of
   `link`'s call time limits), is marked `model_call.uncertain`, once, with no usage, and a late
-  outcome is refused. Interface: `record_event`, `record_act`, `record_failed_runs`, `settled`,
-  `model_calls_settled`, `record_refused_sign_in`, `refused_sign_ins`, `Turns`, `NoSessions`, and
-  the record, model-call and outcome routes.
+  outcome is refused. A session's model steps are read with their outcome and its content
+  (`session_model_steps`), and one older than `egress` may still take on it is marked uncertain
+  (`lose_model_call`), so the next attempt asks again. Interface: `record_event`, `record_act`,
+  `record_failed_runs`, `settled`, `model_calls_settled`, `record_refused_sign_in`,
+  `refused_sign_ins`, `session_model_steps`, `lose_model_call`, `model_call_limit`, `Turns`, and the
+  record, model-call and outcome routes.
 - **metering** owns `usage`: one row per answered model call's outcome entry, meter
   (`model_tokens`) and kind of token (`input`, `output`, `cache_read`, `cache_write`,
   `reasoning`), each with a quantity above zero, from the usage the provider reported: input
   counts every token the model read, cache reads and writes inside it, and output counts reasoning
   inside it, so a kind the provider did not report, or reported as none, has no row. Rows are only
-  added, in the transaction of the outcome they meter. Interface: `PgMetering` and
-  `meter_model_tokens`.
+  added, in the transaction of the outcome they meter. Interface: `PgMetering`,
+  `meter_model_tokens` and `model_tokens_of`, the tokens metered against some entries.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `invitation`,
   `project_admin` and `deploy_credential`. Every credential and invitation is a random value from PostgreSQL's
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
@@ -188,8 +205,8 @@ public interface; the `layers` check keeps it so.
   their issuer and subject with the invitation, and conductor may only add such a row, never
   change or remove one. Interface: `install`, `deploy_allowed`, `project_admins`, `sign_in_client`
   (the client id a sign-in through a provider uses, refusing, by name, a provider whose secret is
-  not stored), `trusted_issuers`, `open_invitation`, `redeem`, `is_project_admin` and the
-  operation routes. Its `CredentialStore` port is served by conductor's client of `vault`
+  not stored), `trusted_issuers`, `open_invitation`, `redeem`, `is_project_admin`, `operated`
+  (whether the operator made a project) and the operation routes. Its `CredentialStore` port is served by conductor's client of `vault`
   (`vault.rs`), which credentials uses too.
 - **deploys** owns `version`. An upload with a deploy credential of the project adds a version that
   starts building, numbered one past the last; a credential of another project is not found, since
@@ -216,7 +233,8 @@ public interface; the `layers` check keeps it so.
   API's answer names each one the version declares with its kind and whether a key is entered for
   that name and kind, as credentials answers it. Interface: the deploy routes, `console`'s route of
   the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
-  transaction, `newest_agent`, an agent of the newest version with its model and provider, and the
+  transaction, `newest_agent`, an agent of the newest version with its model, provider and the
+  tools it offers, in its order, and the
   work routes for builds and for the projects with work.
 - **identity** owns `person`, `sign_in`, `console_session` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
@@ -277,6 +295,37 @@ public interface; the `layers` check keeps it so.
   `revoke`, `enter_model`, `revoke_model`, `revocation`, `standing`, `model_key`,
   `model_key_standing`, and `console`'s routes of each connector with where its credential stands
   and of each declared model provider with where its key stands.
+- **agents** owns `session` and `session_event`. A session is opened with an agent the project's
+  newest version declares, and takes no end user's identity, as tool calls do not. Each message,
+  by an id the app makes, at most 32 KiB, starts a turn; its id is looked up first, so a message
+  sent again gets the sequence it was first kept as, even while its turn is under way, and a new one
+  then is refused. Each event is kept once by its origin, with a sequence one past the last, so a
+  turn taken up again keeps nothing twice: the message, each whole answer that says something or
+  ends the turn, an attempt whose shown text is dropped, each tool call once its answer is recorded,
+  its wait for approval, its result, and the turn's end with its reason (`answered`,
+  `too_many_answers`, `too_many_tool_calls`, `turn_too_long`, `output_limit`, `key_missing`,
+  `key_revoked`, `provider_failed` with its code, `agent_gone`). A replica takes a queued turn
+  with `FOR UPDATE SKIP LOCKED` under a 30-second lease it renews every 10 seconds, and every write
+  names that lease, so a replica that lost it writes nothing more; a turn taken up a fourth time
+  after its lease ran out ends `turn_too_long`. It listens for queued turns on `xor_turns` and looks
+  every 10 seconds, at most 64 turns at once. A turn fixes the tools it offers when first taken up,
+  then asks the model through `egress` as the session step `t<turn>/a<answer>/<attempt>`: an
+  attempt the record answered is read and never asked again; one recorded without an outcome is
+  waited for, the turn let go until its outcome queues it or `egress` may no longer post one, when
+  it is marked uncertain and the next attempt asks again, after `attempt_dropped` when its text was
+  shown; `provider_unavailable` and `rate_limited` before any text are asked again up to 3 times,
+  after 1, 2 and 4 seconds or the provider's `Retry-After` up to 30; `input_too_long` once more with
+  the oldest half of the earlier turns dropped; anything else ends the turn. Its text goes live, in
+  pieces of at most 4 KiB, with `NOTIFY` on `xor_session_pieces`, naming the project, session and
+  session step. The tools one answer chooses run one after another, each as the session step
+  `t<turn>/a<answer>/c<choice>`, through governance's Grant and approval as any tool call, since
+  only a person answers an approval through the platform API; one the turn does not offer, with
+  an input that cannot run, or with no Grant gives the model an error, and an output over 64 KiB
+  gives it `output_too_large`. A turn whose tool call waits for its run lets go of itself and holds
+  nothing; the run's end queues it. A turn has at most 16 answers, 16 tool calls per answer, and 15
+  minutes not counting its waits for runs. The trace reads the record, metering, runs and the
+  events' tool calls, never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`,
+  `serve_turns`, the platform API's session routes and the operation API's sessions and trace.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
@@ -302,13 +351,15 @@ stateDiagram-v2
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (tool calls and
-approvals, and `console`'s sign-in, sessions, acts, the version that waits, the Grants, revoking
+approvals, sessions with their messages and events, and `console`'s sign-in, sessions, acts, the version that waits, the Grants, revoking
 one, each connector's credential, each declared model provider's key and where a revocation
 stands, every one of which checks the
 session and the project-admin role again, and whose requests that change something must carry the
 platform's `Origin` and a JSON body, or are answered `403` and `415`), the
 [operation API](../../contracts/external/operation.openapi.json) (projects, each provider's sealed
-client secret and deploy credentials, with the operator's credential as a bearer token) and the
+client secret and deploy credentials, and a project's sessions with each one's trace, with the
+operator's credential as a bearer token; both APIs name the project and session as `project_id`
+and `session_id` where they share a path) and the
 [deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, the
@@ -427,14 +478,22 @@ erDiagram
   manifest its build read with that text's `sha256()`, or the refusal, and the changes that waited
   when it was kept.
 
+- **session, session_event:** a session's agent, state (`idle`, `working`, `waiting`), latest
+  sequence and latest turn: its number, the tools it offers, the model step it asks and whether
+  its text was shown, the step whose run ended, its lease, whether it is held and until when, how
+  often it was abandoned, when it began and how long it waited for runs; and each event with its
+  sequence, turn, kind, body and origin, unique per session. `xor_conductor` may only read and add
+  events.
+
 `projects_with_work()` answers which projects have a queued run or a building version, so `sandbox`
-starts a process for each. It reads across every project, so it runs with the rights of
+starts a process for each, and `projects_with_turns()` which have a working turn, so a replica
+looks for one to take up. They read across every project, so they run with the rights of
 `xor_work`, a role that may log in nowhere and reads only `project_id` and `state` of the rows with
-work through policies of its own; only `xor_conductor` may call it, and it answers only ids.
+work through policies of its own; only `xor_conductor` may call them, and they answer only ids.
 
 Every table but `operator_credential` has `project_id` with forced row-level security;
 `operator_credential` is a restricted table that only `xor_conductor` reads, through its own
-policy. `catalog.json` names the roles and the work function the `catalog` check judges, and
+policy. `catalog.json` names the roles and the work functions the `catalog` check judges, and
 `database/roles.sql` creates the roles.
 
 ## Sensitive zones
@@ -453,7 +512,11 @@ on what a project admin governs have tests named as the attack in `src/governanc
 credential contract: a credential entered never appears in clear in an answer, a table or a log,
 since conductor passes it to `vault` unopened and never asks for it back; a revoked Grant or
 credential lets no call be recorded and fails the runs waiting or queued on it; and an approval
-of a version no longer the newest is refused. Rejection and expiry, the hash chain and its seal are
+of a version no longer the newest is refused. The agent loop's attacks have tests named as what
+they defend in `src/agents/tests/attacks.rs`: neither the model nor a tool answers an approval, a
+tool result telling the model to write still leaves the write waiting for approval, each stop of a
+turn names its reason, a turn taken up again meters each answer once, and a model call the record
+refuses leaves an entry with its session. Rejection and expiry, the hash chain and its seal are
 not built yet, and the platform API still takes tool calls and approvals without a session.
 
 ## Use cases

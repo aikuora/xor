@@ -8,4 +8,4 @@ mod domain;
 mod ports;
 
 pub use adapters::postgres::PgMetering;
-pub use application::meter_model_tokens;
+pub use application::{meter_model_tokens, model_tokens_of};

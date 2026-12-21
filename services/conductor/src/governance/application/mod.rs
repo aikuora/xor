@@ -80,6 +80,15 @@ pub async fn open_approval(
     store.open_approval(project, run, effect).await
 }
 
+/// The approval opened for `run`, if one was.
+pub async fn approval_of_run(
+    store: &impl GovernanceStore,
+    project: &ProjectId,
+    run: &RunId,
+) -> Result<Option<ApprovalId>, StoreError> {
+    store.approval_of_run(project, run).await
+}
+
 /// Approves a pending approval, records it, and queues its run. If queueing fails after the
 /// approval, the run stays waiting and nothing is handed out or sent.
 pub async fn approve(

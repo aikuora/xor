@@ -61,6 +61,16 @@ async fn owned(
     }
 }
 
+/// That the operator whose credential `secret` is made `project`, as every operation route about
+/// a project asks; another operator's project is not found.
+pub async fn operated(
+    store: &impl TenancyStore,
+    secret: &str,
+    project: &ProjectId,
+) -> Result<(), TenancyError> {
+    owned(store, secret, project).await
+}
+
 /// Makes a project for the operator whose credential `secret` is, trusting each provider, an
 /// issuer `allowed` lets it trust and the platform's client id there.
 pub async fn create_project(

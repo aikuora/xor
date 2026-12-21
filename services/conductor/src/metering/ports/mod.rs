@@ -16,4 +16,12 @@ pub trait UsageStore: Sync {
         entry: i64,
         quantities: &[Quantity],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Every model token quantity kept against one of `entries`, read as part of `work`, as
+    /// `(entry, kind, quantity)`.
+    fn model_tokens_of(
+        &self,
+        work: &mut Work,
+        entries: &[i64],
+    ) -> impl Future<Output = Result<Vec<(i64, String, i64)>, StoreError>> + Send;
 }

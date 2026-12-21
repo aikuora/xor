@@ -1,5 +1,5 @@
 //! The functions that run with their owner's rights instead of their caller's. Only the erasure
-//! function and the work function may. The work function returns only project ids, is owned by a
+//! function and the work functions may. Each work function returns only project ids, is owned by a
 //! role that reads nothing but the columns it names, and only the application role calls it.
 
 use sqlx::Row;
@@ -48,7 +48,7 @@ const OWNER_PRIVILEGES: &str = "
     ORDER BY 1, 2, 3";
 
 pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, CheckError> {
-    let work = params.work_function.as_ref();
+    let work = &params.work_functions;
     let definers: Vec<String> = sqlx::query_scalar(DEFINERS)
         .fetch_all(&database.admin)
         .await
@@ -56,7 +56,7 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
     let mut found: Vec<Finding> = definers
         .into_iter()
         .filter(|name| params.erasure_function.as_ref() != Some(name))
-        .filter(|name| work.is_none_or(|work| *name != work.name))
+        .filter(|name| work.iter().all(|work| *name != work.name))
         .map(|name| {
             finding(
                 "definer-function",
@@ -64,7 +64,7 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
             )
         })
         .collect();
-    if let Some(work) = work {
+    for work in work {
         found.extend(work_function(database, work, &params.application_role).await?);
     }
     Ok(found)

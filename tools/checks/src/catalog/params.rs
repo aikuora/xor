@@ -35,9 +35,9 @@ pub struct Params {
     /// The settings the row-level security policies read the current project and organization from.
     pub project_setting: String,
     pub org_setting: String,
-    /// The function that tells which projects have work waiting, when the unit has one.
+    /// The functions that tell which projects have work waiting, when the unit has any.
     #[serde(default)]
-    pub work_function: Option<WorkFunction>,
+    pub work_functions: Vec<WorkFunction>,
 }
 
 /// What the check needs to know about a unit's action record.
@@ -100,7 +100,7 @@ impl Params {
             .restricted_tables
             .iter()
             .flat_map(|(table, role)| [table, role]);
-        let work = self.work_function.iter().flat_map(|function| {
+        let work = self.work_functions.iter().flat_map(|function| {
             [&function.name, &function.owner]
                 .into_iter()
                 .chain(&function.columns)
@@ -137,7 +137,7 @@ impl Params {
             .into_iter()
             .chain(&self.retention_role)
             .chain(self.restricted_tables.values())
-            .chain(self.work_function.iter().map(|function| &function.owner))
+            .chain(self.work_functions.iter().map(|function| &function.owner))
             .map(String::as_str)
             .collect();
         roles.sort_unstable();

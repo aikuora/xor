@@ -96,6 +96,13 @@ pub trait GovernanceStore: Sync {
         effect: &Value,
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
 
+    /// The approval opened for `run`, if one was.
+    fn approval_of_run(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<ApprovalId>, StoreError>> + Send;
+
     /// The approval's run and state, if it exists.
     fn approval(
         &self,

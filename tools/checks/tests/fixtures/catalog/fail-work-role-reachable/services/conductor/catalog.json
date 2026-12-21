@@ -11,12 +11,14 @@
   "erasure_function": "erase_record_content",
   "project_setting": "xor.project_id",
   "org_setting": "xor.org_id",
-  "work_function": {
-    "name": "projects_with_work",
-    "owner": "xor_work",
-    "columns": [
-      "project_id",
-      "body"
-    ]
-  }
+  "work_functions": [
+    {
+      "name": "projects_with_work",
+      "owner": "xor_work",
+      "columns": [
+        "project_id",
+        "body"
+      ]
+    }
+  ]
 }
