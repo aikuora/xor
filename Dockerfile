@@ -1,13 +1,15 @@
 # The platform's units, built from the one Cargo workspace: `docker build --target <unit> .`.
 # Compose builds every unit from here; the build stage is shared, and its caches persist between
-# builds so a change recompiles only what it touches.
+# builds so a change recompiles only what it touches. egress is built on its own, since cargo unifies
+# the features of the packages one build names: built together, its TLS would reach every unit.
 
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=xor-cargo-target,target=/src/target,sharing=locked \
-    cargo build --release --locked -p conductor -p vault -p egress -p sandbox \
+    cargo build --release --locked -p conductor -p vault -p sandbox \
+    && cargo build --release --locked -p egress \
     && mkdir -p /out \
     && cp target/release/conductor target/release/vault target/release/egress \
       target/release/sandbox /out/
