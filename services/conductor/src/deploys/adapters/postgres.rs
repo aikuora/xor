@@ -4,14 +4,12 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{StoreError, Work, in_project};
+use crate::database::{StoreError, Work, in_project, projects_answered};
 use crate::ids::{ProjectId, VersionId};
 
 use super::super::domain::{Change, VersionState};
 use super::super::ports::{Build, DeploysStore, Finished, Kept, Listed, StoredVersion};
 
-/// The uuid no project has.
-const NIL: &str = "00000000-0000-0000-0000-000000000000";
 /// Serializes the numbering of a project's versions, so two uploads never take the same number.
 const NUMBERING_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.version'), hashtext($1))";
 
@@ -214,17 +212,10 @@ impl DeploysStore for PgDeploys {
     }
 
     async fn projects_with_work(&self) -> Result<Vec<ProjectId>, StoreError> {
-        // A pooled connection keeps the project setting an earlier transaction made, as an empty
-        // text once that transaction ended, which the projects' isolation policies cannot read as
-        // a uuid. The nil uuid makes them match no row, so only the work role's policies apply.
-        let nil = ProjectId::parse(NIL).map_err(|error| unknown(&error.0))?;
-        let mut transaction = in_project(&self.pool, &nil).await?;
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id::text FROM projects_with_work() AS id ORDER BY 1")
-                .fetch_all(&mut *transaction)
-                .await?;
-        ids.iter()
-            .map(|id| ProjectId::parse(id).map_err(|error| unknown(&error.0)))
-            .collect()
+        projects_answered(
+            &self.pool,
+            "SELECT id::text FROM projects_with_work() AS id ORDER BY 1",
+        )
+        .await
     }
 }

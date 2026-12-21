@@ -8,6 +8,8 @@ use crate::ids::ProjectId;
 
 /// The setting the row-level security policies read the current project from.
 const PROJECT_SETTING: &str = "xor.project_id";
+/// The nil uuid, which no project has.
+const NO_PROJECT: &str = "00000000-0000-0000-0000-000000000000";
 const MAX_CONNECTIONS: u32 = 10;
 
 /// A store could not do what it was asked.
@@ -31,10 +33,35 @@ pub async fn in_project(
     pool: &PgPool,
     project: &ProjectId,
 ) -> Result<Transaction<'static, Postgres>, StoreError> {
+    confined(pool, project.as_str()).await
+}
+
+/// The projects `query` answers, a call of one of the work role's functions, which read across
+/// every project, as ids. A pooled connection keeps the project setting an earlier transaction
+/// made, as an empty text once that transaction ended, which the projects' isolation policies
+/// cannot read as a uuid; the nil uuid makes them match no row, so only the work role's policies
+/// apply.
+pub async fn projects_answered(
+    pool: &PgPool,
+    query: &'static str,
+) -> Result<Vec<ProjectId>, StoreError> {
+    let mut transaction = confined(pool, NO_PROJECT).await?;
+    let ids: Vec<String> = sqlx::query_scalar(query)
+        .fetch_all(&mut *transaction)
+        .await?;
+    ids.iter()
+        .map(|id| ProjectId::parse(id).map_err(|error| unknown(&error.0)))
+        .collect()
+}
+
+async fn confined(
+    pool: &PgPool,
+    project: &str,
+) -> Result<Transaction<'static, Postgres>, StoreError> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT set_config($1, $2, true)")
         .bind(PROJECT_SETTING)
-        .bind(project.as_str())
+        .bind(project)
         .execute(&mut *transaction)
         .await?;
     Ok(transaction)

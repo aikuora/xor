@@ -7,7 +7,7 @@ use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 use sqlx::{PgConnection, Postgres, Row};
 
-use crate::database::{StoreError, in_project, unknown};
+use crate::database::{StoreError, in_project, projects_answered, unknown};
 use crate::ids::{AgentSessionId, ProjectId};
 
 use super::super::domain::{Event, LEASE_SECONDS, ModelStep, ToolStep};
@@ -188,13 +188,11 @@ async fn keep_once(
 
 impl TurnStore for PgAgents {
     async fn projects_with_turns(&self) -> Result<Vec<ProjectId>, StoreError> {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id::text FROM projects_with_turns() AS id ORDER BY 1")
-                .fetch_all(&self.pool)
-                .await?;
-        ids.iter()
-            .map(|id| ProjectId::parse(id).map_err(|error| unknown(&error.0)))
-            .collect()
+        projects_answered(
+            &self.pool,
+            "SELECT id::text FROM projects_with_turns() AS id ORDER BY 1",
+        )
+        .await
     }
 
     async fn claim(&self, project: &ProjectId) -> Result<Option<Held>, StoreError> {

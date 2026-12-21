@@ -8,6 +8,10 @@ use super::super::application::{Taken, take_up};
 use super::super::domain::{Event, ModelStep, Stop};
 use super::super::ports::{TurnError, TurnStore};
 use super::{Agents, Reply, agents_platform, says};
+use crate::ids::ProjectId;
+
+/// Twice as many looks as the platform's pool holds connections.
+const CONNECTIONS_LOOKED_ON: usize = 20;
 
 impl Agents {
     /// Lets every lease and every wait for a model call's outcome run out.
@@ -27,6 +31,23 @@ async fn two_replicas_claiming_together_never_take_the_same_turn_in_postgres() {
     let (one, other) = (one.unwrap(), other.unwrap());
     assert_ne!(one.session, other.session);
     assert!(agents.claim().await.is_none());
+}
+
+#[tokio::test]
+async fn a_queued_turn_is_found_on_connections_a_projects_transactions_used_before_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    agents.say(&session, "One.").await;
+    // More looks than the pool has connections, each after one of the project's transactions, so
+    // the look runs on connections that held the project's setting.
+    for _ in 0..CONNECTIONS_LOOKED_ON {
+        agents.read(&session).await;
+        let projects = agents.platform.agents.projects_with_turns().await.unwrap();
+        assert_eq!(
+            projects.iter().map(ProjectId::as_str).collect::<Vec<_>>(),
+            [agents.project()]
+        );
+    }
 }
 
 #[tokio::test]
