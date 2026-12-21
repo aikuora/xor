@@ -1,5 +1,6 @@
 // Systems: each external system the AI reaches, with what it may do there and the key Xor uses
-// for it, as one place; the AI itself never holds a key.
+// for it, and each model provider it gets its answers from, with its own key, as one place; the AI
+// itself never holds a key.
 import {
   Button,
   KeyCard,
@@ -16,12 +17,14 @@ import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 
 import { useProject } from "../project/context.ts";
+import { systemKey } from "../project/model.ts";
 import type { Action, System } from "../project/model.ts";
 import { ReachMap } from "../project/reach.tsx";
 import { Shell } from "../project/shell.tsx";
 import { SystemTile } from "../project/tiles.tsx";
 import { changes, counted, credentialWords, effectWords } from "../project/words.ts";
 import { useEnteredWords } from "../credentials/key-card.tsx";
+import { ModelProviders } from "./model-providers.tsx";
 import { stateOf } from "./states.ts";
 
 function ActionLine({ action, blocked }: { action: Action; blocked: boolean }): ReactElement {
@@ -56,7 +59,7 @@ function ActionLine({ action, blocked }: { action: Action; blocked: boolean }): 
 }
 
 function KeySide({ system }: { system: System }): ReactElement {
-  const entered = useEnteredWords(system);
+  const entered = useEnteredWords(systemKey(system));
   const live = system.keyState === "live";
   return (
     <div className="flex flex-col gap-ui-2 border-0 border-solid border-rule bg-surface-sunk p-ui-4 sm:p-ui-5 max-lg:border-t lg:w-xs lg:shrink-0 lg:border-l">
@@ -154,8 +157,8 @@ export function SystemsPage(): ReactElement {
       <PageHeader.Root>
         <PageHeader.Title>{title}</PageHeader.Title>
         <PageHeader.Lead>
-          For each one: what the AI may do there, what it sends, and the key Xor uses to reach it.
-          The AI itself never holds a key.
+          For each one: what the AI may do there, what it sends, and the key Xor uses to reach it;
+          then where the AI gets its answers. The AI itself never holds a key.
         </PageHeader.Lead>
       </PageHeader.Root>
       {systems.length > 0 ? (
@@ -174,6 +177,7 @@ export function SystemsPage(): ReactElement {
       ) : (
         <Text tone="muted">A system shows here once a version asks to reach it.</Text>
       )}
+      <ModelProviders />
     </Shell>
   );
 }

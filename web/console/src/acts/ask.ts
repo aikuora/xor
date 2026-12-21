@@ -3,8 +3,32 @@
 import { failure } from "../api/answers.ts";
 import { askAct } from "../api/generated/platform.ts";
 import type { Act, ActRequest } from "../api/generated/platform.ts";
+import type { KeyTarget } from "../sealing/info.ts";
 import { keepAct } from "./pending.ts";
 import type { PendingAct } from "./pending.ts";
+
+type KeyActKind = Extract<ActRequest["kind"], "enter_credential" | "revoke_credential">;
+
+/**
+ * The request for entering or revoking `target`'s key: a connector's names the connector, as it
+ * always has, and a model provider's names the purpose `model` and the provider's name and kind.
+ */
+export function keyActRequest(kind: KeyActKind, target: KeyTarget): ActRequest {
+  if (target.purpose === "connector") return { kind, connector: target.name };
+  return { kind, purpose: "model", provider: { name: target.name, kind: target.kind } };
+}
+
+/** What a key act's request is about, read back from the request itself. */
+function targetOf(request: ActRequest): KeyTarget | null {
+  if (request.purpose === "model") {
+    const provider = request.provider ?? null;
+    return provider === null
+      ? null
+      : { purpose: "model", name: provider.name, kind: provider.kind };
+  }
+  const connector = request.connector ?? null;
+  return connector === null ? null : { purpose: "connector", name: connector };
+}
 
 export interface Leaving {
   storage: Storage;
@@ -13,15 +37,15 @@ export interface Leaving {
 
 /** The pending act an answered act stands for. */
 export function pendingOf(request: ActRequest, act: Act, version: number): PendingAct | null {
-  const connector = request.connector ?? null;
   if (act.kind === "approve_changes") return { kind: "approve_changes", id: act.id, version };
-  if (connector === null) return null;
-  if (act.kind === "revoke_credential") return { kind: "revoke_credential", id: act.id, connector };
+  const target = targetOf(request);
+  if (target === null) return null;
+  if (act.kind === "revoke_credential") return { kind: "revoke_credential", id: act.id, target };
   if (act.key === null || act.public_key === null || act.ticket === null) return null;
   return {
     kind: "enter_credential",
     id: act.id,
-    connector,
+    target,
     key: act.key,
     publicKey: act.public_key,
     ticket: act.ticket,

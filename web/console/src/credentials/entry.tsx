@@ -1,6 +1,6 @@
-// Entering a key, after signing in again for it: the key stays in this page's memory only, is
-// sealed in this browser for the project's key, sent with the act, and the field is cleared,
-// whatever the platform answers.
+// Entering a key, a system's or a model provider's, after signing in again for it: the key stays in
+// this page's memory only, is sealed in this browser for the project's key, sent with the act, and
+// the field is cleared, whatever the platform answers.
 import {
   AccessList,
   Button,
@@ -19,12 +19,13 @@ import type { ReactElement } from "react";
 
 import { ConfirmItsYou } from "../acts/confirm.tsx";
 import type { Asking } from "../acts/confirm.tsx";
-import { entering } from "../approval/approved.tsx";
 import { useProject } from "../project/context.ts";
 import { Focus, Heading, Part, You } from "../project/focus.tsx";
 import type { Back } from "../project/focus.tsx";
 import { SystemTile } from "../project/tiles.tsx";
-import { credentialWords, providerName } from "../project/words.ts";
+import { providerName, whoseApiWords } from "../project/words.ts";
+import type { KeyTarget } from "../sealing/info.ts";
+import { entering, keyPageOf, keyedOf } from "./keyed.ts";
 import { useSaving } from "./save.ts";
 import type { Entering, Saving } from "./save.ts";
 
@@ -100,11 +101,11 @@ const FORM = "key-entry";
 
 function KeyForm({
   act,
-  kind,
+  words,
   saving,
 }: {
   act: Entering;
-  kind: string;
+  words: string;
   saving: Saving;
 }): ReactElement {
   return (
@@ -115,7 +116,7 @@ function KeyForm({
     >
       <Field.Root invalid={saving.failed !== null}>
         <Field.Label>
-          {act.connector} {kind}
+          {act.target.name} {words}
         </Field.Label>
         <Field.Control
           ref={saving.field}
@@ -135,7 +136,7 @@ function KeyForm({
           {saving.failed}
         </Text>
       ) : null}
-      <Sealing system={act.connector} />
+      <Sealing system={act.target.name} />
     </form>
   );
 }
@@ -174,22 +175,27 @@ function Decision({
   );
 }
 
+/** Why the key is asked for, and how to make one. */
+function leadOf(project: string, target: KeyTarget): string {
+  const why =
+    target.purpose === "connector"
+      ? `So ${project}’s AI can reach ${target.name}.`
+      : `So ${project}’s AI can get its answers from ${target.name}, through ${whoseApiWords(target.kind)}.`;
+  return `${why} Create one just for ${project}, so you can revoke it without touching anything else.`;
+}
+
 export function KeyEntryPage({ act }: { act: Entering }): ReactElement {
-  const { project, systems } = useProject();
+  const governed = useProject();
+  const { project } = governed;
   const saving = useSaving(act);
   const [asking, setAsking] = useState<Asking | null>(null);
-  const system = systems.find((each) => each.name === act.connector);
-  const kind = credentialWords(system?.credential ?? null);
+  const words = keyedOf(governed, act.target)?.words ?? "Key";
   const provider = providerName(project.person.issuer);
-  const cancel = {
-    label: "Cancel",
-    to: "/$project/systems/$connector",
-    params: { project: project.id, connector: act.connector },
-  };
-  const lead = `So ${project.name}’s AI can reach ${act.connector}. Create one just for ${project.name}, so you can revoke it without touching anything else.`;
+  const { name } = act.target;
+  const cancel = { label: "Cancel", ...keyPageOf(project.id, act.target) };
   return (
     <Focus
-      context={<span>{`${project.name} · ${act.connector}’s key`}</span>}
+      context={<span>{`${project.name} · ${name}’s key`}</span>}
       back={cancel}
       end={<You provider={provider} />}
       note={
@@ -199,22 +205,18 @@ export function KeyEntryPage({ act }: { act: Entering }): ReactElement {
         </>
       }
       decision={
-        <Decision
-          cancel={cancel}
-          saving={saving}
-          onAgain={() => setAsking(entering(act.connector))}
-        />
+        <Decision cancel={cancel} saving={saving} onAgain={() => setAsking(entering(act.target))} />
       }
     >
       <Heading
         eyebrow={<Status.Root status="success">Signed in again with {provider}</Status.Root>}
-        lead={lead}
+        lead={leadOf(project.name, act.target)}
       >
-        Enter {act.connector}’s {kind}
+        Enter {name}’s {words}
       </Heading>
-      <KeyForm act={act} kind={kind} saving={saving} />
+      <KeyForm act={act} words={words} saving={saving} />
       <Part label="Who can read it once you save it">
-        <WhoReads project={project.name} system={act.connector} />
+        <WhoReads project={project.name} system={name} />
       </Part>
       <ConfirmItsYou asking={asking} onClose={() => setAsking(null)} />
     </Focus>

@@ -1,19 +1,21 @@
 // The act a project admin asked for, kept in this tab's `sessionStorage` while the browser goes to
 // the provider to sign in again and comes back to `?act=<id>`: only its id and what it is about,
-// and for entering a credential the project's public key, its id and the act's ticket the act
-// answered, all of them values the platform hands out to seal with, never the credential.
+// and for entering a key the project's public key, its id and the act's ticket the act answered,
+// all of them values the platform hands out to seal with, never the key.
+import { ProviderKind } from "../api/generated/platform.ts";
+import type { KeyTarget } from "../sealing/info.ts";
 
 export type PendingAct =
   | { kind: "approve_changes"; id: string; version: number }
   | {
       kind: "enter_credential";
       id: string;
-      connector: string;
+      target: KeyTarget;
       key: string;
       publicKey: string;
       ticket: string;
     }
-  | { kind: "revoke_credential"; id: string; connector: string };
+  | { kind: "revoke_credential"; id: string; target: KeyTarget };
 
 const storageKey = (project: string): string => `xor-console:act:${project}`;
 
@@ -28,14 +30,31 @@ function text(fields: Fields, name: string): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function entering(fields: Fields, id: string, connector: string): PendingAct | null {
+const KINDS: readonly string[] = Object.values(ProviderKind);
+
+const isKind = (value: unknown): value is ProviderKind =>
+  typeof value === "string" && KINDS.includes(value);
+
+/** What a kept key act is about: a connector by its name, or a model provider by name and kind. */
+function targetOf(value: unknown): KeyTarget | null {
+  if (!isFields(value)) return null;
+  const name = text(value, "name");
+  if (name === null) return null;
+  if (value.purpose === "connector") return { purpose: "connector", name };
+  if (value.purpose === "model" && isKind(value.kind)) {
+    return { purpose: "model", name, kind: value.kind };
+  }
+  return null;
+}
+
+function entering(fields: Fields, id: string, target: KeyTarget): PendingAct | null {
   const [key, publicKey, ticket] = [
     text(fields, "key"),
     text(fields, "publicKey"),
     text(fields, "ticket"),
   ];
   if (key === null || publicKey === null || ticket === null) return null;
-  return { kind: "enter_credential", id, connector, key, publicKey, ticket };
+  return { kind: "enter_credential", id, target, key, publicKey, ticket };
 }
 
 /** What `sessionStorage` held, read back only when it is one pending act of the kinds above. */
@@ -47,10 +66,10 @@ export function parsePending(fields: Fields): PendingAct | null {
       ? { kind: "approve_changes", id, version: fields.version }
       : null;
   }
-  const connector = text(fields, "connector");
-  if (connector === null) return null;
-  if (fields.kind === "revoke_credential") return { kind: "revoke_credential", id, connector };
-  return fields.kind === "enter_credential" ? entering(fields, id, connector) : null;
+  const target = targetOf(fields.target);
+  if (target === null) return null;
+  if (fields.kind === "revoke_credential") return { kind: "revoke_credential", id, target };
+  return fields.kind === "enter_credential" ? entering(fields, id, target) : null;
 }
 
 export function keepAct(storage: Storage, project: string, act: PendingAct): void {

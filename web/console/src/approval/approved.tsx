@@ -7,6 +7,7 @@ import type { ReactElement } from "react";
 
 import { ConfirmItsYou } from "../acts/confirm.tsx";
 import type { Asking } from "../acts/confirm.tsx";
+import { entering } from "../credentials/keyed.ts";
 import { useProject } from "../project/context.ts";
 import { Focus, Heading, Part, You } from "../project/focus.tsx";
 import type { System } from "../project/model.ts";
@@ -17,13 +18,6 @@ import {
   providerName,
   whenWords,
 } from "../project/words.ts";
-
-export function entering(connector: string): Asking {
-  return {
-    purpose: `To enter ${connector}’s key`,
-    request: { kind: "enter_credential", connector },
-  };
-}
 
 function Receipt({
   who,
@@ -147,7 +141,7 @@ export function ApprovedPage({ number }: { number: number }): ReactElement {
         <Decision
           next={keyless[0]}
           overview={overview}
-          onEnter={(system) => setAsking(entering(system.name))}
+          onEnter={(system) => setAsking(entering({ purpose: "connector", name: system.name }))}
         />
       }
     >

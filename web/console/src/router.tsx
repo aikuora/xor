@@ -19,8 +19,9 @@ import { isReason } from "./invitation/refusals.ts";
 import { OverviewPage } from "./overview/overview.tsx";
 import { ProjectContext } from "./project/context.ts";
 import { loadProject } from "./project/data.ts";
-import { momentOf, needsOf, systemsOf } from "./project/model.ts";
+import { modelKeysOf, momentOf, needsOf, systemsOf } from "./project/model.ts";
 import { Failed } from "./project/failed.tsx";
+import { ModelKeySealedPage, ModelProviderPage } from "./systems/model-page.tsx";
 import { SystemPage } from "./systems/system-page.tsx";
 import { SystemsPage } from "./systems/systems-page.tsx";
 import { VersionsPage } from "./versions/versions-page.tsx";
@@ -66,6 +67,7 @@ function Governed(): ReactElement {
     return {
       project: loaded.project,
       systems,
+      models: modelKeysOf(loaded.project),
       needs,
       moment: momentOf(loaded.project, needs),
       reload: () => router.invalidate(),
@@ -117,7 +119,26 @@ const sealedRoute = createRoute({
   getParentRoute: () => governedRoute,
   path: "systems/$connector/sealed",
   component: function Sealed(): ReactElement | null {
-    return <KeySealedPage connector={sealedRoute.useParams().connector} />;
+    const { connector } = sealedRoute.useParams();
+    return <KeySealedPage target={{ purpose: "connector", name: connector }} />;
+  },
+});
+
+// A model provider's pages sit apart from the systems', so a provider named like a connector, or
+// like a system's own page, never takes its place.
+const modelRoute = createRoute({
+  getParentRoute: () => governedRoute,
+  path: "models/$provider",
+  component: function Model(): ReactElement {
+    return <ModelProviderPage provider={modelRoute.useParams().provider} />;
+  },
+});
+
+const modelSealedRoute = createRoute({
+  getParentRoute: () => governedRoute,
+  path: "models/$provider/sealed",
+  component: function ModelSealed(): ReactElement | null {
+    return <ModelKeySealedPage provider={modelSealedRoute.useParams().provider} />;
   },
 });
 
@@ -149,6 +170,8 @@ const routeTree = rootRoute.addChildren([
       systemsRoute,
       systemRoute,
       sealedRoute,
+      modelRoute,
+      modelSealedRoute,
       versionsRoute,
       reviewRoute,
       approvedRoute,

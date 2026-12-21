@@ -1,33 +1,45 @@
-// Revoking a system's key: what it stops, said before it is done; then signing in again, which the
-// act asks for, and the act is performed when the browser comes back.
+// Revoking a key, a system's or a model provider's: what it stops, said before it is done; then
+// signing in again, which the act asks for, and the act is performed when the browser comes back.
 import { ArrowRightGlyph, Button, Dialog, ShieldCheckGlyph } from "@aikuora/ui";
 import type { ReactElement } from "react";
 
+import { keyActRequest } from "../acts/ask.ts";
 import { useAsking } from "../acts/asking.ts";
 import { useProject } from "../project/context.ts";
+import type { KeyTarget } from "../sealing/info.ts";
 import { RevokeDialog } from "./dialog.tsx";
 
+/** What revoking `target`'s key stops, and how it is restored, in a sentence each. */
+function stopWords(project: string, target: KeyTarget): { stops: string; restore: string } {
+  const { name } = target;
+  return target.purpose === "connector"
+    ? { stops: `${project}’s AI stops reaching ${name}`, restore: `To restore ${name}` }
+    : {
+        stops: `${project}’s AI stops getting answers from ${name}`,
+        restore: `For ${name} to answer again`,
+      };
+}
+
 export function RevokeKeyDialog({
-  connector,
+  target,
   open,
   onClose,
 }: {
-  connector: string;
+  target: KeyTarget;
   open: boolean;
   onClose: () => void;
 }): ReactElement {
   const { project } = useProject();
   const state = useAsking();
+  const words = stopWords(project.name, target);
   const consequences = [
     "Nothing new leaves with it, not even what someone approved a moment ago.",
-    `Xor deletes it from its vault. To restore ${connector}, someone enters a new key.`,
+    `Xor deletes it from its vault. ${words.restore}, someone enters a new key.`,
     "It’s confirmed once the calls already on their way have ended.",
   ];
   const description = (
     <>
-      <Dialog.Description>
-        {project.name}’s AI stops reaching {connector}, for everyone, right away.
-      </Dialog.Description>
+      <Dialog.Description>{words.stops}, for everyone, right away.</Dialog.Description>
       <ul className="m-0 flex list-disc flex-col gap-ui-3 pl-ui-5 text-nav leading-normal text-muted">
         {consequences.map((line) => (
           <li key={line}>{line}</li>
@@ -39,7 +51,7 @@ export function RevokeKeyDialog({
     <RevokeDialog
       open={open}
       onClose={onClose}
-      title={`Revoke ${connector}’s key?`}
+      title={`Revoke ${target.name}’s key?`}
       description={description}
       failed={state.failed}
     >
@@ -53,7 +65,7 @@ export function RevokeKeyDialog({
       <Button.Root
         variant="danger"
         loading={state.busy}
-        onClick={() => state.ask({ kind: "revoke_credential", connector })}
+        onClick={() => state.ask(keyActRequest("revoke_credential", target))}
       >
         Revoke key
         <Button.Icon>

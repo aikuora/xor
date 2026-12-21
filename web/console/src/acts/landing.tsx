@@ -8,6 +8,7 @@ import type { ReactElement } from "react";
 import { failure } from "../api/answers.ts";
 import { performAct } from "../api/generated/platform.ts";
 import { KeyEntryPage } from "../credentials/entry.tsx";
+import { keyPageOf } from "../credentials/keyed.ts";
 import { performedWords } from "../credentials/performed.ts";
 import { useProject } from "../project/context.ts";
 import { Focus, Heading } from "../project/focus.tsx";
@@ -41,11 +42,7 @@ function Performs({ act }: { act: Performing }): ReactElement {
           replace: true,
         });
       } else {
-        await navigate({
-          to: "/$project/systems/$connector",
-          params: { project: project.id, connector: act.connector },
-          replace: true,
-        });
+        await navigate({ ...keyPageOf(project.id, act.target), replace: true });
       }
     };
     perform().catch((error: unknown) => setFailed(performedWords(error).failed));
@@ -53,10 +50,7 @@ function Performs({ act }: { act: Performing }): ReactElement {
   const back: { to: string; params: Record<string, string> } =
     act.kind === "approve_changes"
       ? { to: "/$project/approve", params: { project: project.id } }
-      : {
-          to: "/$project/systems/$connector",
-          params: { project: project.id, connector: act.connector },
-        };
+      : keyPageOf(project.id, act.target);
   return (
     <Focus context={<span>{project.name}</span>} back={{ label: "Back", ...back }}>
       {failed === null ? (

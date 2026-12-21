@@ -1,8 +1,8 @@
 # console
 
 The web app where a project admin governs one deployed project: they approve what each version asks
-the AI to do in other systems, enter each system's key, sealed in their browser, and revoke an
-action or a key. `conductor` serves its build from the platform's address under `/console/`, each
+the AI to do in other systems, enter each system's key and each declared model provider's key,
+sealed in their browser, and revoke an action or a key. `conductor` serves its build from the platform's address under `/console/`, each
 project's pages at `/console/<project id>/`, under a content security policy that allows nothing
 but the page's own files.
 
@@ -14,10 +14,12 @@ but the page's own files.
 | Sign-in | any, without a session | A sign-in at each of the project's providers |
 | Refused | `?refused=<reason>` | Why a sign-in opened nothing: `sign-in`, `provider`, `not-admin`, `limited` or `act` |
 | Overview | (the project's address) | The project's moment: nothing deployed, the first visit, what needs the person, or a normal day; where the AI reaches |
-| Systems | `systems` | Each system the AI reaches, with what it may do there, what waits, and its key |
+| Systems | `systems` | Each system the AI reaches, with what it may do there, what waits, and its key; then each model provider the running version declares, by its name with its kind, and its own key |
 | System | `systems/<connector>` | One system's actions with what each sends and the builder's words, and its key: entered, replaced, revoked |
 | Key sealed | `systems/<connector>/sealed` | A key once sealed |
-| Versions | `versions` | Each version, newest first: running, replaced or refused, what it asked, and who approved it |
+| Model provider | `models/<provider>` | One declared model provider, its kind and the API Xor calls, and its key: entered, replaced, revoked |
+| Model key sealed | `models/<provider>/sealed` | A model provider's key once sealed |
+| Versions | `versions` | Each version, newest first: running, replaced or refused, what it asked, who approved it, and for the running one its model providers and where each key stands |
 | Review | `approve` | What the newest version asks, system by system, and one decision for all of it |
 | Approved | `approved/<version>` | Who approved the version, and the keys left to enter |
 | Act | `?act=<act id>` | Where the browser comes back once the person signed in again for an act |
@@ -30,8 +32,11 @@ page, and what was already done.
 Every value comes from the platform API, `contracts/external/platform.openapi.json`, through a
 client orval generates from it when `console` is built or tested, into `src/api/generated/`, never
 committed: the two cannot differ. A section's route reads the session, the version that waits, the
-Grants, the connectors' credentials and the versions at once, and maps them in `src/project/model.ts`
-into systems, what needs the person and the overview's moment.
+Grants, the connectors' credentials, the model providers' keys and the versions at once, and maps
+them in `src/project/model.ts` into systems, model provider keys, what needs the person and the
+overview's moment. A model provider's pages sit under `models/`, apart from the systems', so a
+provider named like a connector keeps its own page and key; two providers of one kind hold a key
+each.
 
 ```mermaid
 sequenceDiagram
@@ -47,18 +52,22 @@ sequenceDiagram
   B->>C: POST acts/<id>/perform, with the key sealed in this browser
 ```
 
-Approving, entering a key and revoking a key each ask the person to sign in again at their
-provider: the act is asked for, its id and what it is about are kept in the tab's `sessionStorage`
-(for a key, the project's public key, its id and the act's ticket the platform answered, never the
-key), and the browser comes back to `?act=<id>` to perform it within 5 minutes. Revoking one action
+Approving, entering a key and revoking a key, a connector's or a model provider's, each ask the
+person to sign in again at their provider: the act is asked for, its id and what it is about are
+kept in the tab's `sessionStorage` (for a key, the project's public key, its id and the act's ticket
+the platform answered, never the key), and the browser comes back to `?act=<id>` to perform it
+within 5 minutes. Revoking one action
 needs no new sign-in; its revocation id is kept the same way, so a page read again still follows it
 until it is confirmed.
 
 A key stays in the page's memory only. `src/sealing/` seals it with HPKE (`hpke`), in base mode
 with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-128-GCM, for the project's public key, with
-the canonical `info` of `{format, project, purpose: "connector", name, ticket}` that `vault`
-computes again to open it, in the format of `contracts/external/sealed.schema.json`; the field is
-cleared once it is sealed, whatever the platform answers.
+the canonical `info` of `{format, kind, name, project, purpose, ticket}` that `vault` computes again
+to open it, in the format of `contracts/external/sealed.schema.json`: for a connector's credential
+`purpose` is `connector`, `name` the connector's and there is no `kind`; for a model provider's key
+`purpose` is `model`, `name` the provider's, and `kind` its kind, which the sealed object names too.
+The act's payload is that sealed object alone, and the field is cleared once it is sealed, whatever
+the platform answers.
 
 What a builder wrote, a tool's description among it, is drawn as React text, never as markup, and
 the lint refuses a component that sets markup from a string. The build writes every asset as a file

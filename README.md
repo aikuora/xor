@@ -89,7 +89,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 
 | Unit | Folder | What it does |
 |---|---|---|
-| [conductor](services/conductor/README.md) | `services/conductor` | Governs tool calls, hands out runs and records every call before it leaves; makes projects and passes each OIDC client secret to `vault` sealed; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential, sealed, and revoke a Grant or a credential |
+| [conductor](services/conductor/README.md) | `services/conductor` | Runs each agent's sessions and turns, asking its model through `egress` and its tools through Grants and approvals; governs tool calls, hands out runs and records every call, model calls included, before it leaves, and meters their tokens; makes projects and passes each OIDC client secret to `vault` sealed; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential and each declared model provider's key, sealed, and revoke a Grant, a credential or a key |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
 | [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call, a code exchange or a model call needs |
 | [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system and an agent's model call to its provider, each once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
@@ -100,7 +100,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, and deploys them |
 | [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors, tools, model providers, models and agents in TypeScript, and the build that bundles them |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
-| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key, sealed in the browser, and revokes an action or a key |
+| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key and each declared model provider's key, sealed in the browser, and revokes an action or a key |
 
 `tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
 shared checks, with jsonschema, and [`tools/model`](tools/model/README.md) is the test model

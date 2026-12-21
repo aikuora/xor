@@ -1,5 +1,6 @@
 // Versions: each version of the project, newest first: whether it runs, was refused and why, what
-// it asked a project admin, and who approved it and when.
+// it asked a project admin, who approved it and when, and for the one running, the model providers
+// it declares with where each one's key stands.
 import { Button, LayersGlyph, PageHeader, Panel, Status, Text, Tile } from "@aikuora/ui";
 import type { StatusValue } from "@aikuora/ui";
 import { Link } from "@tanstack/react-router";
@@ -7,8 +8,9 @@ import type { ReactElement } from "react";
 
 import type { Change, DeployedVersion } from "../api/generated/platform.ts";
 import { useProject } from "../project/context.ts";
+import type { ModelKeyed } from "../project/model.ts";
 import { Shell } from "../project/shell.tsx";
-import { capitalized, counted, whenWords } from "../project/words.ts";
+import { capitalized, counted, kindWords, whenWords } from "../project/words.ts";
 
 /** A change as one line: what it adds or changes. */
 export function changeWords(change: Change): string {
@@ -17,6 +19,33 @@ export function changeWords(change: Change): string {
   if (change.kind === "endpoint")
     return `${change.connector}.${change.name}: ${change.method} ${change.path} (${change.effect})`;
   return `${change.name} uses ${change.uses.join(", ")}`;
+}
+
+const KEY_WORDS: Record<ModelKeyed["state"], string> = {
+  live: "key entered",
+  revoked: "key revoked",
+  none: "needs a key",
+};
+
+/** A declared model provider as one line: its name, its kind and where its key stands. */
+export function providerWords(keyed: ModelKeyed): string {
+  const { name, kind } = keyed.target;
+  return `${name} (${kindWords(kind)}): ${KEY_WORDS[keyed.state]}`;
+}
+
+function Providers({ models }: { models: ModelKeyed[] }): ReactElement {
+  return (
+    <div className="flex flex-col gap-ui-1">
+      <span className="text-meta text-muted">
+        Gets its answers from {counted(models.length, "model provider")}
+      </span>
+      <ul className="m-0 flex list-disc flex-col gap-ui-1 pl-ui-5 font-code text-meta text-muted">
+        {models.map((keyed) => (
+          <li key={keyed.target.name}>{providerWords(keyed)}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const STATES: Record<string, { status: StatusValue; label: string }> = {
@@ -78,7 +107,7 @@ function VersionRow({
   newest: boolean;
   waits: boolean;
 }): ReactElement {
-  const { project } = useProject();
+  const { project, models } = useProject();
   const state = versionState(version, newest);
   return (
     <li className="flex gap-ui-3 py-ui-4">
@@ -112,6 +141,7 @@ function VersionRow({
             </ul>
           </div>
         ) : null}
+        {newest && models.length > 0 ? <Providers models={models} /> : null}
         <Approval version={version} waits={waits} />
       </div>
     </li>
