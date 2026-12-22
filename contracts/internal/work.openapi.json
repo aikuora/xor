@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, and returns how each ended.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/builds/next": {
@@ -102,6 +102,74 @@
           },
           "409": {
             "description": "No such version is building.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/runs/{run_id}/calls": {
+      "post": {
+        "summary": "Decides a call a running run asks for: `send` with its request only for the run's next call,\nup to 16, to an endpoint its tool uses with a Grant that applies and a live credential, and at\nmost one call to an endpoint whose Grant approved it as a write; `refused` with why otherwise.\nOnly a refusal a revocation caused is recorded, naming the run and the revocation, once; the\nrecord checks the request again before it leaves.",
+        "operationId": "askCall",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskedCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Decided: the request to carry to egress, or why the call may not leave.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The asked call is over its limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project id or the run id is not a UUID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -237,6 +305,39 @@
   },
   "components": {
     "schemas": {
+      "AskedCall": {
+        "type": "object",
+        "description": "A call a run's tool asks to make: its sequence within the run, the endpoint as\n`<connector>.<endpoint>`, and the body it would send.",
+        "required": [
+          "sequence",
+          "endpoint",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "endpoint": {
+            "type": "string",
+            "maxLength": 129,
+            "minLength": 1
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"text\":\"hello\"}",
+            "endpoint": "notes.create",
+            "sequence": 1
+          }
+        ]
+      },
       "Build": {
         "type": "object",
         "description": "One version to build: its bundle, one ES module with every dependency inlined.",
@@ -291,6 +392,63 @@
           }
         ]
       },
+      "CallDecision": {
+        "type": "object",
+        "description": "What `conductor` decided about an asked call: `send`, with the request to carry to `egress`, or\n`refused`, with why. Exactly one of `request` and `reason` is present.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "send",
+              "refused"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_running",
+              "not_used",
+              "no_grant",
+              "credential_revoked",
+              "out_of_sequence",
+              "too_many_calls",
+              "second_write"
+            ]
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Request"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "decision": "send",
+            "request": {
+              "connector": "notes",
+              "endpoint": "create",
+              "method": "POST",
+              "path": "/notes",
+              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+              "sequence": 1
+            }
+          },
+          {
+            "decision": "refused",
+            "reason": "second_write"
+          }
+        ]
+      },
       "Error": {
         "type": "object",
         "description": "The error body of every internal contract.",
@@ -334,10 +492,11 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call, issued by `conductor` with a run's work. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "sequence",
           "connector",
           "endpoint",
           "method",
@@ -377,6 +536,12 @@
           "run_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The call's place among the run's calls, from 1.",
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -387,7 +552,8 @@
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "sequence": 1
           }
         ]
       },
@@ -409,6 +575,7 @@
           },
           "output": {
             "type": "string",
+            "description": "The tool's output, or why its run failed; a tool that returned more is reported `failed`\nwith `the tool's output is too large`.",
             "maxLength": 65536
           },
           "startup_micros": {
@@ -433,19 +600,15 @@
       },
       "Work": {
         "type": "object",
-        "description": "One run handed out to `sandbox`, with the request for its one exact call.",
+        "description": "One run handed out to `sandbox`: its tool and the input it runs with. Each call the tool makes\nis asked for on its own.",
         "required": [
           "run_id",
           "tool",
-          "input",
-          "request"
+          "input"
         ],
         "properties": {
           "input": {
             "type": "object"
-          },
-          "request": {
-            "$ref": "#/components/schemas/Request"
           },
           "run_id": {
             "type": "string",
@@ -462,14 +625,6 @@
           {
             "input": {
               "text": "hello"
-            },
-            "request": {
-              "connector": "notes",
-              "endpoint": "create",
-              "method": "POST",
-              "path": "/notes",
-              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22"
             },
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "tool": "add_note"

@@ -7,6 +7,15 @@ fn version(state: State, changes: Vec<Change>, project_admins: u32) -> Version {
         refusal: None,
         changes,
         project_admins,
+        model_providers: Vec::new(),
+    }
+}
+
+fn provider(name: &str, kind: &str, key: Key) -> ModelProvider {
+    ModelProvider {
+        name: name.to_owned(),
+        kind: kind.to_owned(),
+        key,
     }
 }
 
@@ -84,6 +93,28 @@ fn an_endpoint_without_facts_and_an_unknown_change_are_shown() {
     assert!(text.contains("  + a change this version of xor cannot show; update xor\n"));
 }
 
+#[test]
+fn each_model_provider_that_needs_a_key_is_shown_beside_the_changes() {
+    let mut first = version(State::Active, first_changes()[2..].to_vec(), 2);
+    first.model_providers = vec![
+        provider("anthropic", "anthropic", Key::Needed),
+        provider("billing", "anthropic", Key::Entered),
+        provider("later", "openai", Key::Unknown),
+    ];
+    assert_eq!(
+        answer(&first),
+        "Version 1 runs. 1 change waits for a project admin:\n\
+         \x20 + tool add_note may call notes.create\n\
+         \x20 + provider anthropic, kind anthropic (needs a key)\n"
+    );
+    let mut keyed = version(State::Active, Vec::new(), 2);
+    keyed.model_providers = vec![provider("billing", "anthropic", Key::Entered)];
+    assert_eq!(
+        answer(&keyed),
+        "Version 1 runs. No change waits for a project admin.\n"
+    );
+}
+
 /// The deploy API's own examples, as `contracts/external/deploy.openapi.json` holds them.
 #[test]
 fn the_documents_examples_are_read() {
@@ -107,4 +138,9 @@ fn the_documents_examples_are_read() {
         read.iter()
             .any(|each| matches!(each.changes.first(), Some(Change::Tool { .. })))
     );
+    assert!(read.iter().any(|each| {
+        each.model_providers
+            .first()
+            .is_some_and(|provider| provider.key == Key::Needed)
+    }));
 }

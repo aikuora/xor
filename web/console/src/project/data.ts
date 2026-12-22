@@ -1,10 +1,11 @@
 // Everything a section of the console draws, read from the platform API at once: the session's
 // person and project, the version that waits with its changes, the Grants, each connector's
-// credential and the project's versions.
+// credential, each declared model provider's key and the project's versions.
 import { NOT_ADMIN, SIGNED_OUT, failure } from "../api/answers.ts";
 import {
   listConnectorCredentials,
   listGrants,
+  listModelProviders,
   listVersions,
   readSession,
   readWaitingChanges,
@@ -13,6 +14,7 @@ import type {
   ConnectorCredential,
   DeployedVersion,
   Grant,
+  ModelProviderKey,
   WaitingChanges,
 } from "../api/generated/platform.ts";
 
@@ -32,6 +34,8 @@ export interface ProjectData {
   waiting: WaitingChanges | null;
   grants: Grant[];
   connectors: ConnectorCredential[];
+  /** Each model provider the newest version declares, with where its key stands. */
+  models: ModelProviderKey[];
   versions: DeployedVersion[];
   /** When it was read: what "today" means on every page drawn from it. */
   readAt: Date;
@@ -62,6 +66,12 @@ async function connectorsOf(project: string): Promise<ConnectorCredential[]> {
   return answer.data.connectors;
 }
 
+async function modelsOf(project: string): Promise<ModelProviderKey[]> {
+  const answer = await listModelProviders(project);
+  if (answer.status !== 200) throw failure(answer);
+  return answer.data.model_providers;
+}
+
 async function versionsOf(project: string): Promise<DeployedVersion[]> {
   const answer = await listVersions(project);
   if (answer.status !== 200) throw failure(answer);
@@ -74,10 +84,11 @@ export async function loadProject(id: string): Promise<Loaded> {
   if (session.status === SIGNED_OUT) return { kind: "signed-out" };
   if (session.status === NOT_ADMIN) return { kind: "not-admin" };
   if (session.status !== 200) throw failure(session);
-  const [waiting, grants, connectors, versions] = await Promise.all([
+  const [waiting, grants, connectors, models, versions] = await Promise.all([
     waitingOf(id),
     grantsOf(id),
     connectorsOf(id),
+    modelsOf(id),
     versionsOf(id),
   ]);
   const { person_id, issuer, subject, expires_at, project_name } = session.data;
@@ -91,6 +102,7 @@ export async function loadProject(id: string): Promise<Loaded> {
       waiting,
       grants,
       connectors,
+      models,
       versions,
       readAt: new Date(),
     },

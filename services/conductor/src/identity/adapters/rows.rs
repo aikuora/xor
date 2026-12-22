@@ -1,6 +1,7 @@
 //! How identity's rows in PostgreSQL read into its domain: a sign-in's purpose, a session, an
 //! act.
 
+use protocol::ProviderKind;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
@@ -59,18 +60,28 @@ pub fn session(
 fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
     let kind: String = row.try_get("kind")?;
     let kind = ActKind::parse(&kind).ok_or_else(|| unknown(&kind))?;
+    Ok(target_of(row)?.and_then(|target| kind.about(target)))
+}
+
+/// What a row of `act` names: a version with its hash, a model provider of a kind, or a connector.
+fn target_of(row: &PgRow) -> Result<Option<Target>, StoreError> {
     let version: Option<String> = row.try_get("version")?;
     let hash: Option<String> = row.try_get("hash")?;
     let connector: Option<String> = row.try_get("connector")?;
+    let kind_named: Option<String> = row.try_get("provider_kind")?;
+    let provider_kind = kind_named.as_deref().and_then(ProviderKind::parse);
     let target = match (version, hash, connector) {
         (Some(version), Some(hash), _) => {
             let version = VersionId::parse(&version).map_err(|error| unknown(&error.0))?;
             Target::version(version, &hash)
         }
-        (_, _, Some(connector)) => Target::connector(&connector),
+        (_, _, Some(name)) => match provider_kind {
+            Some(provider_kind) => Target::model_provider(&name, provider_kind),
+            None => Target::connector(&name),
+        },
         _ => None,
     };
-    Ok(target.and_then(|target| kind.about(target)))
+    Ok(target)
 }
 
 /// An act as its row keeps it; `None` for an act about nothing.

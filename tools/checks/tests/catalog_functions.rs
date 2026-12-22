@@ -53,6 +53,15 @@ fn fails_when_anyone_may_execute_the_work_function() -> Result<()> {
 }
 
 #[test]
+fn fails_when_anyone_may_execute_a_second_work_function() -> Result<()> {
+    fails_with(
+        "fail-second-work-function-public",
+        "work-function-callers",
+        "projects_with_drafts",
+    )
+}
+
+#[test]
 fn fails_when_the_work_function_returns_more_than_ids() -> Result<()> {
     fails_with(
         "fail-work-function-returns-rows",

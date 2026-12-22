@@ -1,15 +1,19 @@
-//! The rules of a run, without I/O: its states, the effect an approval covers, and the one exact
-//! call a running run may make.
+//! The rules of a run, without I/O: its states, the effect an approval covers, and, in `calls`,
+//! which of the calls a running run asks for may leave.
+
+mod calls;
 
 use std::borrow::Cow;
 
 use serde_json::{Value, json};
 
-use crate::governance::{Endpoint, ToolName};
-use crate::ids::RunId;
+pub use calls::{CallFacts, Refusal, Sent, judge};
+
+use crate::governance::ToolName;
+use crate::ids::{AgentSessionId, RunId};
 
 /// Where a run stands. Only a `Queued` run is handed out, and only a `Running` one may make its
-/// call or finish.
+/// calls or finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     Waiting,
@@ -116,13 +120,19 @@ pub fn storable(output: &str) -> Cow<'_, str> {
     }
 }
 
-/// A run handed out to `sandbox`, with the one exact call it may make.
+/// A run handed out to `sandbox`: its tool and the input it runs with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Work {
     pub run: RunId,
     pub tool: ToolName,
     pub input: Value,
-    pub endpoint: Endpoint,
+}
+
+/// A run that just ended, and the step of the session that started it, if one did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub run: RunId,
+    pub session: Option<(AgentSessionId, String)>,
 }
 
 /// A tool call as its caller reads it.
@@ -131,6 +141,18 @@ pub struct ToolCallView {
     pub tool: String,
     pub state: RunState,
     pub output: Option<String>,
+}
+
+/// A run a session's step started: the run, its session step, its tool, where it stands, its
+/// output once it ended, and when it was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRun {
+    pub run: RunId,
+    pub step: String,
+    pub tool: String,
+    pub state: RunState,
+    pub output: Option<String>,
+    pub created_at: String,
 }
 
 #[cfg(test)]
@@ -202,10 +224,9 @@ mod tests {
     }
 }
 
-/// What a run calls, and whether it ended.
+/// A run's tool, and whether the run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCall {
     pub tool: ToolName,
-    pub endpoint: Endpoint,
     pub ended: bool,
 }

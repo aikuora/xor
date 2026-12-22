@@ -251,18 +251,21 @@ impl IdentityStore for PgIdentity {
         session: &Session,
         act: &Act,
     ) -> Result<NewAct, StoreError> {
-        let (version, hash, connector) = match &act.target {
+        let (version, hash, connector, kind) = match &act.target {
             Target::Version { version, hash } => {
-                (Some(version.as_str()), Some(hash.as_str()), None)
+                (Some(version.as_str()), Some(hash.as_str()), None, None)
             }
-            Target::Connector(name) => (None, None, Some(name.as_str())),
+            Target::Connector(name) => (None, None, Some(name.as_str()), None),
+            Target::ModelProvider { name, kind } => {
+                (None, None, Some(name.as_str()), Some(kind.as_str()))
+            }
         };
         let mut transaction = in_project(&self.pool, project).await?;
         let (id, ticket): (String, Option<String>) = sqlx::query_as(
             "INSERT INTO act (project_id, session_id, person_id, kind, ticket, version_id,
-                              manifest_hash, connector)
+                              manifest_hash, connector, provider_kind)
              VALUES ($1::uuid, $2::uuid, $3::uuid, $4, CASE WHEN $5 THEN gen_random_uuid() END,
-                     $6::uuid, decode($7, 'hex'), $8)
+                     $6::uuid, decode($7, 'hex'), $8, $9)
              RETURNING id::text, ticket::text",
         )
         .bind(project.as_str())
@@ -273,6 +276,7 @@ impl IdentityStore for PgIdentity {
         .bind(version)
         .bind(hash)
         .bind(connector)
+        .bind(kind)
         .fetch_one(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -309,7 +313,7 @@ impl IdentityStore for PgIdentity {
         let mut transaction = in_project(&self.pool, project).await?;
         let row = sqlx::query(
             "SELECT kind, ticket::text AS ticket, version_id::text AS version,
-                    encode(manifest_hash, 'hex') AS hash, connector,
+                    encode(manifest_hash, 'hex') AS hash, connector, provider_kind,
                     floor(extract(epoch FROM created_at))::bigint AS created,
                     floor(extract(epoch FROM auth_time))::bigint AS auth_time,
                     performed_at IS NOT NULL AS performed,

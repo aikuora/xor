@@ -14,13 +14,13 @@ what its row says.
 | `clippy` | any Clippy lint of `Cargo.toml` and `clippy.toml`: unsafe code, `unwrap`, a function over 60 lines, nesting over 4, more than 5 parameters, a lint silenced without a reason, a tracing macro outside the `telemetry` crate, a direct TCP connection, printing to the terminal |
 | `deny` | a dependency with a license outside the list, from an unknown source, with an advisory, or a banned crate used outside its wrappers |
 | `filesize` | a code file over 400 lines without its tests |
-| `reasons` | a suppression of a check without its reason |
+| `reasons` | a suppression of a check without its reason, or a lint silenced where it may not be: a tracing macro outside `telemetry`, a direct TCP connection outside `egress`, `link` and `vault-key-provider`, printing outside `cli` and `checks`, and unsafe code anywhere but `services/sandbox/src/runs/adapters/kept.rs` |
 | `lint-config` | lint configuration below the root, or a crate that does not inherit the workspace's lints |
 | `complexity` | a function with a cyclomatic complexity over 10 (lizard) |
 | `duplication` | a duplicated block over 50 tokens (jscpd) |
-| `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed (in a unit whose catalog names its record), or a function with its owner's rights other than the erasure function and a work function that returns only project ids, read by a role that sees only the columns it names, and called only by the application role |
+| `catalog` | a table of a unit's migrations without project or organization isolation, a record that can be changed (in a unit whose catalog names its record), or a function with its owner's rights other than the erasure function and the work functions, each returning only project ids, read by a role that sees only the columns it names, and called only by the application role |
 | `layers` | in a module of a unit or of `cli`, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
-| `published` | an example in `examples/` without a version of its own, or whose range of `@aikuora/xor` no published version satisfies, as the registry answers |
+| `published` | an example in `examples/` without a version of its own, or whose range of `@aikuora/xor` neither a published version, as the registry answers, nor the SDK's next release, worked out from git's history and tags as release-please will, satisfies. A range may so ask for a version not published yet, and a fresh copy cannot install until a maintainer merges the release pull request and that version is published ([how](releases.md#examples-written-for-the-next-release)). It cannot run on a shallow clone or one without the SDK's tags |
 | `osv` | a known vulnerability in a lockfile |
 | `secrets` | a secret anywhere in the history (betterleaks) |
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
@@ -52,9 +52,11 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 Compose project of its own, removed when it ends: the governed write
 (`services/conductor/tests/e2e_governed_write.rs`), deploys of the walking skeleton's project and of
 every example (`cli/tests/e2e_deploy.rs`), and a project admin governing a deployed project in
-`console` (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
-[`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console` and
-installs Playwright's Chromium (`repo:browsers`), which needs nothing more on a Mac; on Linux, the
-workflows install it with `--with-deps`, for the libraries it needs. `console`'s test fails on any
-content-security-policy violation, and on the key it entered found in any log, database row or
-answer of the platform API.
+`console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider
+(`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
+[`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
+CLI and the SDK, and installs Playwright's Chromium (`repo:browsers`), which needs nothing more on a
+Mac; on Linux, the workflows install it with `--with-deps`, for the libraries it needs. `console`'s
+test fails on any content-security-policy violation, and on either key it entered, the notes API's
+or the model provider's, found in any log, database row, session event, record content, run input,
+answer of the platform API or prompt the model received.

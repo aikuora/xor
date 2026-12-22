@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::database::{StoreError, Work};
 use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId};
 
-use super::domain::{ApprovalState, Approved, Grant, Newest, Scope, ToolName, Use};
+use super::domain::{ApprovalState, Approved, Endpoint, Grant, Newest, Scope, ToolName, Use};
 
 /// A Grant as it is kept: its id, its tool, what it allows, and the values it was approved with;
 /// a fixture's Grant has none.
@@ -46,6 +46,14 @@ pub trait GovernanceStore: Sync {
         work: &mut Work,
         use_of: UseOf<'_>,
     ) -> impl Future<Output = Result<(Option<Kept>, Option<GrantId>), StoreError>> + Send;
+
+    /// Every endpoint a Grant of `tool` approved as a write, revoked ones included, read as part of
+    /// `work`.
+    fn writes(
+        &self,
+        work: &mut Work,
+        tool: &ToolName,
+    ) -> impl Future<Output = Result<Vec<Endpoint>, StoreError>> + Send;
 
     /// Every Grant of the project that is not revoked, in the order they were approved.
     fn live(
@@ -88,6 +96,13 @@ pub trait GovernanceStore: Sync {
         effect: &Value,
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
 
+    /// The approval opened for `run`, if one was.
+    fn approval_of_run(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<ApprovalId>, StoreError>> + Send;
+
     /// The approval's run and state, if it exists.
     fn approval(
         &self,
@@ -126,11 +141,11 @@ pub trait RunQueue: Sync {
         run: &RunId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Fails every waiting or queued run `scope` covers, with `reason` as its output; their ids.
+    /// Fails every waiting or queued run of one of `tools`, with `reason` as its output; their ids.
     fn fail(
         &self,
         project: &ProjectId,
-        scope: &Scope,
+        tools: &[ToolName],
         reason: &str,
     ) -> impl Future<Output = Result<Vec<RunId>, StoreError>> + Send;
 }

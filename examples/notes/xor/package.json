@@ -1,15 +1,15 @@
 {
   "name": "notes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "A write whose value travels as a declared fact, the value an approval shows: adding a note.",
+  "description": "An agent that adds and lists notes: its write's text travels as a declared fact, the value an approval shows, and a terminal chat streams its answers.",
   "main": "index.ts",
   "engines": {
     "node": ">=22.12.0"
   },
   "dependencies": {
-    "@aikuora/xor": "^0.1.0",
+    "@aikuora/xor": "^0.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

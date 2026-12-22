@@ -17,6 +17,7 @@ import { useState } from "react";
 import type { ReactElement } from "react";
 
 import { useProject } from "../project/context.ts";
+import { systemKey } from "../project/model.ts";
 import type { Action, System } from "../project/model.ts";
 import { Shell } from "../project/shell.tsx";
 import { SystemTile } from "../project/tiles.tsx";
@@ -177,7 +178,7 @@ export function SystemPage({ connector }: { connector: string }): ReactElement {
           <Actions system={system} />
         </div>
         <div className="flex min-w-0 flex-col gap-ui-5 max-lg:order-1 lg:col-span-2">
-          <KeyPanel system={system} />
+          <KeyPanel keyed={systemKey(system)} />
         </div>
       </div>
     </Shell>

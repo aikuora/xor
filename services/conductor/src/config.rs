@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use ::config::{SettingError, Settings, every_interface, invalid};
 
 use crate::identity::{Address, Console, Lifetime};
+use crate::record::ModelCallTime;
 use crate::tenancy::Issuers;
 
 const DATABASE_URL: &str = "XOR_CONDUCTOR_DATABASE_URL";
@@ -20,16 +21,18 @@ const PUBLIC_URL: &str = "XOR_CONDUCTOR_PUBLIC_URL";
 const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
 const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
 const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
+const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 /// What a URL of another unit must be.
 const BASE_URL: &str = "an http or https URL";
 /// What the platform's address must be: a browser keeps `__Host-` cookies, which are `Secure`, only
 /// from https or from this machine.
 const PUBLIC: &str = "the platform's https origin, or an http one on localhost, without a path";
 const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
+/// What egress's time to read a model's answer must be, the same as egress's own setting.
+const MODEL_CALL: &str = "a duration such as 90s or 10m, positive and at most 600s, egress's own";
 /// The one value that lets a project trust an `http://localhost` issuer.
 const ALLOWED: &str = "true";
 const HOSTS_ON_THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
-const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
 const DEFAULT_PLATFORM_ADDRESS: SocketAddr = every_interface(8080);
 const DEFAULT_INTERNAL_ADDRESS: SocketAddr = every_interface(8081);
 
@@ -53,6 +56,8 @@ pub struct ServeConfig {
     pub console_dir: Option<PathBuf>,
     /// The issuers a project may trust when it is made.
     pub issuers: Issuers,
+    /// How long `egress` reads a model's answer, as its operator set it there too.
+    pub model_calls: ModelCallTime,
 }
 
 /// Every setting but the service key, which is never shown.
@@ -67,6 +72,7 @@ impl fmt::Debug for ServeConfig {
             .field("console", &self.console)
             .field("console_dir", &self.console_dir)
             .field("issuers", &self.issuers)
+            .field("model_calls", &self.model_calls)
             .finish_non_exhaustive()
     }
 }
@@ -82,12 +88,10 @@ impl ServeConfig {
             vault_url: base_url(settings, VAULT_URL)?,
             vault_key: settings.secret_file(VAULT_KEY_FILE)?,
             egress_url: base_url(settings, EGRESS_URL)?,
-            console: Console {
-                address: public_url(settings)?,
-                lifetime: lifetime(settings)?,
-            },
+            console: console(settings)?,
             console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
             issuers: issuers(settings)?,
+            model_calls: model_calls(settings)?,
         })
     }
 }
@@ -150,26 +154,34 @@ fn public_url(
     }
 }
 
+/// Where `console` is served, and how long its sessions last.
+fn console(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Console, SettingError> {
+    Ok(Console {
+        address: public_url(settings)?,
+        lifetime: lifetime(settings)?,
+    })
+}
+
 /// How long a console session lasts: a number of seconds, minutes or hours, 12 hours when unset.
 fn lifetime(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
 ) -> Result<Lifetime, SettingError> {
-    let Some(text) = settings.optional(SESSION_LIFETIME) else {
-        return Ok(Lifetime::default());
-    };
-    let refused = || invalid(SESSION_LIFETIME, LIFETIME);
-    let unit = text.chars().last().ok_or_else(refused)?;
-    let (_, per) = SECONDS_PER
-        .iter()
-        .find(|(name, _)| *name == unit)
-        .ok_or_else(refused)?;
-    let count: u32 = text[..text.len() - unit.len_utf8()]
-        .parse()
-        .map_err(|_| refused())?;
-    count
-        .checked_mul(*per)
-        .and_then(Lifetime::new)
-        .ok_or_else(refused)
+    match settings.seconds(SESSION_LIFETIME, LIFETIME)? {
+        None => Ok(Lifetime::default()),
+        Some(seconds) => Lifetime::new(seconds).ok_or_else(|| invalid(SESSION_LIFETIME, LIFETIME)),
+    }
+}
+
+/// How long `egress` reads a model's answer, 600 seconds when unset.
+fn model_calls(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<ModelCallTime, SettingError> {
+    match settings.seconds(MODEL_CALL_TIME, MODEL_CALL)? {
+        None => Ok(ModelCallTime::default()),
+        Some(seconds) => {
+            ModelCallTime::new(seconds).ok_or_else(|| invalid(MODEL_CALL_TIME, MODEL_CALL))
+        }
+    }
 }
 
 /// Local issuers only when the operator of a platform on one machine sets `true`.
@@ -247,6 +259,22 @@ mod tests {
         assert_eq!(config.console_dir, None);
         assert_eq!(config.issuers, Issuers::Https);
         assert_eq!(config.egress_url, "http://egress:8080");
+        assert_eq!(config.model_calls.seconds(), 600);
+    }
+
+    #[test]
+    fn egress_reads_a_models_answer_for_a_positive_time_of_at_most_ten_minutes() {
+        for (text, seconds) in [("30s", 30), ("10m", 600), ("600s", 600), ("", 600)] {
+            let config = ServeConfig::read(&complete(&[(MODEL_CALL_TIME, text)])).unwrap();
+            assert_eq!(config.model_calls.seconds(), seconds, "{text:?}");
+        }
+        for text in ["0s", "601s", "11m", "1h", "30", "soon"] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(MODEL_CALL_TIME, text)])).unwrap_err(),
+                invalid(MODEL_CALL_TIME, MODEL_CALL),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Operation API",
-    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, and the credentials that let a builder deploy a project for an hour.",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, and a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/projects": {
@@ -47,6 +47,145 @@
           },
           "401": {
             "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sessions": {
+      "get": {
+        "summary": "Reads the project's newest sessions, newest first.",
+        "operationId": "listSessions",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "From 1 to 100; 20 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest sessions, at most `limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`limit` is outside 1 to 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/sessions/{session_id}/trace": {
+      "get": {
+        "summary": "Reads a session's trace: each turn's model steps and tool calls, never their content.",
+        "operationId": "traceSession",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTrace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator, or no such session.",
             "content": {
               "application/json": {
                 "schema": {
@@ -451,6 +590,17 @@
           }
         ]
       },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
       "Sealing": {
         "type": "object",
         "description": "The project's public key to seal a provider's client secret for, its id, and the one-use ticket to seal it with, which replaces any earlier ticket of that provider.",
@@ -502,6 +652,264 @@
           }
         ]
       },
+      "SessionSummary": {
+        "type": "object",
+        "description": "A session of the project: its agent, where it stands, and when it was opened.",
+        "required": [
+          "id",
+          "agent",
+          "state",
+          "created_at"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "working",
+              "waiting"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "agent": "assistant",
+            "created_at": "2026-12-21T10:00:00Z",
+            "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "state": "idle"
+          }
+        ]
+      },
+      "SessionTrace": {
+        "type": "object",
+        "description": "A session's trace: the session, then each turn's steps in the order the turn took them.",
+        "required": [
+          "session",
+          "turns"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionSummary"
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnTrace"
+            }
+          }
+        },
+        "examples": [
+          {
+            "session": {
+              "agent": "assistant",
+              "created_at": "2026-12-21T10:00:00Z",
+              "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+              "state": "idle"
+            },
+            "turns": [
+              {
+                "steps": [
+                  {
+                    "duration_ms": 2010,
+                    "error_code": null,
+                    "finish": null,
+                    "kind": "tool",
+                    "model": null,
+                    "provider": null,
+                    "run_state": "succeeded",
+                    "session_step": "t1/a1/c1",
+                    "start": "2026-12-21T10:00:03Z",
+                    "state": "succeeded",
+                    "tokens": null,
+                    "tool": "add_note"
+                  }
+                ],
+                "turn": 1
+              }
+            ]
+          }
+        ]
+      },
+      "Sessions": {
+        "type": "object",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionSummary"
+            }
+          }
+        },
+        "examples": [
+          {
+            "sessions": [
+              {
+                "agent": "assistant",
+                "created_at": "2026-12-21T10:00:00Z",
+                "id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+                "state": "idle"
+              }
+            ]
+          }
+        ]
+      },
+      "TraceProvider": {
+        "type": "object",
+        "description": "The provider a model step asked: its declared name and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "TraceStep": {
+        "type": "object",
+        "description": "One step of a turn: a model step or a tool call, without its content.",
+        "required": [
+          "session_step",
+          "kind",
+          "state",
+          "start",
+          "duration_ms",
+          "provider",
+          "model",
+          "tokens",
+          "finish",
+          "tool",
+          "run_state",
+          "error_code"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A failure's code, or why the record refused a model step."
+          },
+          "finish": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model",
+              "tool"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The state of the run a tool call started, once it has one."
+          },
+          "session_step": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "A model step's `open`, `answered`, `failed`, `uncertain` or `refused`; a tool call's\n`called`, `waiting`, `succeeded` or `failed`."
+          },
+          "tokens": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The tokens metered for a model step, by kind.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "duration_ms": 1830,
+            "error_code": null,
+            "finish": "tool_calls",
+            "kind": "model",
+            "model": "claude-sonnet-4-5",
+            "provider": {
+              "kind": "anthropic",
+              "name": "anthropic"
+            },
+            "run_state": null,
+            "session_step": "t1/a1/1",
+            "start": "2026-12-21T10:00:01Z",
+            "state": "answered",
+            "tokens": {
+              "input": 812,
+              "output": 64
+            },
+            "tool": null
+          }
+        ]
+      },
       "TrustedProvider": {
         "type": "object",
         "description": "An identity provider a project trusts: its issuer, and the platform's client id there.",
@@ -529,6 +937,50 @@
           {
             "client_id": "xor-acme-notes",
             "issuer": "https://accounts.acme.example"
+          }
+        ]
+      },
+      "TurnTrace": {
+        "type": "object",
+        "required": [
+          "turn",
+          "steps"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceStep"
+            }
+          },
+          "turn": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "steps": [
+              {
+                "duration_ms": 420,
+                "error_code": "rate_limited",
+                "finish": null,
+                "kind": "model",
+                "model": "claude-sonnet-4-5",
+                "provider": {
+                  "kind": "anthropic",
+                  "name": "anthropic"
+                },
+                "run_state": null,
+                "session_step": "t1/a1/1",
+                "start": "2026-12-21T10:00:01Z",
+                "state": "failed",
+                "tokens": {},
+                "tool": null
+              }
+            ],
+            "turn": 1
           }
         ]
       }

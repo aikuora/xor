@@ -8,6 +8,8 @@ use crate::ids::ProjectId;
 
 /// The setting the row-level security policies read the current project from.
 const PROJECT_SETTING: &str = "xor.project_id";
+/// The nil uuid, which no project has.
+const NO_PROJECT: &str = "00000000-0000-0000-0000-000000000000";
 const MAX_CONNECTIONS: u32 = 10;
 
 /// A store could not do what it was asked.
@@ -31,10 +33,35 @@ pub async fn in_project(
     pool: &PgPool,
     project: &ProjectId,
 ) -> Result<Transaction<'static, Postgres>, StoreError> {
+    confined(pool, project.as_str()).await
+}
+
+/// The projects `query` answers, a call of one of the work role's functions, which read across
+/// every project, as ids. A pooled connection keeps the project setting an earlier transaction
+/// made, as an empty text once that transaction ended, which the projects' isolation policies
+/// cannot read as a uuid; the nil uuid makes them match no row, so only the work role's policies
+/// apply.
+pub async fn projects_answered(
+    pool: &PgPool,
+    query: &'static str,
+) -> Result<Vec<ProjectId>, StoreError> {
+    let mut transaction = confined(pool, NO_PROJECT).await?;
+    let ids: Vec<String> = sqlx::query_scalar(query)
+        .fetch_all(&mut *transaction)
+        .await?;
+    ids.iter()
+        .map(|id| ProjectId::parse(id).map_err(|error| unknown(&error.0)))
+        .collect()
+}
+
+async fn confined(
+    pool: &PgPool,
+    project: &str,
+) -> Result<Transaction<'static, Postgres>, StoreError> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT set_config($1, $2, true)")
         .bind(PROJECT_SETTING)
-        .bind(project.as_str())
+        .bind(project)
         .execute(&mut *transaction)
         .await?;
     Ok(transaction)
@@ -55,12 +82,14 @@ pub enum Hold {
     Alone,
 }
 
-/// The lock of one connector's calls in a project, held until the transaction ends. Two
-/// connectors whose names hash alike only wait on each other, which changes no outcome.
+/// The lock of one connector's calls, or one model provider's, in a project, held until the
+/// transaction ends. Two whose names hash alike only wait on each other, which changes no outcome.
 const CALLS_SHARED: &str =
-    "SELECT pg_advisory_xact_lock_shared(hashtext('xor.calls'), hashtext($1 || '/' || $2))";
-const CALLS_ALONE: &str =
-    "SELECT pg_advisory_xact_lock(hashtext('xor.calls'), hashtext($1 || '/' || $2))";
+    "SELECT pg_advisory_xact_lock_shared(hashtext($3), hashtext($1 || '/' || $2))";
+const CALLS_ALONE: &str = "SELECT pg_advisory_xact_lock(hashtext($3), hashtext($1 || '/' || $2))";
+/// Whose calls a lock holds: a connector's, or a model provider's, which may share its name.
+const CONNECTOR_CALLS: &str = "xor.calls";
+const MODEL_CALLS: &str = "xor.model_calls";
 
 impl Work {
     pub async fn begin(pool: &PgPool, project: &ProjectId) -> Result<Self, StoreError> {
@@ -83,13 +112,34 @@ impl Work {
         connector: &str,
         hold: Hold,
     ) -> Result<(), StoreError> {
+        self.lock((CONNECTOR_CALLS, project, connector), hold).await
+    }
+
+    /// Holds the calls of the declared model provider `name` in `project` until the work ends, as
+    /// `hold` does a connector's: a model call is recorded only while its work holds them shared,
+    /// and an entry or a revocation of the provider's key holds them alone.
+    pub async fn hold_model(
+        &mut self,
+        project: &ProjectId,
+        name: &str,
+        hold: Hold,
+    ) -> Result<(), StoreError> {
+        self.lock((MODEL_CALLS, project, name), hold).await
+    }
+
+    async fn lock(
+        &mut self,
+        (whose, project, name): (&str, &ProjectId, &str),
+        hold: Hold,
+    ) -> Result<(), StoreError> {
         let lock = match hold {
             Hold::Shared => CALLS_SHARED,
             Hold::Alone => CALLS_ALONE,
         };
         sqlx::query(lock)
             .bind(project.as_str())
-            .bind(connector)
+            .bind(name)
+            .bind(whose)
             .execute(&mut *self.transaction)
             .await?;
         Ok(())

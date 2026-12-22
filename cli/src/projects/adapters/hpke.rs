@@ -44,6 +44,7 @@ impl Sealer for HpkeSealer {
             format: SEALED_FORMAT,
             key: sealing.key.clone(),
             ticket: sealing.ticket.clone(),
+            kind: None,
             enc: URL_SAFE_NO_PAD.encode(enc.to_bytes()),
             ciphertext: URL_SAFE_NO_PAD.encode(ciphertext),
         })
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn a_sealed_secret_opens_as_the_credential_store_opens_it_and_only_with_its_info() {
         let (private, public) = Suite::gen_keypair();
-        let info = sealed_info(PROJECT, Purpose::OidcClient, ISSUER, TICKET);
+        let info = sealed_info(PROJECT, Purpose::OidcClient, ISSUER, None, TICKET);
         let secret = ClientSecret::parse(SECRET, ISSUER).unwrap();
         let sealed = HpkeSealer.seal(&sealing(&public), &info, &secret).unwrap();
         assert_eq!(
@@ -105,15 +106,16 @@ mod tests {
             Some(SECRET.as_bytes())
         );
         for other in [
-            sealed_info(OTHER_PROJECT, Purpose::OidcClient, ISSUER, TICKET),
-            sealed_info(PROJECT, Purpose::Connector, ISSUER, TICKET),
+            sealed_info(OTHER_PROJECT, Purpose::OidcClient, ISSUER, None, TICKET),
+            sealed_info(PROJECT, Purpose::Connector, ISSUER, None, TICKET),
             sealed_info(
                 PROJECT,
                 Purpose::OidcClient,
                 "https://other.example",
+                None,
                 TICKET,
             ),
-            sealed_info(PROJECT, Purpose::OidcClient, ISSUER, OTHER_TICKET),
+            sealed_info(PROJECT, Purpose::OidcClient, ISSUER, None, OTHER_TICKET),
         ] {
             assert_eq!(open(&private, &sealed, &other), None);
         }
@@ -124,7 +126,7 @@ mod tests {
     #[test]
     fn a_sealed_secret_is_of_the_published_format() {
         let (_, public) = Suite::gen_keypair();
-        let info = sealed_info(PROJECT, Purpose::OidcClient, ISSUER, TICKET);
+        let info = sealed_info(PROJECT, Purpose::OidcClient, ISSUER, None, TICKET);
         let secret = ClientSecret::parse(SECRET, ISSUER).unwrap();
         let sealed = HpkeSealer.seal(&sealing(&public), &info, &secret).unwrap();
         let format = schema::contracts().join("external/sealed.schema.json");

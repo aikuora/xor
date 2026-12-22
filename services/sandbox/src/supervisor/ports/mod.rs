@@ -18,5 +18,6 @@ pub trait Workers: Send {
     /// The projects whose process still runs; those that exited are forgotten.
     fn running(&mut self) -> BTreeSet<String>;
 
-    fn start(&mut self, project: &str) -> Result<(), PortError>;
+    /// Starts the process of `project`, handing it its project's key.
+    fn start(&mut self, project: &str) -> impl Future<Output = Result<(), PortError>> + Send;
 }

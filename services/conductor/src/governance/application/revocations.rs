@@ -22,12 +22,13 @@ pub enum RevokeRefusal {
 fn scope(kept: &Kept) -> Scope {
     Scope {
         connector: kept.grant.endpoint.connector.clone(),
-        use_of: Some((kept.tool.clone(), kept.grant.endpoint.name.clone())),
+        use_of: Some((kept.tool.clone(), kept.grant.endpoint.clone())),
     }
 }
 
-/// Revokes `grant` as `person`: from now on no call it allowed is recorded, and the runs waiting or
-/// queued on it fail, each recorded with the revocation. The Grant is marked and the revocation
+/// Revokes `grant` as `person`: from now on no call it allowed is recorded, and the runs of its
+/// tool waiting or queued fail, since a tool runs only while every endpoint it uses has a Grant,
+/// each recorded with the revocation. The Grant is marked and the revocation
 /// recorded together, while its connector's calls are held alone, so each call is recorded wholly
 /// before the revocation, and counted by it, or after, and refused.
 pub async fn revoke(
@@ -47,7 +48,9 @@ pub async fn revoke(
         .record_revocation(&mut work, (project, person), &revocation)
         .await?;
     work.commit().await?;
-    let refused = queue.fail(project, &scope(&kept), REVOKED).await?;
+    let refused = queue
+        .fail(project, std::slice::from_ref(&kept.tool), REVOKED)
+        .await?;
     recorder
         .record_refused(project, &revocation, &refused)
         .await?;

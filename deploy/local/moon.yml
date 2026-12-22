@@ -8,7 +8,8 @@ project:
 
 tasks:
   # Builds console and the tool, then builds and starts the platform, which serves console, the
-  # end-to-end fixture and Dex, and prints how to sign in.
+  # end-to-end fixture, Dex and the test model provider, and prints how to sign in and to start the
+  # notes example's chat.
   up:
     command: 'sh run.sh up'
     deps: ['repo:console-build']
@@ -17,7 +18,8 @@ tasks:
       runInCI: false
       outputStyle: 'stream'
 
-  # The host ports of the platform listener, Dex, the notes API and PostgreSQL.
+  # The host ports of the platform listener, Dex, the notes API, PostgreSQL and the test model
+  # provider's control port.
   ports:
     command: 'sh run.sh ports'
     options:

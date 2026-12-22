@@ -62,7 +62,7 @@ async fn store_one(
         .sealing(session, project, issuer)
         .await
         .map_err(|error| failed(&error))?;
-    let info = sealed_info(project, Purpose::OidcClient, issuer, &sealing.ticket);
+    let info = sealed_info(project, Purpose::OidcClient, issuer, None, &sealing.ticket);
     let sealed = ports
         .sealer
         .seal(&sealing, &info, &secret)

@@ -1,7 +1,16 @@
-//! The rules of the record, without I/O: what kinds of entry exist, which call a run may have
-//! recorded, and which revocation, if any, refuses it.
+//! The rules of the record, without I/O: what kinds of entry exist, which revocation, if any,
+//! refuses a run's call, and, in `models`, which model call may leave. Which of a run's calls may
+//! be recorded is runs' rule, which the record applies again.
 
-use crate::governance::{Endpoint, Standing};
+mod models;
+mod steps;
+
+pub use models::{
+    ModelCall, ModelCallTime, ModelRefusal, Observed, SessionStep, answer_content, judge_model_call,
+};
+pub use steps::{KeptOutcome, KeptStep};
+
+use crate::governance::Standing;
 use crate::ids::RevocationId;
 
 /// What an entry records.
@@ -27,10 +36,21 @@ pub enum EntryKind {
     /// A recorded call outlived the time a call may take while its run had not ended, so whether
     /// it reached its host is not known.
     CallUncertain,
+    /// A model call about to leave.
+    ModelCall,
+    /// A model call's answer, with its usage.
+    ModelCallAnswered,
+    /// A model call's failure, as its provider or `egress` named it.
+    ModelCallFailed,
+    /// A recorded model call outlived the time `egress` may take on it without an outcome, so
+    /// whether its provider answered or charged it is not known; it is metered with no tokens.
+    ModelCallUncertain,
+    /// A model call the record refused, naming why.
+    ModelCallRefused,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 11] = [
+const NAMES: [(EntryKind, &str); 16] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
     (EntryKind::ExternalCall, "external_call"),
     (EntryKind::RunFinished, "run.finished"),
@@ -42,6 +62,11 @@ const NAMES: [(EntryKind, &str); 11] = [
     (EntryKind::CredentialRevoked, "credential.revoked"),
     (EntryKind::CallRefused, "call.refused"),
     (EntryKind::CallUncertain, "external_call.uncertain"),
+    (EntryKind::ModelCall, "model_call"),
+    (EntryKind::ModelCallAnswered, "model_call.answered"),
+    (EntryKind::ModelCallFailed, "model_call.failed"),
+    (EntryKind::ModelCallUncertain, "model_call.uncertain"),
+    (EntryKind::ModelCallRefused, "model_call.refused"),
 ];
 
 impl EntryKind {
@@ -53,45 +78,20 @@ impl EntryKind {
     }
 }
 
-/// A run may have only its own exact call recorded, and only while it is running: `running` is
-/// its endpoint then, or `None` when it is not running.
-pub fn may_record(running: Option<&Endpoint>, asked: &Endpoint) -> bool {
-    running.is_some_and(|endpoint| endpoint == asked)
-}
-
-/// Whether a run's call may leave, given where its Grant and its connector's credential stand: only
-/// with both, and when either was revoked, the revocation that refuses it.
-pub fn allowed(grant: &Standing, credential: &Standing) -> Result<(), Option<RevocationId>> {
+/// The revocation that refuses a run's call, given where its Grant and its connector's credential
+/// stand, if either was revoked.
+pub fn revocation(grant: &Standing, credential: &Standing) -> Option<RevocationId> {
     match (grant, credential) {
-        (Standing::Applies, Standing::Applies) => Ok(()),
         (Standing::Revoked(revocation), _) | (_, Standing::Revoked(revocation)) => {
-            Err(Some(revocation.clone()))
+            Some(revocation.clone())
         }
-        _ => Err(None),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::governance::Method;
-
     use super::*;
-
-    fn endpoint(path: &str) -> Endpoint {
-        Endpoint {
-            connector: "notes".to_owned(),
-            name: "create".to_owned(),
-            method: Method::Post,
-            path: path.to_owned(),
-        }
-    }
-
-    #[test]
-    fn only_the_running_runs_own_call_is_recorded() {
-        assert!(may_record(Some(&endpoint("/notes")), &endpoint("/notes")));
-        assert!(!may_record(Some(&endpoint("/notes")), &endpoint("/admin")));
-        assert!(!may_record(None, &endpoint("/notes")));
-    }
 
     #[test]
     fn kinds_have_their_names() {
@@ -101,23 +101,27 @@ mod tests {
         assert_eq!(EntryKind::SignInRefused.as_str(), "sign_in.refused");
         assert_eq!(EntryKind::CallRefused.as_str(), "call.refused");
         assert_eq!(EntryKind::CallUncertain.as_str(), "external_call.uncertain");
+        assert_eq!(EntryKind::ModelCall.as_str(), "model_call");
+        assert_eq!(
+            EntryKind::ModelCallUncertain.as_str(),
+            "model_call.uncertain"
+        );
         for (kind, name) in NAMES {
             assert_eq!(kind.as_str(), name);
         }
     }
 
     #[test]
-    fn a_call_needs_its_grant_and_its_credential_and_names_what_revoked_either() {
+    fn a_refused_call_names_what_revoked_its_grant_or_its_credential() {
         let grant = crate::ids::GrantId::parse("4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d").unwrap();
-        let revocation = RevocationId::from(grant);
-        let revoked = Standing::Revoked(revocation.clone());
-        assert_eq!(allowed(&Standing::Applies, &Standing::Applies), Ok(()));
+        let revoked = RevocationId::from(grant);
+        let standing = Standing::Revoked(revoked.clone());
+        assert_eq!(revocation(&Standing::Applies, &Standing::Applies), None);
         assert_eq!(
-            allowed(&revoked, &Standing::Applies),
-            Err(Some(revocation.clone()))
+            revocation(&standing, &Standing::Applies),
+            Some(revoked.clone())
         );
-        assert_eq!(allowed(&Standing::Applies, &revoked), Err(Some(revocation)));
-        assert_eq!(allowed(&Standing::Missing, &Standing::Applies), Err(None));
-        assert_eq!(allowed(&Standing::Applies, &Standing::Missing), Err(None));
+        assert_eq!(revocation(&Standing::Missing, &standing), Some(revoked));
+        assert_eq!(revocation(&Standing::Missing, &Standing::Applies), None);
     }
 }

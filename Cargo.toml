@@ -15,6 +15,9 @@ axum = "0.8.9"
 # Sealed bytes in JSON and the bytes OpenBao's Transit API takes and gives, as unpadded base64url
 # and base64.
 base64 = "0.23.1"
+# Streams of bytes and events, as rig's transport and its streamed answers take and give them;
+# without its default features, only the stream combinators.
+futures-util = { version = "0.3.34", default-features = false }
 # HPKE seals and opens credentials, pinned exactly since its suite is part of the published sealed
 # format: only X25519, HKDF-SHA256 and AES-128-GCM, with the operating system's random source.
 hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "aes"] }
@@ -23,14 +26,22 @@ link = { path = "crates/link" }
 # from files.
 jsonschema = { version = "0.65.0", default-features = false }
 garde = { version = "0.23.0", features = ["derive"] }
+# The tags of sandbox's kept compiled components, keyed per project, and each project's key.
+hmac = "0.13.0"
 # conductor's sign-in for console: the authorization request, PKCE, the nonce and the ID token's
 # checks. Without its default features it holds no HTTP client, since egress sends its requests.
 openidconnect = { version = "4.1.0", default-features = false }
 # HTTP only through egress and `link`, without proxies or redirects; TLS only through `link`'s
 # `tls` feature.
 reqwest = { version = "0.13.5", default-features = false }
+# Model calls, inside egress only, pinned exactly; without its default features it holds no HTTP
+# client of its own and sends through egress's transport.
+rig-core = { version = "=0.47.2", default-features = false }
 # JSON Schemas of what is not an HTTP API, such as the project format, generated from the code.
 schemars = "1.2.3"
+# The SHA-256 of each part of a model call's fingerprint, the version rig already builds with, and
+# the names and tags of sandbox's kept compiled components.
+sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 config = { path = "crates/config" }

@@ -4,11 +4,12 @@
 //! A fake of `vault` keeps its credential contract, and `governed` deploys versions, runs their tool
 //! calls and records their calls through conductor's own APIs. Every answer conductor gives is
 //! checked against its contract. Each attack the security zones name has its own test, named as the
-//! attack, in `tokens`, `sign_in`, `sessions` and `acts`, and in governance's and credentials'
-//! tests, which use this harness.
+//! attack, in `tokens`, `sign_in`, `sessions` and `acts`, and in governance's, credentials' and
+//! the record's tests, which use this harness and `modelled`'s model providers and agents.
 
 mod acts;
 pub mod governed;
+pub mod modelled;
 mod sessions;
 mod sign_in;
 mod tokens;

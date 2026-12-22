@@ -1,6 +1,11 @@
 //! Every example has a version of its own and names a range of `@aikuora/xor` that a published
-//! version satisfies, so a builder's copy installs. The registry answers through pnpm, so the
-//! check needs the network.
+//! version or the SDK's next release satisfies, so a builder's copy installs once that release is
+//! published. The registry answers through pnpm, so the check needs the network; git answers for
+//! the next release.
+
+mod next_release;
+mod release;
+mod version;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +15,7 @@ use serde_json::Value;
 use crate::error::CheckError;
 use crate::tools;
 use crate::violation::Violation;
+use version::Version;
 
 pub const RULE: &str = "published";
 
@@ -29,9 +35,10 @@ const UNSATISFIED: [&str; 3] = [
 ];
 
 pub fn run(root: &Path) -> Result<Vec<Violation>, CheckError> {
+    let next = next_release::next_release(root)?;
     let mut violations = Vec::new();
     for manifest in manifests(root)? {
-        violations.extend(judge(root, &manifest)?);
+        violations.extend(judge(root, &manifest, next)?);
     }
     Ok(violations)
 }
@@ -54,7 +61,11 @@ fn manifests(root: &Path) -> Result<Vec<PathBuf>, CheckError> {
     Ok(found)
 }
 
-fn judge(root: &Path, manifest: &Path) -> Result<Vec<Violation>, CheckError> {
+fn judge(
+    root: &Path,
+    manifest: &Path,
+    next: Option<Version>,
+) -> Result<Vec<Violation>, CheckError> {
     let text = fs::read_to_string(manifest).map_err(|error| CheckError::file(manifest, error))?;
     let package: Value =
         serde_json::from_str(&text).map_err(|error| CheckError::InvalidConfig {
@@ -82,12 +93,9 @@ fn judge(root: &Path, manifest: &Path) -> Result<Vec<Violation>, CheckError> {
             RULE,
             format!("names no range of {SDK} in `dependencies`"),
         )),
-        Some(range) if !is_published(range)? => violations.push(Violation::new(
-            &path,
-            0,
-            RULE,
-            format!("no published version of {SDK} satisfies `{range}`"),
-        )),
+        Some(range) if !installs(range, next)? => {
+            violations.push(Violation::new(&path, 0, RULE, unsatisfied(range, next)));
+        }
         Some(_) => {}
     }
     Ok(violations)
@@ -96,11 +104,24 @@ fn judge(root: &Path, manifest: &Path) -> Result<Vec<Violation>, CheckError> {
 /// `MAJOR.MINOR.PATCH`, with any pre-release or build after it, as npm requires a version.
 fn is_version(text: &str) -> bool {
     let core = text.split(['-', '+']).next().unwrap_or_default();
-    let numbers: Vec<&str> = core.split('.').collect();
-    numbers.len() == 3
-        && numbers
-            .iter()
-            .all(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+    Version::parse(core).is_some()
+}
+
+/// The SDK's next release is judged first, with no network; a range in a form this check does
+/// not read is left to the registry, which also judges a range the next release misses.
+fn installs(range: &str, next: Option<Version>) -> Result<bool, CheckError> {
+    if next.and_then(|next| version::satisfies(range, next)) == Some(true) {
+        return Ok(true);
+    }
+    is_published(range)
+}
+
+fn unsatisfied(range: &str, next: Option<Version>) -> String {
+    let next = next.map_or_else(
+        || "and no release of it is coming".to_owned(),
+        |next| format!("nor does its next release, {next}"),
+    );
+    format!("no published version of {SDK} satisfies `{range}`, {next}")
 }
 
 fn is_published(range: &str) -> Result<bool, CheckError> {

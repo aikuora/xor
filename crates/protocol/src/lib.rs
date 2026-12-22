@@ -6,20 +6,37 @@
 //! the format every id shares.
 
 mod builds;
+mod calls;
 mod credentials;
+mod model_call;
+mod models;
 mod oidc;
 mod sealed;
 
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, MANIFEST_MAX_BYTES, ProjectsWithWork, REFUSAL_MAX_CHARS,
 };
-pub use credentials::{Credential, CredentialRequest, ISSUER_MAX_CHARS, ProjectKey};
+pub use calls::{
+    AskedCall, CALL_BODY_MAX_CHARS, CALL_ENDPOINT_MAX_CHARS, CALL_REFUSALS, CallDecision,
+};
+pub use credentials::{
+    Credential, CredentialRequest, ISSUER_MAX_CHARS, ModelProvider, PROVIDER_NAME_MAX_CHARS,
+    ProjectKey,
+};
+pub use model_call::{
+    MODEL_CALL_MAX_BYTES, MODEL_CALL_TOOLS_MAX, Message, ModelCall, ModelCallRequest, ModelLine,
+    OUTPUT_TOKENS_MAX, Reasoning, Returned, TextPiece, Tool, ToolError, ToolFailed, ToolResult,
+};
+pub use models::{
+    Choice, FINGERPRINT_MESSAGES_MAX, FailureCode, Fingerprint, Finish, ModelAnswer,
+    ModelCallOutcome, ModelCallRecord, ModelFailure, OUTCOME_MAX_BYTES, Outcome, Usage,
+};
 pub use oidc::{
     CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
     OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS, VERIFIER_MIN_CHARS,
 };
 pub use sealed::{
-    Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
+    ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,11 +66,12 @@ fn outcomes() -> Object {
     one_of(&OUTCOMES)
 }
 
-/// The request every example shares: the notes connector's one endpoint.
+/// The request every example shares: the first call of a run, to the notes connector's `create`.
 pub(crate) fn request_example() -> Value {
     serde_json::json!({
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "sequence": 1,
         "connector": "notes",
         "endpoint": "create",
         "method": "POST",
@@ -61,7 +79,8 @@ pub(crate) fn request_example() -> Value {
     })
 }
 
-/// The request for one exact call, issued by `conductor` with a run's work. Not signed yet.
+/// The request for one exact call of a run, issued by `conductor` when the run asks for it, naming
+/// the call's sequence within the run. Not signed yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!(request_example())))]
@@ -70,6 +89,9 @@ pub struct Request {
     pub project_id: String,
     #[schema(format = "uuid")]
     pub run_id: String,
+    /// The call's place among the run's calls, from 1.
+    #[schema(minimum = 1)]
+    pub sequence: u32,
     #[schema(min_length = 1, max_length = 64)]
     pub connector: String,
     /// The endpoint's name within its connector, by which the tool calls it.
@@ -121,14 +143,14 @@ pub struct Recorded {
     pub entry_id: i64,
 }
 
-/// One run handed out to `sandbox`, with the request for its one exact call.
+/// One run handed out to `sandbox`: its tool and the input it runs with. Each call the tool makes
+/// is asked for on its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!({
     "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
     "tool": "add_note",
-    "input": {"text": "hello"},
-    "request": request_example()
+    "input": {"text": "hello"}
 })))]
 pub struct Work {
     #[schema(format = "uuid")]
@@ -137,8 +159,11 @@ pub struct Work {
     pub tool: String,
     #[schema(value_type = Object)]
     pub input: Value,
-    pub request: Request,
 }
+
+/// The output of a run whose tool returned more than `RunResult`'s `output` may hold: the run is
+/// reported `failed` with it, and a turn gives its model `output_too_large`.
+pub const OUTPUT_TOO_LARGE: &str = "the tool's output is too large";
 
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -150,6 +175,8 @@ pub struct Work {
 pub struct RunResult {
     #[schema(schema_with = outcomes)]
     pub outcome: String,
+    /// The tool's output, or why its run failed; a tool that returned more is reported `failed`
+    /// with `the tool's output is too large`.
     #[schema(max_length = 65536)]
     pub output: String,
     pub startup_micros: u64,
@@ -176,6 +203,15 @@ mod tests {
     use super::*;
 
     /// `T` reads every example its own schema declares and writes it back unchanged.
+    #[test]
+    fn the_work_contract_names_the_output_of_a_run_too_large_to_report() {
+        let schema = serde_json::to_value(RunResult::schema()).unwrap();
+        let description = schema["properties"]["output"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains(OUTPUT_TOO_LARGE));
+    }
+
     fn declares_its_examples<T: PartialSchema + DeserializeOwned + Serialize>() {
         let schema = serde_json::to_value(T::schema()).unwrap();
         let examples = schema["examples"].as_array().unwrap();
@@ -193,10 +229,21 @@ mod tests {
         declares_its_examples::<Answer>();
         declares_its_examples::<Error>();
         declares_its_examples::<Recorded>();
+        declares_its_examples::<Fingerprint>();
+        declares_its_examples::<ModelCallRecord>();
+        declares_its_examples::<Choice>();
+        declares_its_examples::<Usage>();
+        declares_its_examples::<ModelAnswer>();
+        declares_its_examples::<ModelFailure>();
+        declares_its_examples::<ModelCallOutcome>();
+        declares_its_examples::<Outcome>();
         declares_its_examples::<CredentialRequest>();
+        declares_its_examples::<ModelProvider>();
         declares_its_examples::<Credential>();
         declares_its_examples::<ProjectKey>();
         declares_its_examples::<Work>();
+        declares_its_examples::<AskedCall>();
+        declares_its_examples::<CallDecision>();
         declares_its_examples::<RunResult>();
         declares_its_examples::<Build>();
         declares_its_examples::<BuildResult>();
@@ -214,15 +261,16 @@ mod tests {
             serde_json::to_value(schema).unwrap()["properties"][field]["maxLength"].as_u64()
         };
         let as_u64 = |value: usize| u64::try_from(value).ok();
-        assert_eq!(limit(Build::schema(), "bundle"), as_u64(BUNDLE_MAX_BYTES));
-        assert_eq!(
-            limit(BuildResult::schema(), "manifest"),
-            as_u64(MANIFEST_MAX_BYTES)
-        );
-        assert_eq!(
-            limit(BuildResult::schema(), "refusal"),
-            as_u64(REFUSAL_MAX_CHARS)
-        );
+        for (schema, field, most) in [
+            (Build::schema(), "bundle", BUNDLE_MAX_BYTES),
+            (AskedCall::schema(), "endpoint", CALL_ENDPOINT_MAX_CHARS),
+            (AskedCall::schema(), "body", CALL_BODY_MAX_CHARS),
+            (Call::schema(), "body", CALL_BODY_MAX_CHARS),
+            (BuildResult::schema(), "manifest", MANIFEST_MAX_BYTES),
+            (BuildResult::schema(), "refusal", REFUSAL_MAX_CHARS),
+        ] {
+            assert_eq!(limit(schema, field), as_u64(most), "{field}");
+        }
         let request = serde_json::to_value(CredentialRequest::schema()).unwrap();
         let issuer = request["oneOf"]
             .as_array()
@@ -230,6 +278,15 @@ mod tests {
             .iter()
             .find_map(|variant| variant["properties"]["issuer"]["maxLength"].as_u64());
         assert_eq!(issuer, as_u64(ISSUER_MAX_CHARS));
+        assert_eq!(
+            limit(ModelProvider::schema(), "name"),
+            as_u64(PROVIDER_NAME_MAX_CHARS)
+        );
+        let fingerprint = serde_json::to_value(Fingerprint::schema()).unwrap();
+        assert_eq!(
+            fingerprint["properties"]["messages"]["maxItems"].as_u64(),
+            as_u64(FINGERPRINT_MESSAGES_MAX)
+        );
         assert_eq!(
             limit(OidcProviderRequest::schema(), "issuer"),
             as_u64(ISSUER_MAX_CHARS)
@@ -272,9 +329,33 @@ mod tests {
             serde_json::from_value(connector.clone()).unwrap(),
             CredentialRequest::Connector { .. }
         ));
+        let model = serde_json::json!({
+            "purpose": "model",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "provider": {"name": "main", "kind": "openai"}
+        });
+        assert_eq!(
+            serde_json::from_value::<CredentialRequest>(model.clone()).unwrap(),
+            CredentialRequest::Model {
+                project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
+                provider: ModelProvider {
+                    name: "main".to_owned(),
+                    kind: ProviderKind::Openai
+                }
+            }
+        );
+        let mut azure = model.clone();
+        azure["provider"]["kind"] = "azure".into();
+        let mut kindless = model.clone();
+        kindless["provider"].as_object_mut().unwrap().remove("kind");
+        let mut provider_surprise = model;
+        provider_surprise["provider"]["endpoint"] = "https://elsewhere.example".into();
         for refused in [
             serde_json::json!({"request": request_example()}),
             serde_json::json!({"purpose": "model", "request": request_example()}),
+            azure,
+            kindless,
+            provider_surprise,
             serde_json::json!({"purpose": "oidc-client", "request": request_example()}),
             {
                 let mut surprise = connector;
@@ -296,18 +377,41 @@ mod tests {
         round_trip::<Call>(signed, "Call").unwrap();
         round_trip::<Answer>(signed, "Answer").unwrap();
         round_trip::<Error>(signed, "Error").unwrap();
-        round_trip::<Recorded>("internal/record.openapi.json", "Recorded").unwrap();
+        let record = "internal/record.openapi.json";
+        round_trip::<Recorded>(record, "Recorded").unwrap();
+        round_trip::<ModelCallRecord>(record, "ModelCallRecord").unwrap();
+        round_trip::<Fingerprint>(record, "Fingerprint").unwrap();
+        round_trip::<Choice>(record, "Choice").unwrap();
+        round_trip::<Usage>(record, "Usage").unwrap();
+        round_trip::<ModelAnswer>(record, "ModelAnswer").unwrap();
+        round_trip::<ModelFailure>(record, "ModelFailure").unwrap();
+        round_trip::<ModelCallOutcome>(record, "ModelCallOutcome").unwrap();
+        round_trip::<Outcome>(record, "Outcome").unwrap();
         let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
+        round_trip::<ModelProvider>(credential, "ModelProvider").unwrap();
         round_trip::<Credential>(credential, "Credential").unwrap();
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
         round_trip::<RunResult>("internal/work.openapi.json", "RunResult").unwrap();
+        round_trip::<AskedCall>("internal/work.openapi.json", "AskedCall").unwrap();
+        round_trip::<CallDecision>("internal/work.openapi.json", "CallDecision").unwrap();
         let outbound = "internal/outbound.openapi.json";
         round_trip::<OidcProviderRequest>(outbound, "OidcProviderRequest").unwrap();
         round_trip::<OidcProvider>(outbound, "OidcProvider").unwrap();
         round_trip::<OidcTokenRequest>(outbound, "OidcTokenRequest").unwrap();
         round_trip::<OidcToken>(outbound, "OidcToken").unwrap();
+        round_trip::<ModelCallRequest>(outbound, "ModelCallRequest").unwrap();
+        round_trip::<ModelCall>(outbound, "ModelCall").unwrap();
+        round_trip::<Message>(outbound, "Message").unwrap();
+        round_trip::<Tool>(outbound, "Tool").unwrap();
+        round_trip::<ToolResult>(outbound, "ToolResult").unwrap();
+        round_trip::<ToolFailed>(outbound, "ToolFailed").unwrap();
+        round_trip::<Returned>(outbound, "Returned").unwrap();
+        round_trip::<ToolError>(outbound, "ToolError").unwrap();
+        round_trip::<Reasoning>(outbound, "Reasoning").unwrap();
+        round_trip::<ModelLine>(outbound, "ModelLine").unwrap();
+        round_trip::<TextPiece>(outbound, "TextPiece").unwrap();
     }
 
     #[test]
@@ -321,6 +425,11 @@ mod tests {
         assert_eq!(
             outcome["properties"]["outcome"]["enum"],
             serde_json::json!(["succeeded", "failed"])
+        );
+        let decision = serde_json::to_value(CallDecision::schema()).unwrap();
+        assert_eq!(
+            decision["properties"]["reason"]["enum"],
+            serde_json::json!(CALL_REFUSALS)
         );
     }
 }

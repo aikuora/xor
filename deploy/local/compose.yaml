@@ -1,5 +1,7 @@
 # The local run's own part, over the platform's compose.yaml and the end-to-end fixture's overlay:
-# Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it.
+# Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it;
+# and the test model provider, which every model call of the kinds `anthropic` and `openai` reaches
+# unless XOR_EGRESS_MODEL_PROVIDERS is given, empty for each kind's official address.
 # A browser must reach the platform listener and Dex at addresses fixed in Dex's configuration (its
 # issuer and the sign-in callback), so `deploy/local/run.sh` takes those two host ports once per
 # Compose project, keeps them in XOR_SECRETS_DIR beside Dex's configuration, which it writes, and
@@ -23,6 +25,18 @@ services:
       interval: 1s
       retries: 60
 
+  # The test model provider: Anthropic's Messages API and OpenAI's Responses API, as rig reads them,
+  # answering what a test scripts, or from the last message; it accepts any key. Only its control
+  # port is published, for a test to script, release and read what the model was asked.
+  model:
+    build: { context: ., target: model }
+    ports:
+      - "127.0.0.1::8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081"]
+      interval: 1s
+      retries: 60
+
   conductor:
     environment:
       # Only the operator of a platform on one machine lets a project trust an `http://localhost`
@@ -31,10 +45,18 @@ services:
       XOR_CONDUCTOR_PUBLIC_URL: http://localhost:${XOR_PLATFORM_PORT:-}
       # 12 hours when unset; the end-to-end test of console shortens it to see a session expire.
       XOR_CONDUCTOR_SESSION_LIFETIME: ${XOR_CONDUCTOR_SESSION_LIFETIME:-}
+      # How long egress reads a model's answer, the same in both: 600 seconds when unset; the
+      # end-to-end test of console shortens it to see a lost call asked again.
+      XOR_CONDUCTOR_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
 
   egress:
     environment:
       # A browser reaches Dex at its issuer on this machine, egress at its name on the Compose
       # network; Dex answers by path, so its discovery document names the issuer either way.
       XOR_EGRESS_PROVIDERS: '{"http://localhost:${XOR_DEX_PORT:-}/dex": "http://dex:5556"}'
-    depends_on: [dex]
+      # Each kind at the test model provider, over plain HTTP on the Compose network; set to
+      # nothing, egress reaches each kind's official address over TLS, with the key a project
+      # admin entered.
+      XOR_EGRESS_MODEL_PROVIDERS: '${XOR_EGRESS_MODEL_PROVIDERS-{"anthropic": "http://model:8080", "openai": "http://model:8080/v1"}}'
+      XOR_EGRESS_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
+    depends_on: [dex, model]

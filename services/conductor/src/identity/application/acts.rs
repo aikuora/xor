@@ -2,10 +2,10 @@
 //! at the session person's own provider, then performed once by the same session, which performs
 //! their effect.
 
-use protocol::{ProjectKey, Sealed};
+use protocol::{ModelProvider, ProjectKey, Sealed};
 
 use crate::database::StoreError;
-use crate::ids::{ActId, RevocationId};
+use crate::ids::{ActId, PersonId, ProjectId, RevocationId};
 
 use super::super::domain::{Act, ActKind, ActRefusal, ActState, Purpose, Target};
 use super::super::ports::{
@@ -92,14 +92,43 @@ async fn effect(
             Ok(None)
         }
         (Target::Connector(connector), Some(sealed)) => {
-            let issued = state.ticket.as_deref().unwrap_or_default();
-            if !issued.eq_ignore_ascii_case(&sealed.ticket) {
-                return Err(EffectRefusal::OtherTicket);
-            }
+            ticketed(state, sealed)?;
             effects.enter(acting, connector, sealed).await?;
             Ok(None)
         }
         (Target::Connector(connector), None) => Ok(Some(effects.revoke(acting, connector).await?)),
+        (Target::ModelProvider { name, kind }, _) => {
+            let provider = ModelProvider {
+                name: name.clone(),
+                kind: *kind,
+            };
+            model_effect(effects, (acting, state), &provider, sealed).await
+        }
+    }
+}
+
+/// Enters `provider`'s key `sealed` when the act enters one, or revokes its live key.
+async fn model_effect(
+    effects: &impl Effects,
+    (acting, state): ((&ProjectId, &PersonId), &ActState),
+    provider: &ModelProvider,
+    sealed: Option<&Sealed>,
+) -> Result<Option<RevocationId>, EffectRefusal> {
+    let Some(sealed) = sealed else {
+        return Ok(Some(effects.revoke_model(acting, &provider.name).await?));
+    };
+    ticketed(state, sealed)?;
+    effects.enter_model(acting, provider, sealed).await?;
+    Ok(None)
+}
+
+/// Sealed bytes are entered only by the act whose ticket they name.
+fn ticketed(state: &ActState, sealed: &Sealed) -> Result<(), EffectRefusal> {
+    let issued = state.ticket.as_deref().unwrap_or_default();
+    if issued.eq_ignore_ascii_case(&sealed.ticket) {
+        Ok(())
+    } else {
+        Err(EffectRefusal::OtherTicket)
     }
 }
 

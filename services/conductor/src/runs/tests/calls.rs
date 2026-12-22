@@ -1,0 +1,266 @@
+//! The calls a run asks for, through conductor's own work and record APIs, in a project whose tool
+//! `curate` uses three endpoints of `notes`: `list` reads, `create` and `remove` write. Each call
+//! the call route refuses is refused again by the record, so nothing leaves.
+
+use serde_json::{Value, json};
+
+use crate::identity::tests::Platformed;
+use crate::identity::tests::governed::ADMIN;
+
+/// A manifest whose `curate` reads and writes notes, and whose `list_notes` only reads them.
+fn curating() -> Value {
+    let endpoint = |method: &str, effect: &str| json!({"method": method, "path": "/notes", "effect": effect, "facts": {}});
+    json!({
+        "format": 1,
+        "connectors": [{"name": "notes", "host": "api.notes.example",
+            "credential": {"kind": "bearer"},
+            "endpoints": {"list": endpoint("GET", "read"), "create": endpoint("POST", "write"),
+                "remove": endpoint("DELETE", "write")}}],
+        "tools": [
+            {"name": "curate", "description": "Curates the notes.",
+                "uses": ["notes.list", "notes.create", "notes.remove"]},
+            {"name": "list_notes", "description": "Lists the notes.", "uses": ["notes.list"]}
+        ]
+    })
+}
+
+/// A project whose admin approved `curating`'s changes and entered `notes`' credential, and the
+/// admin's session.
+async fn curated() -> (Platformed, String) {
+    let platform = crate::identity::tests::platformed().await;
+    let session = platform.admin(ADMIN).await;
+    platform.deploy(&curating()).await;
+    assert_eq!(platform.approve_newest(&session).await.status, 200);
+    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    (platform, session)
+}
+
+/// A run of `curate`, approved and taken by `sandbox`.
+async fn running(platform: &Platformed) -> String {
+    let accepted = platform.tool_call("curate").await.json();
+    assert_eq!(accepted["state"], "waiting");
+    let approval = accepted["approval_id"].as_str().unwrap();
+    assert_eq!(platform.approve_run(approval).await.status, 200);
+    let work = platform.hand_out().await.unwrap();
+    assert_eq!(
+        work,
+        json!({"run_id": accepted["id"], "tool": "curate", "input": {"text": "hello"}})
+    );
+    accepted["id"].as_str().unwrap().to_owned()
+}
+
+impl Platformed {
+    /// Asks for `run`'s call of `sequence` to `endpoint`, and has it recorded as the request the
+    /// route issued, or, when refused, as `request` would be: what the route decided, and the
+    /// record's status.
+    async fn asked_and_recorded(
+        &self,
+        run: &str,
+        (sequence, endpoint): (u32, &str),
+        request: &Value,
+    ) -> (Value, u16) {
+        let decided = self.ask_call(run, sequence, endpoint).await;
+        assert_eq!(decided.status, 200);
+        let decided = decided.json();
+        let asked = decided.get("request").cloned().unwrap_or_else(|| {
+            let mut request = request.clone();
+            request["sequence"] = sequence.into();
+            request
+        });
+        (decided, self.record_request(run, &asked).await.status)
+    }
+
+    /// Asks for `run`'s call of `sequence` to `endpoint`, refused as `reason`, and has the record
+    /// refuse it again.
+    async fn refused_twice(&self, run: &str, asked: (u32, &str), request: &Value, reason: &str) {
+        let (decided, recorded) = self.asked_and_recorded(run, asked, request).await;
+        assert_eq!(
+            decided,
+            json!({"decision": "refused", "reason": reason}),
+            "{asked:?}"
+        );
+        assert_eq!(recorded, 409, "{asked:?}");
+    }
+
+    /// Asks for `run`'s call of `sequence` to `endpoint` and has it recorded: the request issued.
+    async fn sent(&self, run: &str, asked: (u32, &str)) -> Value {
+        let (decided, recorded) = self.asked_and_recorded(run, asked, &json!({})).await;
+        assert_eq!(decided["decision"], "send", "{asked:?}: {decided}");
+        assert_eq!(recorded, 201, "{asked:?}");
+        decided["request"].clone()
+    }
+
+    async fn external_calls(&self, run: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM record_entry WHERE kind = 'external_call' AND run_id = $1::uuid",
+        )
+        .bind(run)
+        .fetch_one(&self.database.admin)
+        .await
+        .unwrap()
+    }
+}
+
+/// The request of a call to `notes`' `name`, with `method`, at `/notes`.
+fn notes(name: &str, method: &str) -> Value {
+    json!({"connector": "notes", "endpoint": name, "method": method, "path": "/notes"})
+}
+
+#[tokio::test]
+async fn a_tool_runs_only_while_every_endpoint_it_uses_has_a_grant_and_waits_when_one_writes_in_postgres()
+ {
+    let (platform, session) = curated().await;
+    assert_eq!(
+        platform.tool_call("curate").await.json()["state"],
+        "waiting"
+    );
+    assert_eq!(
+        platform.tool_call("list_notes").await.json()["state"],
+        "queued"
+    );
+    let grants = platform.grants(&session).await;
+    let list = grants
+        .iter()
+        .find(|grant| grant["tool"] == "curate" && grant["endpoint"] == "list")
+        .unwrap();
+    let revoked = platform
+        .revoke_grant(&session, list["id"].as_str().unwrap())
+        .await;
+    assert_eq!(revoked.status, 200);
+    assert_eq!(platform.tool_call("curate").await.status, 404);
+    assert_eq!(platform.tool_call("list_notes").await.status, 202);
+}
+
+/// Code isolation attack 3: a call outside the tool's `uses`, out of sequence, past the 16 calls a
+/// run may make, or a second write in one run is refused by the call route and again by the record,
+/// and nothing of it is recorded; reads beyond the one write still leave.
+#[tokio::test]
+async fn a_runs_call_outside_its_uses_out_of_sequence_past_its_calls_or_a_second_write_is_refused_twice_in_postgres()
+ {
+    let (platform, _) = curated().await;
+    let run = running(&platform).await;
+    let admin =
+        json!({"connector": "notes", "endpoint": "admin", "method": "GET", "path": "/admin"});
+    platform
+        .refused_twice(&run, (1, "notes.admin"), &admin, "not_used")
+        .await;
+    let elsewhere =
+        json!({"connector": "files", "endpoint": "list", "method": "GET", "path": "/notes"});
+    platform
+        .refused_twice(&run, (1, "files.list"), &elsewhere, "not_used")
+        .await;
+    let moved =
+        json!({"connector": "notes", "endpoint": "list", "method": "GET", "path": "/admin"});
+    platform
+        .refused_twice(&run, (1, "notes"), &moved, "not_used")
+        .await;
+    let list = notes("list", "GET");
+    platform
+        .refused_twice(&run, (2, "notes.list"), &list, "out_of_sequence")
+        .await;
+    assert_eq!(
+        platform.sent(&run, (1, "notes.list")).await,
+        json!({"project_id": platform.project, "run_id": run, "sequence": 1, "connector": "notes",
+            "endpoint": "list", "method": "GET", "path": "/notes"})
+    );
+    platform
+        .refused_twice(&run, (1, "notes.list"), &list, "out_of_sequence")
+        .await;
+    platform.sent(&run, (2, "notes.create")).await;
+    let create = notes("create", "POST");
+    platform
+        .refused_twice(&run, (3, "notes.create"), &create, "second_write")
+        .await;
+    let remove = notes("remove", "DELETE");
+    platform
+        .refused_twice(&run, (3, "notes.remove"), &remove, "second_write")
+        .await;
+    for sequence in 3..=16 {
+        platform.sent(&run, (sequence, "notes.list")).await;
+    }
+    platform
+        .refused_twice(&run, (17, "notes.list"), &list, "too_many_calls")
+        .await;
+    assert_eq!(platform.external_calls(&run).await, 16);
+    assert_eq!(platform.finish(&run, "succeeded").await.status, 204);
+    platform
+        .refused_twice(&run, (17, "notes.list"), &list, "not_running")
+        .await;
+    assert_eq!(platform.external_calls(&run).await, 16);
+}
+
+/// Code isolation attack 3: a call whose Grant was revoked while its run ran, and one whose
+/// connector's credential was revoked, are refused by the call route and again by the record;
+/// each refusal is recorded once with its revocation, and nothing is recorded as sent.
+#[tokio::test]
+async fn a_runs_call_without_a_grant_that_applies_or_with_a_revoked_credential_is_refused_twice_in_postgres()
+ {
+    let (platform, session) = curated().await;
+    let run = running(&platform).await;
+    let grants = platform.grants(&session).await;
+    let list = grants
+        .iter()
+        .find(|grant| grant["tool"] == "curate" && grant["endpoint"] == "list")
+        .unwrap();
+    let revoked = platform
+        .revoke_grant(&session, list["id"].as_str().unwrap())
+        .await;
+    assert_eq!(revoked.status, 200);
+    let read = notes("list", "GET");
+    platform
+        .refused_twice(&run, (1, "notes.list"), &read, "no_grant")
+        .await;
+    assert_eq!(
+        platform.revoke_credential(&session, "notes").await.status,
+        200
+    );
+    let write = notes("create", "POST");
+    platform
+        .refused_twice(&run, (1, "notes.create"), &write, "credential_revoked")
+        .await;
+    assert_eq!(platform.external_calls(&run).await, 0);
+    let refusals: Vec<Option<String>> = platform
+        .entries("call.refused")
+        .await
+        .into_iter()
+        .map(|(_, _, revocation)| revocation)
+        .collect();
+    assert_eq!(refusals.len(), 2);
+    assert!(refusals.iter().all(Option::is_some), "{refusals:?}");
+}
+
+/// Action record attack 6, at the call route: a call a revocation refused is recorded with its run
+/// and the revocation, once however often the run asks for it again, as the record records it; no
+/// other refusal of the call route is an entry.
+#[tokio::test]
+async fn a_refusal_a_revocation_causes_at_the_call_route_is_recorded_once_with_its_run_and_the_revocation_in_postgres()
+ {
+    let (platform, session) = curated().await;
+    let run = running(&platform).await;
+    for (asked, reason) in [
+        ((1, "notes.admin"), "not_used"),
+        ((2, "notes.list"), "out_of_sequence"),
+    ] {
+        let decided = platform.ask_call(&run, asked.0, asked.1).await.json();
+        assert_eq!(decided["reason"], reason, "{asked:?}");
+    }
+    assert_eq!(platform.entries("call.refused").await, []);
+    let revoked = platform.revoke_credential(&session, "notes").await;
+    assert_eq!(revoked.status, 200);
+    let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
+    for _ in 0..3 {
+        let decided = platform.ask_call(&run, 1, "notes.list").await.json();
+        assert_eq!(
+            decided,
+            json!({"decision": "refused", "reason": "credential_revoked"})
+        );
+    }
+    let mut call = notes("list", "GET");
+    call["sequence"] = 1.into();
+    assert_eq!(platform.record_request(&run, &call).await.status, 409);
+    assert_eq!(
+        platform.entries("call.refused").await,
+        [(Some(run.clone()), None, Some(revocation))]
+    );
+    assert_eq!(platform.external_calls(&run).await, 0);
+}

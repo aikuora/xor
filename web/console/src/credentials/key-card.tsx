@@ -1,12 +1,14 @@
-// A system's key as an object with a state: sealed, being revoked, revoked or never entered. Never a
-// character of the key itself: who entered it and when, and what can be done with it.
+// A key as an object with a state: sealed, being revoked, revoked or never entered, whether a
+// system's or a model provider's. Never a character of the key itself: who entered it and when, and
+// what can be done with it.
 import { KeyCard } from "@aikuora/ui";
 import type { KeyCardState } from "@aikuora/ui";
 import type { ReactElement, ReactNode } from "react";
 
+import type { RevocationState } from "../api/generated/platform.ts";
 import { useProject } from "../project/context.ts";
-import type { System } from "../project/model.ts";
-import { credentialWords, whenWords } from "../project/words.ts";
+import type { Keyed } from "../project/model.ts";
+import { whenWords } from "../project/words.ts";
 
 const STATUS: Record<KeyCardState, string> = {
   sealed: "Sealed",
@@ -15,13 +17,23 @@ const STATUS: Record<KeyCardState, string> = {
   revoked: "Revoked",
 };
 
-export function SystemKey({
-  system,
+/**
+ * Where a key stands on its card: sealed while live; being revoked until its revocation is read
+ * as confirmed, then revoked; and missing while none was ever entered.
+ */
+export function cardStateOf(keyed: Keyed, revocation: RevocationState | null): KeyCardState {
+  if (keyed.state === "live") return "sealed";
+  if (keyed.state === "none") return "missing";
+  return revocation === "confirmed" ? "revoked" : "revoking";
+}
+
+export function KeyOf({
+  keyed,
   state,
   details,
   actions,
 }: {
-  system: System;
+  keyed: Keyed;
   state: KeyCardState;
   details?: ReactNode;
   actions?: ReactNode;
@@ -30,7 +42,7 @@ export function SystemKey({
     <KeyCard.Root state={state}>
       <KeyCard.Header>
         <KeyCard.Name>
-          {system.name} {credentialWords(system.credential)}
+          {keyed.target.name} {keyed.words}
         </KeyCard.Name>
         <KeyCard.Status>{STATUS[state]}</KeyCard.Status>
       </KeyCard.Header>
@@ -42,16 +54,15 @@ export function SystemKey({
 }
 
 /** Who entered a live key and when, as its card says. */
-export function useEnteredWords(system: System | undefined): string {
+export function useEnteredWords(keyed: Keyed | undefined): string {
   const { project } = useProject();
-  const key = system?.key ?? null;
-  if (key === null || key.state !== "live") return "";
+  if (keyed === undefined || keyed.state !== "live") return "";
   const who =
-    key.entered_by === project.person.id
+    keyed.enteredBy === project.person.id
       ? "you"
-      : key.entered_by === null
+      : keyed.enteredBy === null
         ? "the operator"
         : "another project admin";
-  const when = key.entered_at ? `, ${whenWords(key.entered_at, project.readAt)}` : "";
+  const when = keyed.enteredAt ? `, ${whenWords(keyed.enteredAt, project.readAt)}` : "";
   return `Entered by ${who}${when}.`;
 }

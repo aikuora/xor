@@ -6,7 +6,7 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{credentials, deploys, governance, identity, record, runs, tenancy};
+use crate::{agents, credentials, deploys, governance, identity, record, runs, tenancy};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
@@ -46,8 +46,8 @@ impl Modify for SessionCookie {
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.2.0",
-        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, and the credentials that let a builder deploy a project for an hour."
+        version = "0.3.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, and a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content."
     ),
     modifiers(&OPERATOR)
 )]
@@ -57,8 +57,8 @@ struct OperationDocument;
 #[openapi(
     info(
         title = "Deploy API",
-        version = "0.2.0",
-        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went and what waits for a project admin."
+        version = "0.3.0",
+        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key."
     ),
     modifiers(&DEPLOY)
 )]
@@ -68,26 +68,27 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.4.0",
-        description = "What apps and people ask of a project: tool calls and their approvals; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a credential), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
+        version = "0.7.0",
+        description = "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
     ),
-    modifiers(&SessionCookie)
+    modifiers(&SessionCookie),
+    components(schemas(agents::LiveTextBody))
 )]
 struct PlatformDocument;
 
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Work",
-    version = "0.2.0",
-    description = "sandbox asks conductor which projects have work, then for a project's next run or build, and returns how each ended."
+    version = "0.3.0",
+    description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended."
 ))]
 struct WorkDocument;
 
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Record before sending",
-    version = "0.3.0",
-    description = "conductor records a run's call before egress sends it, only while a Grant of the run's tool applies to the call and its connector has a live credential; egress sends only after this answers 201."
+    version = "0.5.0",
+    description = "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201."
 ))]
 struct RecordDocument;
 
@@ -99,11 +100,14 @@ pub fn platform() -> OpenApiRouter<Platform> {
         .merge(identity::platform_router())
         .merge(deploys::platform_router())
         .merge(credentials::platform_router())
+        .merge(agents::platform_router())
 }
 
 /// The operation API, for operators: `contracts/external/operation.openapi.json`.
 pub fn operation() -> OpenApiRouter<Platform> {
-    OpenApiRouter::with_openapi(OperationDocument::openapi()).merge(tenancy::operation_router())
+    OpenApiRouter::with_openapi(OperationDocument::openapi())
+        .merge(tenancy::operation_router())
+        .merge(agents::operation_router())
 }
 
 /// The deploy API, for builders: `contracts/external/deploy.openapi.json`.

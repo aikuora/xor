@@ -107,11 +107,17 @@ pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// The request for one exact call of a run, for the work `sandbox` gets.
-pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> protocol::Request {
+/// The request for the call of `sequence` a running run asked for, to `endpoint`, which `sandbox`
+/// carries to `egress`.
+pub fn request(
+    (project, run): (&ProjectId, &RunId),
+    endpoint: &Endpoint,
+    sequence: u32,
+) -> protocol::Request {
     protocol::Request {
         project_id: project.to_string(),
         run_id: run.to_string(),
+        sequence,
         connector: endpoint.connector.clone(),
         endpoint: endpoint.name.clone(),
         method: endpoint.method.as_str().to_owned(),
@@ -119,8 +125,8 @@ pub fn request(project: &ProjectId, run: &RunId, endpoint: &Endpoint) -> protoco
     }
 }
 
-/// The project, run and endpoint a request names; `None` when any of them is malformed.
-pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, Endpoint)> {
+/// The project, run, endpoint and sequence a request names; `None` when any of them is malformed.
+pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, Endpoint, u32)> {
     Some((
         ProjectId::parse(&request.project_id).ok()?,
         RunId::parse(&request.run_id).ok()?,
@@ -130,6 +136,7 @@ pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, E
             method: Method::parse(&request.method)?,
             path: request.path.clone(),
         },
+        request.sequence,
     ))
 }
 

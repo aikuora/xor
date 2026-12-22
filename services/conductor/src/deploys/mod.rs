@@ -15,4 +15,5 @@ pub use adapters::postgres::PgDeploys;
 #[cfg(test)]
 pub use adapters::schema::project_schema;
 pub use adapters::work::router as internal_router;
-pub use application::{newest_uses, newest_uses_in};
+pub use application::{newest_agent, newest_providers, newest_uses, newest_uses_in};
+pub use domain::{Reasoning, is_model_id, is_name};

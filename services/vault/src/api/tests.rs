@@ -4,6 +4,7 @@
 //! as the key service.
 
 mod attacks;
+mod model_keys;
 
 use std::collections::BTreeMap;
 
@@ -12,7 +13,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use protocol::{Purpose, sealed_info};
+use protocol::{ProviderKind, Purpose, sealed_info};
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -29,7 +30,7 @@ use super::credential;
 const CREDENTIAL: &str = "internal/credential.openapi.json";
 const SEALED: &str = "external/sealed.schema.json";
 /// The sealed format's version, set here and never taken from the crate's.
-const SEALED_VERSION: &str = "0.1.0";
+const SEALED_VERSION: &str = "0.2.0";
 
 const READ_KEY: Operation = Operation {
     contract: CREDENTIAL,
@@ -188,31 +189,38 @@ pub fn ticket(n: u8) -> String {
     format!("9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c{n:02x}")
 }
 
-/// What a sealer is told to seal for: a project, a purpose, a name and a ticket.
+/// What a sealer is told to seal for: a project, a purpose, a name, a model provider's kind and a
+/// ticket.
 pub struct For<'a> {
     pub project: &'a str,
     pub purpose: Purpose,
     pub name: &'a str,
+    pub kind: Option<ProviderKind>,
     pub ticket: &'a str,
 }
 
-/// `secret` sealed for `key` with the `info` of `sealing`, naming `ticket` in the object, as a
-/// sealer writes it.
+/// `secret` sealed for `key` with the `info` of `sealing`, naming `ticket` and the kind of
+/// `sealing` in the object, as a sealer writes it.
 pub fn sealed(key: &Key, sealing: &For<'_>, ticket: &str, secret: &str) -> Value {
     let info = sealed_info(
         sealing.project,
         sealing.purpose,
         sealing.name,
+        sealing.kind,
         sealing.ticket,
     );
     let (enc, ciphertext) = seal(&key.public, &info, secret.as_bytes());
-    json!({
+    let mut sealed = json!({
         "format": 1,
         "key": key.id,
         "ticket": ticket,
         "enc": URL_SAFE_NO_PAD.encode(enc),
         "ciphertext": URL_SAFE_NO_PAD.encode(ciphertext)
-    })
+    });
+    if let Some(kind) = sealing.kind {
+        sealed["kind"] = kind.as_str().into();
+    }
+    sealed
 }
 
 /// `secret` sealed exactly as the notes connector of `project`, with `ticket`.
@@ -221,6 +229,7 @@ pub fn notes(key: &Key, project: &str, ticket: &str, secret: &str) -> Value {
         project,
         purpose: Purpose::Connector,
         name: "notes",
+        kind: None,
         ticket,
     };
     sealed(key, &sealing, ticket, secret)
@@ -255,6 +264,7 @@ pub fn connector(project: &str, connector: &str) -> Value {
     json!({"purpose": "connector", "request": {
         "project_id": project,
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+        "sequence": 1,
         "connector": connector,
         "endpoint": "create",
         "method": "POST",
@@ -264,6 +274,15 @@ pub fn connector(project: &str, connector: &str) -> Value {
 
 pub fn oidc_client(project: &str, issuer: &str) -> Value {
     json!({"purpose": "oidc-client", "project_id": project, "issuer": issuer})
+}
+
+/// The request for the key of the model provider `name` of `project`, of `kind`.
+pub fn model(project: &str, name: &str, kind: ProviderKind) -> Value {
+    json!({
+        "purpose": "model",
+        "project_id": project,
+        "provider": {"name": name, "kind": kind.as_str()}
+    })
 }
 
 #[tokio::test]
@@ -341,6 +360,7 @@ async fn an_oidc_client_secret_is_only_ever_sealed_in_postgres() {
         project: PROJECT,
         purpose: Purpose::OidcClient,
         name: ISSUER,
+        kind: None,
         ticket: &ticket(1),
     };
     let body = sealed(&key, &sealing, &ticket(1), "client-secret");

@@ -44,6 +44,25 @@ pub enum Change {
     Unknown,
 }
 
+/// Whether a declared model provider's key is entered for its name and kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Key {
+    Entered,
+    Needed,
+    /// A state this version of `xor` does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A model provider the version declares: its name, its kind and its key's state.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelProvider {
+    pub name: String,
+    pub kind: String,
+    pub key: Key,
+}
+
 /// The deploy API's `Version`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Version {
@@ -54,6 +73,9 @@ pub struct Version {
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
     pub project_admins: u32,
+    /// None from a platform that declares no model providers in its answer.
+    #[serde(default)]
+    pub model_providers: Vec<ModelProvider>,
 }
 
 /// Whether the version runs, so the command succeeds.
@@ -93,8 +115,9 @@ fn line(change: &Change) -> String {
     }
 }
 
-/// What `xor deploy` prints: whether the version runs, each change that waits for
-/// a project admin, and a warning when the project has one project admin.
+/// What `xor deploy` prints: whether the version runs, each change that waits for a project admin,
+/// beside it each model provider whose key a project admin has yet to enter, and a warning when the
+/// project has one project admin.
 pub fn answer(version: &Version) -> String {
     let number = version.number;
     match version.state {
@@ -112,6 +135,15 @@ pub fn answer(version: &Version) -> String {
     };
     for change in &version.changes {
         let _ = writeln!(text, "  + {}", line(change));
+    }
+    for provider in &version.model_providers {
+        if provider.key == Key::Needed {
+            let _ = writeln!(
+                text,
+                "  + provider {}, kind {} (needs a key)",
+                provider.name, provider.kind
+            );
+        }
     }
     if version.project_admins == 1 {
         text.push_str(

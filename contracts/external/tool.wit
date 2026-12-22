@@ -1,7 +1,8 @@
 package xor:tool@0.2.0;
 
-/// What a project's tools reach outside the component: only the one exact call a run was
-/// authorized for, named by its connector's endpoint.
+/// What a project's tools reach outside the component: only the calls the platform lets a run
+/// make, each named by its connector's endpoint. A run may call `connector.call` up to 16 times,
+/// to endpoints its tool uses, and at most once to one whose Grant approved it as a write.
 interface connector {
   /// The external system's answer, with any credential already struck from it.
   record answer {
@@ -9,10 +10,11 @@ interface connector {
     body: string,
   }
 
-  /// Sends the run's authorized call to `endpoint`, `<connector>.<endpoint>`, with `request` as
-  /// JSON text: `{"path"?: {...}, "query"?: {...}, "body"?: ...}`, the call's facts by where each
-  /// travels. Returns the answer, or fails with a reason when the call is not the run's own, or
-  /// when it could not be recorded or sent.
+  /// Sends the run's next call to `endpoint`, `<connector>.<endpoint>`, with `request` as JSON
+  /// text: `{"path"?: {...}, "query"?: {...}, "body"?: ...}`, the call's facts by where each
+  /// travels. The platform decides each call before it leaves. Returns the answer, or fails with a
+  /// reason when the call is refused, as one the tool does not use, past the run's 16 calls or a
+  /// second write, or when it could not be recorded or sent. A refused call does not count.
   call: func(endpoint: string, request: string) -> result<answer, string>;
 }
 

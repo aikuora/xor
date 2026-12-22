@@ -1,22 +1,28 @@
-//! Credentials' use cases: entering a connector's credential, revoking it, following its
-//! revocation until `vault` deleted it and every call through it is done with, and where each
-//! connector's credential stands.
+//! Credentials' use cases: entering a connector's credential, revoking it, following a revocation
+//! until `vault` deleted what it revoked and every call through it is done with, and where each
+//! connector's credential stands. A model provider's key, in `models`, follows the same rules.
 
-use protocol::Sealed;
+mod models;
+
+pub use models::{enter_model, model_key, model_key_standing, model_providers, revoke_model};
+
+use protocol::{ModelProvider, Sealed};
 
 use crate::database::{StoreError, Work};
 use crate::governance::Standing;
 use crate::ids::{CredentialId, PersonId, ProjectId, RevocationId};
 use crate::vault::VaultError;
 
-use super::domain::CredentialState;
-use super::ports::{Connectors, CredentialsStore, Entered, Revocations, Sealer};
+use super::domain::{Holder, Purpose};
+use super::ports::{CredentialsStore, Deployed, Entered, Revocations, Sealer};
 
 /// Why a credential was not entered or revoked.
 #[derive(Debug, thiserror::Error)]
 pub enum EntryRefusal {
-    #[error("the connector has no live credential")]
+    #[error("the connector or model provider has no live credential")]
     NoCredential,
+    #[error("the sealed key does not name its provider's kind")]
+    OtherKind,
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error(transparent)]
@@ -34,8 +40,9 @@ pub async fn enter(
     sealed: &Sealed,
 ) -> Result<CredentialId, EntryRefusal> {
     let project = acting.0;
-    let mut work = store.hold(project, connector).await?;
-    vault.store(project, connector, sealed).await?;
+    let keyed = (Purpose::Connector, connector);
+    let mut work = store.hold(project, keyed).await?;
+    vault.store(project, keyed, sealed).await?;
     let entered = store.enter(&mut work, acting, connector).await?;
     record.record_entered(&mut work, acting).await?;
     work.commit().await?;
@@ -47,14 +54,28 @@ pub async fn enter(
 /// marked and the revocation recorded together, while the connector's calls are held alone, so
 /// each call is recorded wholly before the revocation, and counted by it, or after, and refused.
 pub async fn revoke(
-    (store, vault, record): (&impl CredentialsStore, &impl Sealer, &impl Revocations),
+    ports: (&impl CredentialsStore, &impl Sealer, &impl Revocations),
     acting: (&ProjectId, &PersonId),
     connector: &str,
 ) -> Result<RevocationId, EntryRefusal> {
-    let project = acting.0;
-    let mut work = store.hold(project, connector).await?;
+    let (credential, revocation) = revoked(ports, acting, (Purpose::Connector, connector)).await?;
+    let (store, vault, record) = ports;
+    record.fail(acting.0, &revocation, connector).await?;
+    let keyed = (Purpose::Connector, connector);
+    delete(store, vault, acting.0, (&credential, keyed)).await?;
+    Ok(revocation)
+}
+
+/// Marks the live credential of `keyed`'s purpose and name revoked by `person` and records its
+/// revocation, in one work that holds its calls alone.
+async fn revoked(
+    (store, _, record): (&impl CredentialsStore, &impl Sealer, &impl Revocations),
+    acting: (&ProjectId, &PersonId),
+    keyed: (Purpose, &str),
+) -> Result<(CredentialId, RevocationId), EntryRefusal> {
+    let mut work = store.hold(acting.0, keyed).await?;
     let credential = store
-        .revoke(&mut work, acting, connector)
+        .revoke(&mut work, acting, keyed)
         .await?
         .ok_or(EntryRefusal::NoCredential)?;
     let revocation = RevocationId::from(credential.clone());
@@ -62,27 +83,22 @@ pub async fn revoke(
         .record_revoked(&mut work, acting, &revocation)
         .await?;
     work.commit().await?;
-    record.fail(project, &revocation, connector).await?;
-    delete(store, vault, project, (&credential, connector)).await?;
-    Ok(revocation)
+    Ok((credential, revocation))
 }
 
 /// Has `vault` delete a revoked credential, and keeps that it did. A credential entered for the
-/// same connector since took its place in `vault`, so the revoked one is gone already; one `vault`
-/// cannot delete now stays pending. The connector is held alone meanwhile, so an entry either
+/// same purpose and name since took its place in `vault`, so the revoked one is gone already; one
+/// `vault` cannot delete now stays pending. Its calls are held alone meanwhile, so an entry either
 /// recorded its credential live before, or stores it in `vault` only after this delete.
 async fn delete(
     store: &impl CredentialsStore,
     vault: &impl Sealer,
     project: &ProjectId,
-    (credential, connector): (&CredentialId, &str),
+    (credential, keyed): (&CredentialId, (Purpose, &str)),
 ) -> Result<(), StoreError> {
-    let mut work = store.hold(project, connector).await?;
-    let replaced = matches!(
-        store.state(&mut work, connector).await?,
-        CredentialState::Live(_)
-    );
-    if replaced || vault.delete(project, connector).await.is_ok() {
+    let mut work = store.hold(project, keyed).await?;
+    let replaced = store.live(&mut work, keyed).await?;
+    if replaced || vault.delete(project, keyed).await.is_ok() {
         store.deleted(&mut work, credential).await?;
         work.commit().await?;
     }
@@ -101,19 +117,23 @@ pub async fn revocation(
         return Ok(None);
     };
     let deleted = revoked.deleted || {
-        delete(store, vault, project, (credential, &revoked.connector)).await?;
+        delete(store, vault, project, (credential, revoked.holder.keyed())).await?;
         store
             .revoked(project, credential)
             .await?
             .is_some_and(|now| now.deleted)
     };
     let revocation = RevocationId::from(credential.clone());
-    Ok(Some(
-        deleted
-            && record
-                .settled(project, &revoked.connector, &revocation)
-                .await?,
-    ))
+    let settled = match revoked.holder {
+        Holder::Connector(connector) => record.settled(project, &connector, &revocation).await?,
+        Holder::Model { name, kind } => {
+            let provider = ModelProvider { name, kind };
+            record
+                .model_settled(project, &provider, &revocation)
+                .await?
+        }
+    };
+    Ok(Some(deleted && settled))
 }
 
 /// Where `connector`'s credential stands for a call, read as part of `work`.
@@ -129,7 +149,7 @@ pub async fn standing(
 /// its credential stands.
 pub async fn connectors(
     store: &impl CredentialsStore,
-    deployed: &impl Connectors,
+    deployed: &impl Deployed,
     project: &ProjectId,
 ) -> Result<Vec<(String, Option<Entered>)>, StoreError> {
     let mut entered = store.entered(project).await?;

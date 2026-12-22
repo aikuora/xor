@@ -1,6 +1,7 @@
 //! A fake of `vault` that keeps its credential contract as `vault` does: it answers each project's
 //! key, stores a sealed credential only when it is one of the format, at most its size, sealed for
-//! that project's key, with a ticket not spent yet, which it then spends, and deletes one. It never
+//! that project's key, naming a provider's kind only as a model key, with a ticket not spent yet,
+//! which it then spends, and deletes one. It never
 //! opens anything, and remembers every request it was sent.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,8 +129,12 @@ async fn key(Path(project): Path<String>) -> Json<Value> {
     Json(json!({"key": key_id(&project), "public_key": PUBLIC_KEY}))
 }
 
-/// What `vault` answers a sealed credential for `project`.
-fn judged(held: &Held, project: &str, body: &Bytes) -> Result<Sealed, StatusCode> {
+/// What `vault` answers a sealed credential for `project`'s `purpose`.
+fn judged(
+    held: &Held,
+    (project, purpose): (&str, &str),
+    body: &Bytes,
+) -> Result<Sealed, StatusCode> {
     if body.len() > SEALED_MAX_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
@@ -138,7 +143,8 @@ fn judged(held: &Held, project: &str, body: &Bytes) -> Result<Sealed, StatusCode
         && protocol::is_uuid(&sealed.key)
         && protocol::is_uuid(&sealed.ticket)
         && base64url(&sealed.enc)
-        && base64url(&sealed.ciphertext);
+        && base64url(&sealed.ciphertext)
+        && sealed.kind.is_some() == (purpose == "model");
     if !formed {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -170,7 +176,7 @@ fn kept(
     body: &Bytes,
 ) -> StatusCode {
     let mut held = vault.0.lock().unwrap();
-    let sealed = match judged(&held, &project, body) {
+    let sealed = match judged(&held, (&project, &purpose), body) {
         Ok(sealed) => sealed,
         Err(status) => return status,
     };
@@ -225,4 +231,11 @@ pub fn sealed(key: &str, ticket: &str) -> Value {
         // betterleaks:allow -- made-up sealed bytes of a test, which open nowhere
         "ciphertext": "36_qrdYi1t-s3hkVQmXJw8WBR5e28Ac4KcVDkkk-Mlzmug"
     })
+}
+
+/// A model key sealed as a browser would for `key` with `ticket`, for a provider of `kind`.
+pub fn sealed_model(key: &str, ticket: &str, kind: &str) -> Value {
+    let mut sealed = sealed(key, ticket);
+    sealed["kind"] = json!(kind);
+    sealed
 }

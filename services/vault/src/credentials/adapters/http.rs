@@ -1,5 +1,5 @@
 //! The credential routes: `conductor` stores and deletes one sealed credential per request, and
-//! `egress` opens the one credential a call or a code exchange needs.
+//! `egress` opens the one credential a call, a code exchange or a model call needs.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -19,7 +19,7 @@ use crate::ids::ProjectId;
 use crate::vault::Vault;
 
 use super::super::application::{StoreRefusal, delete_sealed, open_credential, store_sealed};
-use super::super::domain::{Entry, NotSealed};
+use super::super::domain::{Entry, NotSealed, Wanted};
 use super::super::ports::Stored;
 
 /// The largest request to open a credential vault reads.
@@ -46,7 +46,8 @@ struct EntryPath {
     /// What the credential is for.
     #[param(inline, value_type = Purpose)]
     purpose: String,
-    /// The connector's name, or the OIDC provider's issuer, percent-encoded.
+    /// The connector's name, the OIDC provider's issuer, or the declared model provider's name,
+    /// percent-encoded.
     name: String,
 }
 
@@ -75,8 +76,9 @@ fn refused(refusal: &StoreRefusal) -> Response {
 }
 
 /// Stores one sealed credential as the entry, once it opens with the `info` of this project,
-/// purpose, name and its own ticket, for the project's current key; only its sealed bytes are
-/// kept.
+/// purpose, name, the model provider's kind it names and its own ticket, for the project's current
+/// key; only its sealed bytes are kept. A model key names its provider's kind, and replaces
+/// whatever key the name held, of any kind.
 #[utoipa::path(
     put,
     path = "/v1/projects/{project}/credentials/{purpose}/{name}",
@@ -87,7 +89,7 @@ fn refused(refusal: &StoreRefusal) -> Response {
     responses(
         (status = 201, description = "Stored; the entry had no credential."),
         (status = 204, description = "Stored in place of the entry's credential."),
-        (status = 400, description = "Not one sealed credential of the format, or a project, purpose or name that is not valid.", body = Error),
+        (status = 400, description = "Not one sealed credential of the format, a model key without its provider's kind or another credential with one, or a project, purpose or name that is not valid.", body = Error),
         (status = 401, description = "No known service key.", body = Error),
         (status = 403, description = "The service key is not conductor's.", body = Error),
         (status = 409, description = "Its ticket was already spent.", body = Error),
@@ -149,20 +151,34 @@ async fn delete_handler(
     }
 }
 
-/// The project and the entry a request to open names.
-fn requested(request: &CredentialRequest) -> Option<(ProjectId, Entry)> {
-    let (project, purpose, name) = match request {
-        CredentialRequest::Connector { request } => {
-            (&request.project_id, Purpose::Connector, &request.connector)
-        }
+/// The project and what a request to open names.
+fn requested(request: &CredentialRequest) -> Option<(ProjectId, Wanted)> {
+    let (project, purpose, name, kind) = match request {
+        CredentialRequest::Connector { request } => (
+            &request.project_id,
+            Purpose::Connector,
+            &request.connector,
+            None,
+        ),
         CredentialRequest::OidcClient { project_id, issuer } => {
-            (project_id, Purpose::OidcClient, issuer)
+            (project_id, Purpose::OidcClient, issuer, None)
         }
+        CredentialRequest::Model {
+            project_id,
+            provider,
+        } => (
+            project_id,
+            Purpose::Model,
+            &provider.name,
+            Some(provider.kind),
+        ),
     };
-    Some((ProjectId::parse(project)?, Entry::new(purpose, name)?))
+    let wanted = Wanted::new(Entry::new(purpose, name)?, kind)?;
+    Some((ProjectId::parse(project)?, wanted))
 }
 
-/// Gives one credential: a connector's, for one exact call, or a project's OIDC client secret.
+/// Gives one credential: a connector's, for one exact call, a project's OIDC client secret, or a
+/// declared model provider's key, only if it was sealed for the kind asked.
 #[utoipa::path(
     post,
     path = "/v1/credentials",
@@ -174,7 +190,7 @@ fn requested(request: &CredentialRequest) -> Option<(ProjectId, Entry)> {
         (status = 400, description = "Not one request of the contract.", body = Error),
         (status = 401, description = "No known service key.", body = Error),
         (status = 403, description = "The service key is not egress's.", body = Error),
-        (status = 404, description = "The entry has no credential.", body = Error),
+        (status = 404, description = "The entry has no credential, or a model key sealed for another kind.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
         (status = 500, description = "The key service or the database failed.", body = Error),
     ),
@@ -191,14 +207,14 @@ async fn open_handler(
         Ok(request) => request,
         Err(refusal) => return refusal,
     };
-    let Some((project, entry)) = requested(&request) else {
+    let Some((project, wanted)) = requested(&request) else {
         return error(
             StatusCode::BAD_REQUEST,
             "the project or the name is not valid",
         );
     };
     let source = &vault.configured;
-    match open_credential(&vault.sealed, &vault.keys, source, &project, &entry).await {
+    match open_credential(&vault.sealed, &vault.keys, source, &project, &wanted).await {
         Ok(Some(credential)) => Json(Credential {
             secret: credential.reveal().to_owned(),
         })

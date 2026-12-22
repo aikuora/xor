@@ -2,14 +2,92 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Outbound requests",
-    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress. Each provider is reached only at the base URL the operator configured for its issuer. Not signed yet, so egress does not check who asks.",
+    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
+    "/v1/models/calls": {
+      "post": {
+        "summary": "Sends a session's model call to its provider and answers as it is written: each piece of text\nand each tool the model chose, then the end, naming the call's record entry, or the failure.\nThe key is struck from every line.",
+        "operationId": "callModel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded and sent: the answer, one line per piece of text and per tool chosen, as the provider writes them, then `end` or `failed`; the model's reasoning is never a line. A line is held back only while a form of the key may run across it, at most 64 KiB.",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelLine"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not of the contract's form: an id, a session step, a name, a model's id or a limit is outside it, or the conversation is not one a model can answer; nothing is recorded or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "egress has no address for a provider of this kind; nothing is recorded or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conductor refused to record the model call; nothing is sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 8 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "conductor could not be reached to record the model call; nothing is sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/oidc/provider": {
       "post": {
         "summary": "A trusted provider's authorization endpoint and key set, read at its configured base URL.",
@@ -169,6 +247,37 @@
   },
   "components": {
     "schemas": {
+      "Choice": {
+        "type": "object",
+        "description": "A tool the model chose, whole: its id as the provider gave it, the tool, and its input as the\nmodel wrote it.",
+        "required": [
+          "id",
+          "tool",
+          "input"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "input": {},
+          "tool": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "id": "toolu_01",
+            "input": {
+              "text": "hello"
+            },
+            "tool": "add_note"
+          }
+        ]
+      },
       "Error": {
         "type": "object",
         "description": "The error body of every internal contract.",
@@ -184,6 +293,473 @@
         "examples": [
           {
             "error": "not recorded"
+          }
+        ]
+      },
+      "FailureCode": {
+        "type": "string",
+        "description": "Why a model call failed.",
+        "enum": [
+          "key_refused",
+          "model_not_found",
+          "not_permitted",
+          "reasoning_refused",
+          "no_balance",
+          "input_too_long",
+          "provider_refused",
+          "provider_unavailable",
+          "answer_too_large",
+          "answer_too_slow",
+          "rate_limited"
+        ],
+        "examples": [
+          "provider_unavailable"
+        ]
+      },
+      "Message": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "role",
+              "text"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "role",
+              "text",
+              "choices",
+              "replay"
+            ],
+            "properties": {
+              "choices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Choice"
+                }
+              },
+              "replay": {
+                "description": "What its provider needs back, as egress gave it; `null` for nothing."
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "assistant"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "role",
+              "results"
+            ],
+            "properties": {
+              "results": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ToolResult"
+                },
+                "minItems": 1
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "results"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "One message of the conversation, by its `role`: what the person wrote, what the model answered before with what its provider needs back of it, or what the tools it chose gave.",
+        "examples": [
+          {
+            "role": "user",
+            "text": "add a note hello"
+          },
+          {
+            "choices": [
+              {
+                "id": "toolu_01",
+                "input": {
+                  "text": "hello"
+                },
+                "tool": "add_note"
+              }
+            ],
+            "replay": null,
+            "role": "assistant",
+            "text": ""
+          },
+          {
+            "results": [
+              {
+                "choice": "toolu_01",
+                "output": {
+                  "id": 1
+                }
+              }
+            ],
+            "role": "results"
+          }
+        ]
+      },
+      "ModelCall": {
+        "type": "object",
+        "description": "A call to a model, naming no provider: the agent's instructions, the conversation, oldest\nfirst, whose last message the model answers, the tools it may choose, the most tokens it may\nwrite, and how much it reasons.",
+        "required": [
+          "instructions",
+          "messages",
+          "tools",
+          "output"
+        ],
+        "properties": {
+          "instructions": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "maxItems": 1024,
+            "minItems": 1
+          },
+          "output": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 65536,
+            "minimum": 1
+          },
+          "reasoning": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Reasoning"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tool"
+            },
+            "maxItems": 64
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "instructions": "You keep the user's notes.",
+            "messages": [
+              {
+                "role": "user",
+                "text": "add a note hello"
+              },
+              {
+                "choices": [
+                  {
+                    "id": "toolu_01",
+                    "input": {
+                      "text": "hello"
+                    },
+                    "tool": "add_note"
+                  }
+                ],
+                "replay": null,
+                "role": "assistant",
+                "text": ""
+              },
+              {
+                "results": [
+                  {
+                    "choice": "toolu_01",
+                    "output": {
+                      "id": 1
+                    }
+                  }
+                ],
+                "role": "results"
+              }
+            ],
+            "output": 8192,
+            "reasoning": "low",
+            "tools": [
+              {
+                "description": "Adds a note.",
+                "input_schema": {
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "name": "add_note"
+              }
+            ]
+          }
+        ]
+      },
+      "ModelCallRequest": {
+        "type": "object",
+        "description": "A model call to send: the session and its session step it answers, the agent, the provider\nby its declared name and kind, the model's id at that provider, and the call.",
+        "required": [
+          "project_id",
+          "session_id",
+          "session_step",
+          "agent",
+          "provider",
+          "model",
+          "call"
+        ],
+        "properties": {
+          "agent": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "call": {
+            "$ref": "#/components/schemas/ModelCall"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ModelProvider"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_step": {
+            "type": "string",
+            "description": "The session step of a model call: `t<turn>/a<answer>/<attempt>`.",
+            "pattern": "^t[0-9]{1,9}/a[0-9]{1,9}/[0-9]{1,9}$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "agent": "assistant",
+            "call": {
+              "instructions": "You keep the user's notes.",
+              "messages": [
+                {
+                  "role": "user",
+                  "text": "add a note hello"
+                },
+                {
+                  "choices": [
+                    {
+                      "id": "toolu_01",
+                      "input": {
+                        "text": "hello"
+                      },
+                      "tool": "add_note"
+                    }
+                  ],
+                  "replay": null,
+                  "role": "assistant",
+                  "text": ""
+                },
+                {
+                  "results": [
+                    {
+                      "choice": "toolu_01",
+                      "output": {
+                        "id": 1
+                      }
+                    }
+                  ],
+                  "role": "results"
+                }
+              ],
+              "output": 8192,
+              "reasoning": "low",
+              "tools": [
+                {
+                  "description": "Adds a note.",
+                  "input_schema": {
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "name": "add_note"
+                }
+              ]
+            },
+            "model": "gpt-5",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "provider": {
+              "kind": "openai",
+              "name": "main"
+            },
+            "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "session_step": "t2/a1/1"
+          }
+        ]
+      },
+      "ModelFailure": {
+        "type": "object",
+        "description": "A failed model call: its code, and, when the provider said so, how many seconds to wait\nbefore asking again.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/FailureCode"
+          },
+          "retry_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "code": "rate_limited",
+            "retry_after": 2
+          }
+        ]
+      },
+      "ModelLine": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "$ref": "#/components/schemas/TextPiece"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "choice"
+            ],
+            "properties": {
+              "choice": {
+                "$ref": "#/components/schemas/Choice"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "end"
+            ],
+            "properties": {
+              "end": {
+                "$ref": "#/components/schemas/Recorded"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "failed"
+            ],
+            "properties": {
+              "failed": {
+                "$ref": "#/components/schemas/ModelFailure"
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "One line of a model call's answer, exactly one of: a piece of its text, a tool the model chose, whole, and last the end, naming the model call's record entry, or the failure.",
+        "examples": [
+          {
+            "text": {
+              "text": "I added "
+            }
+          },
+          {
+            "choice": {
+              "id": "toolu_01",
+              "input": {
+                "text": "hello"
+              },
+              "tool": "add_note"
+            }
+          },
+          {
+            "end": {
+              "entry_id": 42
+            }
+          },
+          {
+            "failed": {
+              "code": "rate_limited",
+              "retry_after": 2
+            }
+          }
+        ]
+      },
+      "ModelProvider": {
+        "type": "object",
+        "description": "A model provider a project declares: its name, unique in the project, and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
           }
         ]
       },
@@ -333,6 +909,205 @@
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "redirect_uri": "https://xor.acme.example/v1/sign-in/callback",
             "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+          }
+        ]
+      },
+      "ProviderKind": {
+        "type": "string",
+        "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+        "enum": [
+          "anthropic",
+          "openai"
+        ],
+        "examples": [
+          "anthropic"
+        ]
+      },
+      "Reasoning": {
+        "type": "string",
+        "description": "How much the model reasons; absent, the model's own.",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "examples": [
+          "low"
+        ]
+      },
+      "Recorded": {
+        "type": "object",
+        "description": "The record entry written before the call may leave.",
+        "required": [
+          "entry_id"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "entry_id": 42
+          }
+        ]
+      },
+      "Returned": {
+        "type": "object",
+        "description": "A chosen tool that returned, by the id of its choice.",
+        "required": [
+          "choice",
+          "output"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "output": {}
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "choice": "toolu_01",
+            "output": {
+              "id": 1
+            }
+          }
+        ]
+      },
+      "TextPiece": {
+        "type": "object",
+        "description": "A piece of the answer's text.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "text": "I added "
+          }
+        ]
+      },
+      "Tool": {
+        "type": "object",
+        "description": "A tool the model may choose: its name, what it does, and its input's JSON Schema.",
+        "required": [
+          "name",
+          "description",
+          "input_schema"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "input_schema": {
+            "description": "A JSON Schema object."
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "description": "Adds a note.",
+            "input_schema": {
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "add_note"
+          }
+        ]
+      },
+      "ToolError": {
+        "type": "object",
+        "description": "Why a chosen tool failed: its code and what the code says it with.",
+        "required": [
+          "code",
+          "parameters"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "parameters": {}
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "code": "no_grant",
+            "parameters": {}
+          }
+        ]
+      },
+      "ToolFailed": {
+        "type": "object",
+        "description": "A chosen tool that failed, by the id of its choice.",
+        "required": [
+          "choice",
+          "error"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "error": {
+            "$ref": "#/components/schemas/ToolError"
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "choice": "toolu_01",
+            "error": {
+              "code": "no_grant",
+              "parameters": {}
+            }
+          }
+        ]
+      },
+      "ToolResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Returned"
+          },
+          {
+            "$ref": "#/components/schemas/ToolFailed"
+          }
+        ],
+        "description": "What a chosen tool gave: it returned or it failed, exactly one of them.",
+        "examples": [
+          {
+            "choice": "toolu_01",
+            "output": {
+              "id": 1
+            }
+          },
+          {
+            "choice": "toolu_01",
+            "error": {
+              "code": "no_grant",
+              "parameters": {}
+            }
           }
         ]
       }

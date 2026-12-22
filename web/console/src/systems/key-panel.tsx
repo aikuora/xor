@@ -1,15 +1,16 @@
-// A system's key on its page, by where it stands: sealed, with replacing and revoking it; being
-// revoked, with what is done and what is left; revoked or never entered, with entering a new one.
+// A key on its page, a system's or a model provider's, by where it stands: sealed, with replacing
+// and revoking it; being revoked, with what is done and what is left; revoked or never entered,
+// with entering a new one.
 import { BanGlyph, Button, KeyGlyph, Panel, Steps } from "@aikuora/ui";
 import { useState } from "react";
 import type { ReactElement } from "react";
 
 import { ConfirmItsYou } from "../acts/confirm.tsx";
 import type { Asking } from "../acts/confirm.tsx";
-import { entering } from "../approval/approved.tsx";
-import { SystemKey, useEnteredWords } from "../credentials/key-card.tsx";
+import { KeyOf, cardStateOf, useEnteredWords } from "../credentials/key-card.tsx";
+import { entering } from "../credentials/keyed.ts";
 import { useProject } from "../project/context.ts";
-import type { System } from "../project/model.ts";
+import type { Keyed } from "../project/model.ts";
 import { useRevocation } from "../revocations/follow.ts";
 import { RevokeKeyDialog } from "../revocations/revoke-key.tsx";
 
@@ -41,13 +42,13 @@ function Revoking(): ReactElement {
   );
 }
 
-function SealedKey({ system, onEnter }: { system: System; onEnter: () => void }): ReactElement {
+function SealedKey({ keyed, onEnter }: { keyed: Keyed; onEnter: () => void }): ReactElement {
   const [revoking, setRevoking] = useState(false);
-  const entered = useEnteredWords(system);
+  const entered = useEnteredWords(keyed);
   return (
     <>
-      <SystemKey
-        system={system}
+      <KeyOf
+        keyed={keyed}
         state="sealed"
         details={`${entered} It can’t be shown: only replaced, or revoked.`}
         actions={
@@ -64,21 +65,21 @@ function SealedKey({ system, onEnter }: { system: System; onEnter: () => void })
           </>
         }
       />
-      <RevokeKeyDialog connector={system.name} open={revoking} onClose={() => setRevoking(false)} />
+      <RevokeKeyDialog target={keyed.target} open={revoking} onClose={() => setRevoking(false)} />
     </>
   );
 }
 
-function MissingKey({ system, onEnter }: { system: System; onEnter: () => void }): ReactElement {
-  const revoked = system.keyState === "revoked";
+function MissingKey({ keyed, onEnter }: { keyed: Keyed; onEnter: () => void }): ReactElement {
+  const revoked = keyed.state === "revoked";
   return (
-    <SystemKey
-      system={system}
-      state="missing"
+    <KeyOf
+      keyed={keyed}
+      state={revoked ? "revoked" : "missing"}
       details={
         revoked
           ? "Revoked. Confirmed: every call that had started ended, and nothing has left with it since."
-          : `Nothing leaves for ${system.name} until a project admin enters it.`
+          : `Nothing leaves for ${keyed.target.name} until a project admin enters it.`
       }
       actions={
         <Button.Root variant="primary" size="sm" onClick={onEnter}>
@@ -92,18 +93,19 @@ function MissingKey({ system, onEnter }: { system: System; onEnter: () => void }
   );
 }
 
-export function KeyPanel({ system }: { system: System }): ReactElement {
+export function KeyPanel({ keyed }: { keyed: Keyed }): ReactElement {
   const { project } = useProject();
   const [asking, setAsking] = useState<Asking | null>(null);
-  const following = system.keyState === "revoked" ? (system.key?.credential_id ?? null) : null;
+  const following = keyed.state === "revoked" ? keyed.id : null;
   const revocation = useRevocation(project.id, following);
-  const enter = () => setAsking(entering(system.name));
+  const enter = () => setAsking(entering(keyed.target));
   const confirm = <ConfirmItsYou asking={asking} onClose={() => setAsking(null)} />;
-  if (system.keyState === "revoked" && revocation !== "confirmed") {
+  const state = cardStateOf(keyed, revocation);
+  if (state === "revoking") {
     return (
       <>
-        <SystemKey
-          system={system}
+        <KeyOf
+          keyed={keyed}
           state="revoking"
           details="You asked, after signing in again. Xor no longer sends anything with it."
         />
@@ -113,10 +115,10 @@ export function KeyPanel({ system }: { system: System }): ReactElement {
   }
   return (
     <>
-      {system.keyState === "live" ? (
-        <SealedKey system={system} onEnter={enter} />
+      {state === "sealed" ? (
+        <SealedKey keyed={keyed} onEnter={enter} />
       ) : (
-        <MissingKey system={system} onEnter={enter} />
+        <MissingKey keyed={keyed} onEnter={enter} />
       )}
       {confirm}
     </>

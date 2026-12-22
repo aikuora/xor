@@ -1,6 +1,7 @@
 // Sample answers of the platform API for the console's tests: the notes project after its first
-// deploy, before anything is approved, and the same project once approved with its key entered.
-import type { Grant, WaitingChanges } from "../api/generated/platform.ts";
+// deploy, before anything is approved, and the same project once approved with its key entered;
+// and the model providers a version declares, each with its key.
+import type { Grant, ModelProviderKey, WaitingChanges } from "../api/generated/platform.ts";
 import type { ProjectData } from "./data.ts";
 
 export const PROJECT = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
@@ -46,6 +47,25 @@ export const GRANT: Grant = {
   applies: true,
 };
 
+/** A declared model provider, with its key entered, revoked or still needed. */
+export function modelProvider(
+  name: string,
+  kind: ModelProviderKey["kind"],
+  key: ModelProviderKey["key"],
+): ModelProviderKey {
+  if (key === "needed") {
+    return { name, kind, key, credential_id: null, entered_at: null, entered_by: null };
+  }
+  return {
+    name,
+    kind,
+    key,
+    credential_id: "7d4a0f3e-8c5b-4a1d-9e0f-4b3c2d1e0f9a",
+    entered_at: "2026-12-19T10:05:00Z",
+    entered_by: ADMIN,
+  };
+}
+
 /** The notes project right after its first deploy: one version waits, nothing is approved. */
 export function firstVisit(): ProjectData {
   return {
@@ -68,6 +88,7 @@ export function firstVisit(): ProjectData {
         entered_by: null,
       },
     ],
+    models: [modelProvider("anthropic", "anthropic", "needed")],
     versions: [
       {
         version_id: VERSION,

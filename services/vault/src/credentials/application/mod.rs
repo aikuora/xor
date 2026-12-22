@@ -6,7 +6,7 @@ use protocol::Purpose;
 use crate::database::StoreError;
 use crate::ids::ProjectId;
 
-use super::domain::{Credential, Entry, NotSealed, read};
+use super::domain::{Credential, Entry, NotSealed, Wanted, read};
 use super::ports::{CredentialSource, OpenError, Opener, SealedStore, Stored};
 
 /// Why a sealed credential is not stored.
@@ -38,8 +38,8 @@ impl From<OpenError> for StoreRefusal {
 }
 
 /// Stores `body`, one sealed credential, as `entry` of `project`. It is opened once, with the
-/// `info` of that entry and its own ticket, to prove it was sealed for exactly that; what it holds
-/// is dropped at once, and only the sealed bytes are kept.
+/// `info` of that entry, the model provider's kind it names and its own ticket, to prove it was
+/// sealed for exactly that; what it holds is dropped at once, and only the sealed bytes are kept.
 pub async fn store_sealed(
     store: &impl SealedStore,
     opener: &impl Opener,
@@ -48,6 +48,7 @@ pub async fn store_sealed(
     body: &[u8],
 ) -> Result<Stored, StoreRefusal> {
     let envelope = read(body)?;
+    envelope.bound_to(entry)?;
     if store.spent(project, &envelope.ticket).await? {
         return Err(StoreRefusal::Spent);
     }
@@ -72,20 +73,25 @@ pub async fn delete_sealed(
     store.delete(project, entry).await
 }
 
-/// The credential of `entry` in `project`: the sealed one when stored; for a connector without
-/// one, the credential the configuration gives it. An OIDC client's secret is only ever sealed.
+/// The credential `wanted` names in `project`: the sealed one when stored, and for a model key
+/// only when it was sealed for the kind asked; for a connector without one, the credential the
+/// configuration gives it. An OIDC client's secret and a model key are only ever sealed.
 pub async fn open_credential(
     store: &impl SealedStore,
     opener: &impl Opener,
     source: &impl CredentialSource,
     project: &ProjectId,
-    entry: &Entry,
+    wanted: &Wanted,
 ) -> Result<Option<Credential>, OpenError> {
+    let entry = wanted.entry();
     let sealed = store
         .sealed(project, entry)
         .await
         .map_err(|error| OpenError::Failed(error.to_string()))?;
     if let Some(envelope) = sealed {
+        if !wanted.fits(&envelope) {
+            return Ok(None);
+        }
         let held = opener
             .open(project, &envelope, &envelope.info(project, entry))
             .await?;
@@ -95,6 +101,6 @@ pub async fn open_credential(
     }
     Ok(match entry.purpose() {
         Purpose::Connector => source.credential(project, entry.name()),
-        Purpose::OidcClient => None,
+        Purpose::OidcClient | Purpose::Model => None,
     })
 }

@@ -20,6 +20,7 @@ use tokio::net::TcpListener;
 
 use link::Url;
 
+use super::model_calls::unreached;
 use crate::oidc::{self, Clock, Moment, Oidc, Ports, ProviderLinks, VaultSecrets};
 use crate::outbound_api;
 
@@ -188,7 +189,7 @@ pub async fn egress(providers: &[(&str, &str)], vault: &str, clock: &FakeClock) 
         secrets: VaultSecrets::new(vault, VAULT_KEY).unwrap(),
         clock: Box::new(clock.clone()) as Box<dyn Clock>,
     };
-    Served::start(outbound_api(Oidc::new(&providers, ports)))
+    Served::start(outbound_api(Oidc::new(&providers, ports), unreached()))
         .await
         .unwrap()
 }

@@ -3,12 +3,14 @@
 //! `vault` that keeps its credential contract. Each attack the security zones name has its own
 //! test, named as the attack.
 
+mod models;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
 use crate::database::testing::{until, until_one_waits};
-use crate::identity::tests::governed::{ADMIN, CONNECTORS, REVOCATION, governed};
+use crate::identity::tests::governed::{ADMIN, CONNECTORS, MODEL_PROVIDERS, REVOCATION, governed};
 use crate::identity::tests::vault::{key_id, sealed};
 use crate::identity::tests::{Answer, Platformed, platformed};
 
@@ -62,27 +64,34 @@ async fn stored_anywhere(platform: &Platformed, text: &str) -> bool {
 
 #[tokio::test]
 async fn a_credential_entered_never_appears_in_clear_in_any_answer_or_table_in_postgres() {
-    let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let (platform, session) = models::declared().await;
     let act = entering(&platform, &session, "notes").await;
     let payload = json!({"sealed": own(&act)});
     let answer = entered(&platform, &session, &act, &payload).await;
     assert_eq!(answer.status, 200);
+    let model_key = platform
+        .enter_model(&session, "anthropic", "anthropic")
+        .await;
+    assert_eq!(model_key.status, 200);
     let sealed = &payload["sealed"];
     let connectors = platform
         .read(&session, CONNECTORS, &[&platform.project])
         .await;
     assert_eq!(connectors.json()["connectors"][0]["state"], "live");
+    let providers = platform
+        .read(&session, MODEL_PROVIDERS, &[&platform.project])
+        .await;
+    assert_eq!(providers.json()["model_providers"][0]["key"], "entered");
     for secret in [&sealed["ciphertext"], &sealed["enc"]] {
         let secret = secret.as_str().unwrap();
-        for read in [&answer, &connectors] {
+        for read in [&answer, &model_key, &connectors, &providers] {
             assert!(!String::from_utf8_lossy(&read.body).contains(secret));
         }
         assert!(!stored_anywhere(&platform, secret).await, "{secret}");
     }
-    // conductor writes no logs: the only copy left its hands for vault, which keeps it sealed.
+    // conductor writes no logs: the only copies left its hands for vault, which keeps them sealed.
     let held = platform.vault.0.lock().unwrap();
-    assert_eq!(held.stored.len(), 1);
+    assert_eq!(held.stored.len(), 2);
 }
 
 #[tokio::test]

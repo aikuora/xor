@@ -1,11 +1,12 @@
 # vault
 
 The credential store: it keeps each project's credentials sealed for that project's own key, and
-gives `egress` the one credential a call's connector or an OIDC code exchange needs, so no tool,
-app or model ever holds one. It serves flow 1, the governed write; flow 2, where the operator makes
-a project with the client secret of each OIDC provider it trusts, sealed by the operator's tool;
-and flow 3, where a project admin enters a connector's credential, sealed in their browser, and
-`conductor` has it deleted once they revoke it.
+gives `egress` the one credential a call's connector, an OIDC code exchange or a model call needs,
+so no tool, app or model ever holds one. It serves flow 1, the governed write; flow 2, where the
+operator makes a project with the client secret of each OIDC provider it trusts, sealed by the
+operator's tool; and flow 3, where a project admin enters a connector's credential, sealed in
+their browser, and `conductor` has it deleted once they revoke it. It stores and deletes a
+declared model provider's key for `conductor` the same way, and opens it only for `egress`.
 
 ## How it works
 
@@ -53,14 +54,19 @@ HKDF-SHA256 and AES-128-GCM, and an empty AAD. Interface: `router`, `Keys`, `Key
 `Sealing`, `OpenBaoTransit`, `PgKeys`.
 
 **credentials** owns `sealed_credential` and `spent_ticket`. It stores one sealed credential per
-request, of at most 4 KiB, under its entry (a connector's name, or an OIDC provider's issuer): it
-checks the format, refuses a ticket already spent, then opens the bytes once with the `info` of
-that project, purpose, name and ticket, with the project's current key, and drops what they hold.
-It keeps only the sealed bytes and spends the ticket in the same transaction; a ticket stays spent
-after its credential is deleted or replaced. To `egress`, it opens a connector's sealed
-credential, else the configured one, and an OIDC client's secret only when sealed. A `Credential`
-never prints its secret in a debug form. Interface: `router`, `ConfiguredCredentials`,
-`Credential`, `PgSealed`.
+request, of at most 4 KiB, under its entry (a connector's name, an OIDC provider's issuer, or a
+declared model provider's name): it checks the format, requires a model key to name its
+provider's kind and refuses a kind on anything else, refuses a ticket already spent, then opens
+the bytes once with the `info` of that project, purpose, name, kind and ticket, with the project's
+current key, and drops what they hold. It keeps only the sealed bytes, with the kind they name,
+and spends the ticket in the same transaction; a ticket stays spent after its credential is
+deleted or replaced. An entry holds one credential, so a model key replaces whatever key its name
+held, of any kind. To `egress`, it opens a connector's sealed credential, else the configured one;
+an OIDC client's secret only when sealed; and a model key only when sealed for the kind asked, so
+a key of another kind under the same name answers as none. A connector's purpose never opens a
+model key, nor `model` a connector's credential, even under one name. A `Credential` never prints
+its secret in a debug form. Interface: `router`, `ConfiguredCredentials`, `Credential`,
+`PgSealed`.
 
 ## Contracts
 
@@ -70,16 +76,19 @@ its caller's bearer key:
 - `GET /v1/projects/{project}/key`, for `conductor`, answers the project's key id and public key.
 - `PUT /v1/projects/{project}/credentials/{purpose}/{name}`, for `conductor`, takes one
   [sealed credential](../../contracts/external/sealed.schema.json) and answers `201` when the
-  entry had none, `204` when it replaced one, `400` when it is not the format, `409` when its
-  ticket was spent, `413` over 4 KiB and `422` when it does not open as that entry.
+  entry had none, `204` when it replaced one, `400` when it is not the format or a model key names
+  no kind (or another credential names one), `409` when its ticket was spent, `413` over 4 KiB and
+  `422` when it does not open as that entry. `{purpose}` is `connector`, `oidc-client` or
+  `model`.
 - `DELETE` on the same path, for `conductor`, answers `204`, or `404` when there is none.
 - `POST /v1/credentials`, for `egress`, takes `{purpose: "connector", request}` with the
-  [request](../../contracts/internal/signed-request.openapi.json) for one exact call, or
-  `{purpose: "oidc-client", project_id, issuer}`, and answers `{secret}`, or `404`.
+  [request](../../contracts/internal/signed-request.openapi.json) for one exact call,
+  `{purpose: "oidc-client", project_id, issuer}`, or `{purpose: "model", project_id, provider:
+  {name, kind}}`, and answers `{secret}`, or `404`, also for a model key sealed for another kind.
 
 Every route also declares `401`, `403` and `500`. The module `api` builds the credential document
 from the routes' own declarations (utoipa and utoipa-axum), and the sealed format's JSON Schema
-from `crates/protocol`'s type (schemars), at version `0.1.0`. Its tests fail when either differs
+from `crates/protocol`'s type (schemars), at version `0.2.0`. Its tests fail when either differs
 byte for byte from the committed file, or when a served route answers a status or body the
 document does not declare. The database's roles are `database/roles.sql`, and `catalog.json` gives
 the architecture checks its roles and settings.
@@ -87,7 +96,8 @@ the architecture checks its roles and settings.
 ## Sensitive zones
 
 Credentials, whose attack list is `security/credentials.md` in the system's direction repository.
-Each attack vault defends has its own test in `src/api/tests/attacks.rs` or `src/api/tests.rs`.
+Each attack vault defends has its own test in `src/api/tests/attacks.rs`, `src/api/tests.rs` or,
+for model keys, `src/api/tests/model_keys.rs`.
 
 ## Use cases
 
@@ -125,8 +135,8 @@ sequenceDiagram
   participant S as configured source
   E->>H: POST /v1/credentials, purpose and entry
   H->>H: admit egress only
-  H->>A: the project and the entry
-  alt sealed credential stored
+  H->>A: the project, the entry and a model key's kind
+  alt sealed credential stored, of the kind asked
     A->>K: open with the entry's info
     K-->>A: the credential
   else a connector without one

@@ -1,7 +1,8 @@
 //! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project with
 //! its OIDC client secret on standard input, stored sealed in `vault`, and deploying the end-to-end
-//! project three times: first, unchanged, and with its host changed; then each example in
-//! `examples/*/xor` as a project of its own, with the SDK of the same commit.
+//! project three times: first, unchanged, and with its host changed, and reads that it has no agent
+//! session yet; then each example in `examples/*/xor` as a project of its own, with the SDK of the
+//! same commit.
 //! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain and a few minutes.
 //! `xor`'s configuration folder is a scratch folder, and the operator credential `xor login` keeps
 //! in the keychain, under the stack's address, new each run, is removed when the test ends, even
@@ -285,6 +286,23 @@ fn every_example_deploys(xor: &Xor, address: &str) -> Result<()> {
     Ok(())
 }
 
+/// A project no app has talked to has no session, and a session it does not have has no trace.
+fn no_session_yet(xor: &Xor, address: &str, project: &str) -> Result<()> {
+    let chosen = ["--platform", address, "--project", project];
+    let (listed, text) = xor.run(&[&["sessions"][..], &chosen].concat(), "", None)?;
+    ensure!(
+        listed && text == format!("Project {project} has no session yet.\n"),
+        "xor sessions: {text}"
+    );
+    let unknown = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
+    let (traced, text) = xor.run(&[&["trace", unknown][..], &chosen].concat(), "", None)?;
+    ensure!(
+        !traced && text.contains("the platform refused (404)"),
+        "xor trace: {text}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn projects_are_created_and_deployed() -> Result<()> {
     let (stack, printed) = Stack::up()?;
@@ -309,6 +327,7 @@ async fn projects_are_created_and_deployed() -> Result<()> {
         "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
     ))?;
     ensure!(active == "3", "{active} versions are active, not 3");
+    no_session_yet(&xor, &address, &project)?;
     every_example_deploys(&xor, &address)?;
     let (forgot, text) = xor.run(&["logout", "--operator", &address], "", None)?;
     ensure!(

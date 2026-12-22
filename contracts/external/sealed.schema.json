@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Sealed credential",
-  "description": "A credential sealed for one project's key, for one purpose and name, with a ticket used once.",
+  "description": "A credential sealed for one project's key, for one purpose and name, with a ticket used once; a\nmodel key also names its provider's kind.",
   "type": "object",
   "properties": {
     "ciphertext": {
@@ -31,6 +31,10 @@
       "type": "string",
       "format": "uuid"
     },
+    "kind": {
+      "description": "The kind of the declared model provider a model key is sealed for; present only when the\npurpose is `model`.",
+      "$ref": "#/$defs/ProviderKind"
+    },
     "ticket": {
       "description": "The one-use ticket `conductor` issued with the key for this entry.",
       "type": "string",
@@ -54,5 +58,15 @@
     "enc",
     "ciphertext"
   ],
-  "x-version": "0.1.0"
+  "x-version": "0.2.0",
+  "$defs": {
+    "ProviderKind": {
+      "description": "The API a declared model provider speaks: `anthropic`, the Messages API, or `openai`, the\nResponses API. A model key is sealed for one kind, so it never opens for another under the\nsame name.",
+      "type": "string",
+      "enum": [
+        "anthropic",
+        "openai"
+      ]
+    }
+  }
 }

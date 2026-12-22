@@ -11,8 +11,10 @@ use crate::{Schemas, contracts};
 /// Set to write the generated documents instead of comparing them, as `moon run repo:contracts`
 /// does.
 const UPDATE: &str = "UPDATE_CONTRACTS";
-/// The only media type the contracts' answers use.
+/// The media type of an answer that is one JSON value.
 const JSON: &str = "application~1json";
+/// The media type of a streamed answer: one JSON value per line, each conforming to its schema.
+const NDJSON: &str = "application~1x-ndjson";
 
 /// The contract test of a generated document: `document`, with a final newline, must equal
 /// `contracts/<file>` byte for byte. With `UPDATE_CONTRACTS=1`, it writes the file instead.
@@ -40,8 +42,8 @@ fn same(path: &Path, generated: &str) -> Result<(), String> {
 }
 
 /// Whether an answer of the operation `method path` of `contracts/<file>` is one the contract
-/// declares: the operation lists `status`, and `body` conforms to that status's JSON schema, or is
-/// empty when the status declares no content. `path` is as the document names it, such as
+/// declares: the operation lists `status`, and `body` conforms to that status's JSON schema, each of
+/// its lines does for a stream of JSON lines, or it is empty when the status declares no content. `path` is as the document names it, such as
 /// `/v1/projects/{project_id}/tool-calls`.
 ///
 /// # Errors
@@ -65,10 +67,11 @@ pub fn declared(
     let declared = schemas
         .resolve(&document, &response)
         .map_err(|_| format!("{file}: {operation} does not declare {status}"))?;
-    if declared
-        .pointer(&format!("/content/{JSON}/schema"))
-        .is_none()
-    {
+    let Some(media) = [JSON, NDJSON].into_iter().find(|media| {
+        declared
+            .pointer(&format!("/content/{media}/schema"))
+            .is_some()
+    }) else {
         return if body.is_empty() {
             Ok(())
         } else {
@@ -77,25 +80,50 @@ pub fn declared(
                 String::from_utf8_lossy(body)
             ))
         };
+    };
+    let schema = format!("{response}/content/{media}/schema");
+    let values: Vec<&[u8]> = if media == NDJSON {
+        body.split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .collect()
+    } else {
+        vec![body]
+    };
+    for value in values {
+        conforms(
+            &mut schemas,
+            (&document, &schema),
+            &operation,
+            status,
+            value,
+        )
+        .map_err(|error| format!("{file}: {error}"))?;
     }
+    Ok(())
+}
+
+/// Whether `body` is JSON that conforms to the schema at `pointer` of `document`.
+fn conforms(
+    schemas: &mut Schemas,
+    (document, pointer): (&Path, &str),
+    operation: &str,
+    status: u16,
+    body: &[u8],
+) -> Result<(), String> {
     let value: Value = serde_json::from_slice(body).map_err(|error| {
         format!(
-            "{file}: {operation} {status} answered a body that is not JSON ({error}): {}",
+            "{operation} {status} answered a body that is not JSON ({error}): {}",
             String::from_utf8_lossy(body)
         )
     })?;
     let violations = schemas
-        .validate(
-            &document,
-            &format!("{response}/content/{JSON}/schema"),
-            &value,
-        )
+        .validate(document, pointer, &value)
         .map_err(|error| error.to_string())?;
     if violations.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "{file}: {operation} {status} answered {value}: {violations:?}"
+            "{operation} {status} answered {value}: {violations:?}"
         ))
     }
 }

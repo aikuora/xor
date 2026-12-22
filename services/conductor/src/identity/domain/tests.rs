@@ -136,3 +136,15 @@ fn an_act_is_about_what_its_kind_names() {
     assert!(Target::connector(&"n".repeat(65)).is_none());
     assert!(Target::connector("notes_2").is_some());
 }
+
+#[test]
+fn a_model_key_act_is_about_a_provider_of_the_format_and_its_kind() {
+    let anthropic = protocol::ProviderKind::Anthropic;
+    let provider = Target::model_provider("anthropic", anthropic).unwrap();
+    assert!(ActKind::EnterCredential.about(provider.clone()).is_some());
+    assert!(ActKind::RevokeCredential.about(provider.clone()).is_some());
+    assert!(ActKind::ApproveChanges.about(provider).is_none());
+    assert!(Target::model_provider("Anthropic", anthropic).is_none());
+    assert!(Target::model_provider("a/../b", anthropic).is_none());
+    assert!(Target::model_provider(&"a".repeat(65), anthropic).is_none());
+}

@@ -1,23 +1,31 @@
 //! Project processes: this same binary, run as `sandbox project <id>`, with the supervisor's own
-//! settings. Each exits once its project has been idle a while, and dies with the supervisor.
+//! settings, and its project's key written to its standard input, which then closes, so the key is
+//! in no argument, environment or file. Each exits once its project has been idle a while, and
+//! dies with the supervisor.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::process::Stdio;
 
+use tokio::io::AsyncWriteExt as _;
 use tokio::process::{Child, Command};
 
 use super::super::ports::{PortError, Workers};
+use crate::keys::Key;
 
 pub struct Processes {
     /// The binary each project process runs.
     program: PathBuf,
+    /// The main key, of which each project process gets only its project's.
+    key: Key,
     children: BTreeMap<String, Child>,
 }
 
 impl Processes {
-    pub fn new(program: PathBuf) -> Self {
+    pub const fn new(program: PathBuf, key: Key) -> Self {
         Self {
             program,
+            key,
             children: BTreeMap::new(),
         }
     }
@@ -32,15 +40,28 @@ impl Workers for Processes {
         self.children.keys().cloned().collect()
     }
 
-    fn start(&mut self, project: &str) -> Result<(), PortError> {
-        let child = Command::new(&self.program)
+    /// A process whose key cannot be written is killed as it is dropped.
+    async fn start(&mut self, project: &str) -> Result<(), PortError> {
+        let failed = |error: &dyn std::fmt::Display| {
+            PortError(format!("the process of {project} did not start: {error}"))
+        };
+        let mut child = Command::new(&self.program)
             .arg("project")
             .arg(project)
+            .stdin(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|error| {
-                PortError(format!("the process of {project} did not start: {error}"))
-            })?;
+            .map_err(|error| failed(&error))?;
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| failed(&"it has no standard input"))?;
+        let key = self.key.of_project(project);
+        input
+            .write_all(key.bytes())
+            .await
+            .map_err(|error| failed(&error))?;
+        drop(input);
         self.children.insert(project.to_owned(), child);
         Ok(())
     }
@@ -49,14 +70,19 @@ impl Workers for Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::KEY_BYTES;
 
     const FIRST: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
     const SECOND: &str = "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94";
 
-    /// `sh -c 'sleep 30' project <id>`, standing in for `sandbox project <id>`: `$0` is `project`
-    /// and `$1` the id.
-    fn stand_in(script: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("xor-supervisor-test-{script}.sh"));
+    fn main_key() -> Key {
+        Key::read(&[3; KEY_BYTES][..]).unwrap()
+    }
+
+    /// A shell script running `script`, standing in for `sandbox project <id>`: `$1` is `project`
+    /// and `$2` the id.
+    fn stand_in(name: &str, script: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("xor-supervisor-test-{name}.sh"));
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::process::Command::new("chmod")
             .arg("+x")
@@ -68,9 +94,9 @@ mod tests {
 
     #[tokio::test]
     async fn each_project_runs_in_a_process_of_its_own() {
-        let mut processes = Processes::new(stand_in("sleep 30"));
-        processes.start(FIRST).unwrap();
-        processes.start(SECOND).unwrap();
+        let mut processes = Processes::new(stand_in("sleep", "sleep 30"), main_key());
+        processes.start(FIRST).await.unwrap();
+        processes.start(SECOND).await.unwrap();
         let ids: Vec<Option<u32>> = processes.children.values().map(Child::id).collect();
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1], "two projects share a process");
@@ -82,8 +108,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_process_that_exited_is_forgotten() {
-        let mut processes = Processes::new(stand_in("exit 0"));
-        processes.start(FIRST).unwrap();
+        let mut processes = Processes::new(stand_in("exit", "exit 0"), main_key());
+        processes.start(FIRST).await.unwrap();
         processes
             .children
             .get_mut(FIRST)
@@ -92,5 +118,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(processes.running(), BTreeSet::new());
+    }
+
+    /// What a project process received: its standard input, its arguments and its environment,
+    /// each written by the stand-in into `folder`.
+    fn received(folder: &std::path::Path, name: &str) -> Vec<u8> {
+        std::fs::read(folder.join(name)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_key_reaches_a_project_process_only_on_its_standard_input() {
+        let folder = std::env::temp_dir().join(format!("xor-processes-key-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = format!(
+            "cat > {0}/input; echo \"$*\" > {0}/arguments; env > {0}/environment",
+            folder.display()
+        );
+        let mut processes = Processes::new(stand_in("key", &script), main_key());
+        processes.start(FIRST).await.unwrap();
+        processes
+            .children
+            .get_mut(FIRST)
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        let key = main_key().of_project(FIRST);
+        assert_eq!(received(&folder, "input"), key.bytes());
+        assert_eq!(
+            received(&folder, "arguments"),
+            format!("project {FIRST}\n").as_bytes()
+        );
+        let hex = key
+            .bytes()
+            .iter()
+            .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
+        let environment = received(&folder, "environment");
+        assert!(
+            !environment
+                .windows(KEY_BYTES)
+                .any(|bytes| bytes == key.bytes())
+        );
+        assert!(!String::from_utf8_lossy(&environment).contains(&hex));
     }
 }

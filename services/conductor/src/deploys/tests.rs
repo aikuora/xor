@@ -11,7 +11,7 @@ use crate::platform;
 use crate::tenancy::{PgTenancy, install};
 use crate::{internal_api, platform_api};
 
-use super::newest_uses;
+use super::{newest_agent, newest_uses};
 
 const DEPLOY: &str = "external/deploy.openapi.json";
 /// The project admin who approves a version's changes.
@@ -367,4 +367,92 @@ async fn build_answers_are_declared_in_postgres() {
         409
     );
     assert_eq!(deployer.work(&NEXT, &["nope"], None).await.0, 404);
+}
+
+/// The notes project with two providers of one kind, a model on each, and an agent on one.
+fn with_agent() -> String {
+    let mut manifest: Value = serde_json::from_str(&notes("api.notes.example")).unwrap();
+    manifest["tools"][0]["input"] =
+        json!({"type": "object", "properties": {"text": {"type": "string"}}});
+    manifest["providers"] = json!([
+        {"name": "anthropic", "kind": "anthropic"},
+        {"name": "billing", "kind": "anthropic"}
+    ]);
+    manifest["models"] = json!([
+        {"name": "standard", "provider": "anthropic", "id": "claude-sonnet-4-5", "reasoning": "low"},
+        {"name": "deep", "provider": "billing", "id": "claude-sonnet-4-5", "output": 32000}
+    ]);
+    manifest["agents"] = json!([{"name": "assistant", "description": "Keeps notes.",
+        "instructions": "Add a note when asked to.", "model": "deep", "tools": ["add_note"]}]);
+    manifest.to_string()
+}
+
+#[tokio::test]
+async fn each_declared_model_provider_is_answered_needing_a_key_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    let plain = deployer.deploy(&notes("api.notes.example")).await;
+    assert_eq!(plain["model_providers"], json!([]));
+    let version = deployer.deploy(&with_agent()).await;
+    assert_eq!(version["state"], "active", "{version}");
+    assert_eq!(
+        version["model_providers"],
+        json!([
+            {"name": "anthropic", "kind": "anthropic", "key": "needed"},
+            {"name": "billing", "kind": "anthropic", "key": "needed"}
+        ])
+    );
+    let mut ghost: Value = serde_json::from_str(&with_agent()).unwrap();
+    ghost["models"][0]["provider"] = json!("ghost");
+    let refused = deployer.deploy(&ghost.to_string()).await;
+    assert_eq!(
+        (
+            refused["state"].as_str(),
+            refused["model_providers"].clone()
+        ),
+        (Some("refused"), json!([]))
+    );
+    assert!(
+        refused["refusal"]
+            .as_str()
+            .unwrap()
+            .contains("`ghost`, which the manifest does not declare"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn the_newest_version_answers_an_agent_with_its_model_and_provider_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    let platform = platform::without_vault(&database.app);
+    let project = ProjectId::parse(&deployer.project).unwrap();
+    assert_eq!(
+        newest_agent(&platform.deploys, &project, "assistant")
+            .await
+            .unwrap(),
+        None
+    );
+    deployer.deploy(&with_agent()).await;
+    let found = newest_agent(&platform.deploys, &project, "assistant")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            found.model.name.as_str(),
+            found.model.output,
+            found.provider.name.as_str()
+        ),
+        ("deep", 32000, "billing")
+    );
+    assert_eq!(found.agent.tools, ["add_note"]);
+    deployer.deploy(&notes("api.notes.example")).await;
+    assert_eq!(
+        newest_agent(&platform.deploys, &project, "assistant")
+            .await
+            .unwrap(),
+        None,
+        "a newer version that no longer declares it"
+    );
 }

@@ -16,6 +16,7 @@ fn envelope(ticket: &str) -> Envelope {
     Envelope {
         key: KEY.to_owned(),
         ticket: ticket.to_owned(),
+        kind: None,
         enc: vec![1; 32],
         ciphertext: vec![2; 34],
     }

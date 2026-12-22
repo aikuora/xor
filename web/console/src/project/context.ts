@@ -2,11 +2,13 @@
 import { createContext, use } from "react";
 
 import type { ProjectData } from "./data.ts";
-import type { Moment, Need, System } from "./model.ts";
+import type { ModelKeyed, Moment, Need, System } from "./model.ts";
 
 export interface Governed {
   project: ProjectData;
   systems: System[];
+  /** Each declared model provider's key. */
+  models: ModelKeyed[];
   needs: Need[];
   moment: Moment;
   /** Reads the project again, after an act changed it. */

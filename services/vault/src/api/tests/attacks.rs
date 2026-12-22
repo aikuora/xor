@@ -66,6 +66,7 @@ async fn a_credential_sealed_for_another_connector_or_purpose_is_refused_in_post
             project: PROJECT,
             purpose,
             name,
+            kind: None,
             ticket: &ticket(n),
         };
         let body = sealed(&key, &sealing, &ticket(n), "a-key");
@@ -82,6 +83,7 @@ async fn an_oidc_client_secret_sealed_for_another_issuer_is_refused_in_postgres(
         project: PROJECT,
         purpose: Purpose::OidcClient,
         name: "https://other.example",
+        kind: None,
         ticket: &ticket(1),
     };
     let body = sealed(&key, &sealing, &ticket(1), "client-secret");
@@ -103,6 +105,7 @@ async fn a_credential_sealed_with_another_ticket_is_refused_in_postgres() {
         project: PROJECT,
         purpose: Purpose::Connector,
         name: "notes",
+        kind: None,
         ticket: &ticket(1),
     };
     let body = sealed(&key, &sealing, &ticket(2), "a-key");
@@ -176,7 +179,7 @@ async fn a_malformed_sealed_credential_is_refused_in_postgres() {
     }
     for path in [
         ["not-a-project", "connector", "notes"],
-        [PROJECT, "model", "notes"],
+        [PROJECT, "models", "notes"],
         [PROJECT, "connector", "two%20words"],
     ] {
         assert_eq!(store(&stack.vault, path, &body).await, 400, "{path:?}");

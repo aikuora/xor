@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# HTTPS, for the command line that reaches platforms and GitHub; units reach each other and egress
-# reaches its connectors without it until they need it.
+# HTTPS, for the command line that reaches platforms and GitHub, and for egress, which reaches each
+# model provider's official address; the other units reach each other without it.
 tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
@@ -21,10 +21,12 @@ rustls-platform-verifier = { version = "0.7.1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# A streamed answer's deadline and silence.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 axum.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["io-util", "net"] }
 
 [lints]
 workspace = true

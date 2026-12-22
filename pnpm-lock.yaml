@@ -209,6 +209,16 @@ importers:
         specifier: 1.10.0
         version: 1.10.0(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.66.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2)(yaml@2.9.1)
 
+  examples/notes/apps/chat:
+    dependencies:
+      '@aikuora/xor':
+        specifier: workspace:*
+        version: link:../../../../sdk/typescript
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+
   examples/notes/xor:
     dependencies:
       '@aikuora/xor':
@@ -246,6 +256,9 @@ importers:
       json-schema-to-typescript:
         specifier: 16.0.0
         version: 16.0.0
+      orval:
+        specifier: 8.53.0
+        version: 8.53.0(prettier@3.10.2)(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -296,6 +309,9 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@aikuora/xor':
+        specifier: workspace:*
+        version: link:../../sdk/typescript
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))

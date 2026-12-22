@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, FromRef, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use protocol::{Error, OidcProvider, OidcProviderRequest, OidcToken, OidcTokenRequest};
@@ -27,7 +27,12 @@ const BODY_LIMIT_BYTES: usize = 16 * 1024;
 /// test's.
 pub type OidcPorts = Oidc<ProviderLinks, VaultSecrets, Box<dyn Clock>>;
 
-pub fn router() -> OpenApiRouter<Arc<OidcPorts>> {
+/// The OIDC routes, in any state that holds the OIDC requests' ports.
+pub fn router<S>() -> OpenApiRouter<S>
+where
+    Arc<OidcPorts>: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
     OpenApiRouter::new()
         .routes(routes!(provider_handler))
         .routes(routes!(token_handler))

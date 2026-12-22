@@ -98,6 +98,7 @@ impl Platform for FakePlatform<'_> {
                 refusal: None,
                 changes: Vec::new(),
                 project_admins: 1,
+                model_providers: Vec::new(),
             })
         })
     }

@@ -42,10 +42,25 @@ const FINISH_RUN: Operation = Operation {
     method: "POST",
     path: "/internal/v1/projects/{project_id}/runs/{run_id}/result",
 };
+const ASK_CALL: Operation = Operation {
+    contract: WORK,
+    method: "POST",
+    path: "/internal/v1/projects/{project_id}/runs/{run_id}/calls",
+};
 const RECORD_CALL: Operation = Operation {
     contract: RECORD,
     method: "POST",
     path: "/internal/v1/records",
+};
+const RECORD_MODEL_CALL: Operation = Operation {
+    contract: RECORD,
+    method: "POST",
+    path: "/internal/v1/model-calls",
+};
+const RECORD_OUTCOME: Operation = Operation {
+    contract: RECORD,
+    method: "POST",
+    path: "/internal/v1/records/{entry_id}/outcome",
 };
 
 /// A well-formed id that names nothing.
@@ -107,6 +122,7 @@ fn notes_call(run: &str) -> Value {
         "request": {
             "project_id": PROJECT,
             "run_id": run,
+            "sequence": 1,
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
@@ -168,6 +184,54 @@ async fn work_and_record_refusals_are_declared() {
     );
     let malformed = Some(notes_call("nope"));
     assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
+    let asked = Some(asked_call(1, "notes.create"));
+    assert_eq!(
+        status(&internal, &ASK_CALL, &[PROJECT, "nope"], asked).await,
+        404
+    );
+    let long = Some(asked_call(1, &"n".repeat(130)));
+    assert_eq!(
+        status(&internal, &ASK_CALL, &[PROJECT, NOTHING], long).await,
+        400
+    );
+}
+
+/// The call of `sequence` to `endpoint` a run asks for.
+fn asked_call(sequence: u32, endpoint: &str) -> Value {
+    json!({"sequence": sequence, "endpoint": endpoint, "body": "{\"text\":\"hello\"}"})
+}
+
+/// An answer of the model that chose the tool `tool`, for the project `project`.
+fn answer_choosing(project: &str, tool: &str) -> Value {
+    json!({"project_id": project, "model_call": {"answered": {
+        "text": "", "choices": [{"id": "toolu_1", "tool": tool, "input": {}}],
+        "replay": {}, "finish": "tool_calls", "usage": {}
+    }}})
+}
+
+#[tokio::test]
+async fn model_call_and_outcome_refusals_are_declared() {
+    let (_, internal) = without_store().await;
+    let call = json!({
+        "project_id": PROJECT, "session_id": NOTHING, "session_step": "t1/a1",
+        "agent": "assistant", "provider": {"name": "anthropic", "kind": "anthropic"},
+        "model": "claude-sonnet-4-5",
+        "fingerprint": {"tools": "a".repeat(64), "instructions": "b".repeat(64), "messages": []}
+    });
+    assert_eq!(
+        status(&internal, &RECORD_MODEL_CALL, &[], Some(call)).await,
+        400
+    );
+    let malformed = Some(answer_choosing(PROJECT, "Add Note"));
+    assert_eq!(
+        status(&internal, &RECORD_OUTCOME, &["1"], malformed).await,
+        400
+    );
+    let elsewhere = Some(answer_choosing("nope", "add_note"));
+    assert_eq!(
+        status(&internal, &RECORD_OUTCOME, &["1"], elsewhere).await,
+        404
+    );
 }
 
 /// A Grant of the notes connector's one endpoint to `tool`, which reads or writes.
@@ -266,6 +330,21 @@ async fn internal_answers_are_declared_in_postgres() {
         status(&internal, &RECORD_CALL, &[], call.clone()).await,
         409
     );
+    let asked = Some(asked_call(1, "notes.create"));
+    let ran = [PROJECT, running.as_str()];
+    let decision = |asked: Option<Value>| {
+        let internal = &internal;
+        async move {
+            let answer = internal
+                .call(&ASK_CALL, &ran, asked.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(answer.status, 200);
+            answer.json::<Value>().unwrap()["decision"].clone()
+        }
+    };
+    assert_eq!(decision(asked.clone()).await, "refused");
     allowed(&database, PROJECT).await;
+    assert_eq!(decision(asked).await, "send");
     assert_eq!(status(&internal, &RECORD_CALL, &[], call).await, 201);
 }

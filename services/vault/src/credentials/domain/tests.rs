@@ -1,4 +1,4 @@
-use protocol::Purpose;
+use protocol::{ProviderKind, Purpose};
 use serde_json::{Value, json};
 
 use super::*;
@@ -96,6 +96,55 @@ fn the_info_names_the_entry_and_the_ticket() {
             r#"{{"format":1,"name":"notes","project":"{PROJECT}","purpose":"connector","ticket":"{TICKET}"}}"#
         )
     );
+}
+
+#[test]
+fn a_model_keys_info_names_its_providers_kind() {
+    let envelope = read(&with("kind", json!("openai"))).unwrap();
+    assert_eq!(envelope.kind, Some(ProviderKind::Openai));
+    let project = ProjectId::parse(PROJECT).unwrap();
+    let entry = Entry::new(Purpose::Model, "main").unwrap();
+    assert_eq!(
+        String::from_utf8(envelope.info(&project, &entry)).unwrap(),
+        format!(
+            r#"{{"format":1,"kind":"openai","name":"main","project":"{PROJECT}","purpose":"model","ticket":"{TICKET}"}}"#
+        )
+    );
+}
+
+#[test]
+fn a_model_key_names_its_kind_and_no_other_credential_names_one() {
+    let model = Entry::new(Purpose::Model, "main").unwrap();
+    let connector = Entry::new(Purpose::Connector, "main").unwrap();
+    let issuer = Entry::new(Purpose::OidcClient, "https://accounts.acme.example").unwrap();
+    let kinded = read(&with("kind", json!("anthropic"))).unwrap();
+    let kindless = read(sealed().to_string().as_bytes()).unwrap();
+    assert_eq!(kinded.bound_to(&model), Ok(()));
+    assert_eq!(kindless.bound_to(&connector), Ok(()));
+    assert_eq!(kindless.bound_to(&issuer), Ok(()));
+    assert_eq!(kindless.bound_to(&model), Err(NotSealed::Invalid("kind")));
+    assert_eq!(kinded.bound_to(&connector), Err(NotSealed::Invalid("kind")));
+    assert_eq!(kinded.bound_to(&issuer), Err(NotSealed::Invalid("kind")));
+    assert_eq!(
+        read(&with("kind", json!("azure"))),
+        Err(NotSealed::NotTheFormat)
+    );
+}
+
+#[test]
+fn a_wanted_model_key_names_its_kind_and_fits_only_a_key_of_that_kind() {
+    let model = || Entry::new(Purpose::Model, "main").unwrap();
+    let connector = || Entry::new(Purpose::Connector, "main").unwrap();
+    assert!(Wanted::new(model(), None).is_none());
+    assert!(Wanted::new(connector(), Some(ProviderKind::Anthropic)).is_none());
+    let anthropic = Wanted::new(model(), Some(ProviderKind::Anthropic)).unwrap();
+    let kinded = |kind: &str| read(&with("kind", json!(kind))).unwrap();
+    assert!(anthropic.fits(&kinded("anthropic")));
+    assert!(!anthropic.fits(&kinded("openai")));
+    assert!(!anthropic.fits(&read(sealed().to_string().as_bytes()).unwrap()));
+    let wanted_connector = Wanted::new(connector(), None).unwrap();
+    assert!(wanted_connector.fits(&read(sealed().to_string().as_bytes()).unwrap()));
+    assert!(!wanted_connector.fits(&kinded("anthropic")));
 }
 
 #[test]

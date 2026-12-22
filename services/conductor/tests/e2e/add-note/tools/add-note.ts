@@ -1,4 +1,4 @@
-// Takes `{"text": ...}`, asks the notes API to create that note through its run's one call, and
+// Takes `{"text": ...}`, asks the notes API to create that note through one call of its run, and
 // returns the API's answer as its output. A failure is thrown as a string, the run's error.
 import { tool } from "@aikuora/xor";
 import { z } from "zod/mini";

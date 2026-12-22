@@ -1,8 +1,9 @@
-//! What running work needs: where work comes from, where a tool runs, and the way out.
+//! What running work needs: where work comes from, where a tool runs, what decides each call it
+//! asks to make, and the way out.
 
 use std::future::Future;
 
-use super::domain::{Answer, Finished, Request, ToolRun, Work};
+use super::domain::{Answer, Asked, Decision, Finished, Request, ToolRun, Work};
 
 /// Why a port could not do its part.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -21,7 +22,18 @@ pub trait WorkSource: Send + Sync {
     ) -> impl Future<Output = Result<(), PortError>> + Send;
 }
 
-/// `egress`, through which a run's one call leaves.
+/// `conductor`'s call route, asked before each call a run makes.
+pub trait CallRoute: Clone + Send + Sync + 'static {
+    /// What `conductor` decided about the call `asked` of the run `run_id`; fails with why it
+    /// could not be asked.
+    fn ask(
+        &self,
+        run_id: &str,
+        asked: &Asked,
+    ) -> impl Future<Output = Result<Decision, String>> + Send;
+}
+
+/// `egress`, through which each call a run may make leaves.
 pub trait Egress: Clone + Send + Sync + 'static {
     fn send(
         &self,
@@ -30,11 +42,19 @@ pub trait Egress: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Answer, String>> + Send;
 }
 
-/// Where a tool runs: a fresh, isolated instance per run, whose only way out is its run's call.
+/// The ways a run's calls go: asked of `conductor`, then sent through `egress`.
+#[derive(Clone)]
+pub struct Exits<C, E> {
+    pub calls: C,
+    pub egress: E,
+}
+
+/// Where a tool runs: a fresh, isolated instance per run, within its limits, whose only way out is
+/// the calls `conductor` lets it make.
 pub trait ToolRuntime: Send + Sync {
-    fn run<E: Egress>(
+    fn run<C: CallRoute, E: Egress>(
         &self,
         work: &Work,
-        egress: E,
+        exits: Exits<C, E>,
     ) -> impl Future<Output = Result<ToolRun, PortError>> + Send;
 }

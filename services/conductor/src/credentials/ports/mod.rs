@@ -1,15 +1,15 @@
 //! What credentials need from outside: where they are kept, `vault`, which keeps their sealed
-//! bytes, deploys' newest version, and the runs and the record a revocation moves.
+//! bytes, deploys' newest version, and the runs and the record an entry or a revocation moves.
 
 use std::future::Future;
 
-use protocol::Sealed;
+use protocol::{ModelProvider, Sealed};
 
 use crate::database::{StoreError, Work};
 use crate::ids::{CredentialId, PersonId, ProjectId, RevocationId, RunId};
 use crate::vault::VaultError;
 
-use super::domain::CredentialState;
+use super::domain::{CredentialState, Holder, Purpose};
 
 /// A credential entered: by whom, when it was, in RFC 3339, and whether it is live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,20 +22,21 @@ pub struct Entered {
     pub at: String,
 }
 
-/// A revoked credential, and whether `vault` deleted it.
+/// A revoked credential: what it was entered for, and whether `vault` deleted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revoked {
-    pub connector: String,
+    pub holder: Holder,
     pub deleted: bool,
 }
 
 pub trait CredentialsStore: Sync {
-    /// A work of `project` that holds `connector`'s calls alone: no call through it is recorded,
-    /// and no other entry or revocation of its credential happens, until the work ends.
+    /// A work of `project` that holds the calls through the credential of `keyed`'s purpose and
+    /// name alone: no call through it is recorded, and no other entry or revocation of it
+    /// happens, until the work ends.
     fn hold(
         &self,
         project: &ProjectId,
-        connector: &str,
+        keyed: (Purpose, &str),
     ) -> impl Future<Output = Result<Work, StoreError>> + Send;
 
     /// Records, as part of `work`, `connector`'s credential live, entered by `person` now, in place
@@ -47,6 +48,17 @@ pub trait CredentialsStore: Sync {
         connector: &str,
     ) -> impl Future<Output = Result<CredentialId, StoreError>> + Send;
 
+    /// Records, as part of `work`, a key of `provider` live, entered by `person` now, in place of
+    /// the live one of its name and kind; a live one of its name and another kind is marked
+    /// revoked by `person` and deleted, since `vault` keeps one key per name and the new one took
+    /// its place there. The new key's id, and the revoked one's, if any.
+    fn enter_model(
+        &self,
+        work: &mut Work,
+        acting: (&ProjectId, &PersonId),
+        provider: &ModelProvider,
+    ) -> impl Future<Output = Result<(CredentialId, Option<CredentialId>), StoreError>> + Send;
+
     /// Where `connector`'s credential stands, read as part of `work`.
     fn state(
         &self,
@@ -54,19 +66,42 @@ pub trait CredentialsStore: Sync {
         connector: &str,
     ) -> impl Future<Output = Result<CredentialState, StoreError>> + Send;
 
+    /// Where `provider`'s key stands for its name and kind, read as part of `work`.
+    fn model_state(
+        &self,
+        work: &mut Work,
+        provider: &ModelProvider,
+    ) -> impl Future<Output = Result<CredentialState, StoreError>> + Send;
+
+    /// Whether a credential of `keyed`'s purpose and name is live, of any kind, read as part of
+    /// `work`.
+    fn live(
+        &self,
+        work: &mut Work,
+        keyed: (Purpose, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// For each connector a credential was entered for, its newest.
     fn entered(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Entered>, StoreError>> + Send;
 
-    /// Marks, as part of `work`, `connector`'s live credential revoked by `person`; its id, if it
-    /// had one.
+    /// The newest key entered for `provider`'s name and kind, if any; `connector` names the
+    /// provider.
+    fn model_key(
+        &self,
+        project: &ProjectId,
+        provider: &ModelProvider,
+    ) -> impl Future<Output = Result<Option<Entered>, StoreError>> + Send;
+
+    /// Marks, as part of `work`, the live credential of `keyed`'s purpose and name revoked by
+    /// `person`; its id, if it had one.
     fn revoke(
         &self,
         work: &mut Work,
         acting: (&ProjectId, &PersonId),
-        connector: &str,
+        keyed: (Purpose, &str),
     ) -> impl Future<Output = Result<Option<CredentialId>, StoreError>> + Send;
 
     /// The revoked credential `credential`, if it is one.
@@ -84,28 +119,33 @@ pub trait CredentialsStore: Sync {
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
-/// `vault`, which keeps each connector's credential sealed.
+/// `vault`, which keeps each credential sealed, by its project, purpose and name.
 pub trait Sealer: Sync {
     fn store(
         &self,
         project: &ProjectId,
-        connector: &str,
+        keyed: (Purpose, &str),
         sealed: &Sealed,
     ) -> impl Future<Output = Result<(), VaultError>> + Send;
 
     fn delete(
         &self,
         project: &ProjectId,
-        connector: &str,
+        keyed: (Purpose, &str),
     ) -> impl Future<Output = Result<(), VaultError>> + Send;
 }
 
-/// The connectors the project's newest version calls.
-pub trait Connectors: Sync {
+/// What the project's newest version declares: the connectors it calls and its model providers.
+pub trait Deployed: Sync {
     fn connectors(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
+
+    fn providers(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<ModelProvider>, StoreError>> + Send;
 }
 
 /// The runs and the record an entry or a revocation moves.
@@ -139,6 +179,15 @@ pub trait Revocations: Sync {
         &self,
         project: &ProjectId,
         connector: &str,
+        revocation: &RevocationId,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether every model call recorded through `provider`'s name and kind before `revocation`
+    /// has its outcome, or was marked uncertain once older than `egress` may still take on it.
+    fn model_settled(
+        &self,
+        project: &ProjectId,
+        provider: &ModelProvider,
         revocation: &RevocationId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }

@@ -169,6 +169,16 @@ impl GovernanceStore for PgGovernance {
         Ok((live, revoked))
     }
 
+    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
+        let kept = select(
+            work.connection(),
+            grants!("WHERE tool = $1 AND effect = 'write'"),
+            &[tool.as_str()],
+        )
+        .await?;
+        Ok(kept.into_iter().map(|kept| kept.grant.endpoint).collect())
+    }
+
     async fn live(&self, project: &ProjectId) -> Result<Vec<Kept>, StoreError> {
         self.select(
             project,
@@ -275,6 +285,24 @@ impl GovernanceStore for PgGovernance {
         .await?;
         transaction.commit().await?;
         ApprovalId::parse(&id).map_err(|error| unknown(&error.0))
+    }
+
+    async fn approval_of_run(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<ApprovalId>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        let id: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM approval WHERE project_id = $1::uuid AND run_id = $2::uuid",
+        )
+        .bind(project.as_str())
+        .bind(run.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        id.map(|id| ApprovalId::parse(&id).map_err(|error| unknown(&error.0)))
+            .transpose()
     }
 
     async fn approval(

@@ -10,13 +10,29 @@ use utoipa::openapi::schema::{
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::{Request, one_of, request_example};
+use crate::{ProviderKind, Request, one_of, request_example};
 
 /// The longest issuer a request for an OIDC client secret may name.
 pub const ISSUER_MAX_CHARS: usize = 255;
+/// The longest name a declared model provider may have.
+pub const PROVIDER_NAME_MAX_CHARS: usize = 64;
 
-/// What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, or a
-/// project's OIDC client secret for a code exchange with one of its providers.
+/// The project every example of a project's own credential names.
+const PROJECT_EXAMPLE: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
+
+/// A model provider a project declares: its name, unique in the project, and the API it speaks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(json!({"name": "anthropic", "kind": "anthropic"})))]
+pub struct ModelProvider {
+    #[schema(min_length = 1, max_length = 64)]
+    pub name: String,
+    pub kind: ProviderKind,
+}
+
+/// What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, a
+/// project's OIDC client secret for a code exchange with one of its providers, or the key of one
+/// of its declared model providers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "purpose", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum CredentialRequest {
@@ -24,6 +40,12 @@ pub enum CredentialRequest {
     Connector { request: Request },
     /// The client secret of the project's provider `issuer`.
     OidcClient { project_id: String, issuer: String },
+    /// The key of the project's model provider `provider.name`, only if it was sealed for
+    /// `provider.kind`.
+    Model {
+        project_id: String,
+        provider: ModelProvider,
+    },
 }
 
 /// One kind of request: an object of `purpose` and the other properties, refusing any other.
@@ -50,29 +72,45 @@ impl PartialSchema for CredentialRequest {
             .schema_type(Type::String)
             .min_length(Some(1))
             .max_length(Some(ISSUER_MAX_CHARS));
-        let project = ObjectBuilder::new()
-            .schema_type(Type::String)
-            .format(Some(SchemaFormat::Custom("uuid".to_owned())));
+        let project = || {
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
+        };
         let oidc_client = variant(
             "oidc-client",
             "The client secret of the project's provider `issuer`.",
         )
-        .property("project_id", project)
+        .property("project_id", project())
         .required("project_id")
         .property("issuer", issuer)
         .required("issuer");
+        let model = variant(
+            "model",
+            "The key of the project's model provider `provider.name`, only if it was sealed for `provider.kind`.",
+        )
+        .property("project_id", project())
+        .required("project_id")
+        .property("provider", Ref::from_schema_name(ModelProvider::name()))
+        .required("provider");
         OneOfBuilder::new()
             .description(Some(
-                "What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, or a project's OIDC client secret for a code exchange with one of its providers.",
+                "What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, a project's OIDC client secret for a code exchange with one of its providers, or the key of one of its declared model providers.",
             ))
             .item(connector)
             .item(oidc_client)
+            .item(model)
             .examples([
                 json!({"purpose": "connector", "request": request_example()}),
                 json!({
                     "purpose": "oidc-client",
-                    "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+                    "project_id": PROJECT_EXAMPLE,
                     "issuer": "https://accounts.acme.example"
+                }),
+                json!({
+                    "purpose": "model",
+                    "project_id": PROJECT_EXAMPLE,
+                    "provider": {"name": "anthropic", "kind": "anthropic"}
                 }),
             ])
             .into()
@@ -82,10 +120,12 @@ impl PartialSchema for CredentialRequest {
 impl ToSchema for CredentialRequest {
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
         schemas.push((Request::name().into_owned(), Request::schema()));
+        schemas.push((ModelProvider::name().into_owned(), ModelProvider::schema()));
+        <ModelProvider as ToSchema>::schemas(schemas);
     }
 }
 
-/// A credential, a connector's or an OIDC client's.
+/// A credential: a connector's, an OIDC client's or a model provider's key.
 // It never derives `Debug`, so it cannot be printed whole.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

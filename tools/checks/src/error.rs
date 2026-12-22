@@ -15,6 +15,8 @@ pub enum CheckError {
     InvalidConfig { path: String, detail: String },
     #[error("the catalog check's database failed: {0}")]
     Database(String),
+    #[error("cannot work out the SDK's next release: {0}")]
+    NextRelease(String),
 }
 
 impl CheckError {

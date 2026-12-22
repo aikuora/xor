@@ -33,7 +33,17 @@ describe("serveWith", () => {
   test("serves the manifest as JSON text", () => {
     const manifest: unknown = JSON.parse(serveWith(example, recording().send).manifest());
     expect(manifest).toHaveProperty("tools", [
-      { name: "add_note", description: "Adds a note.", uses: ["notes.create"] },
+      {
+        name: "add_note",
+        description: "Adds a note.",
+        uses: ["notes.create"],
+        input: {
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: { text: { type: "string" } },
+          required: ["text"],
+        },
+      },
     ]);
   });
 

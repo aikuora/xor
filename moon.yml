@@ -65,8 +65,9 @@ tasks:
     command: 'pnpm exec vp lint --deny-warnings'
     inputs: ['**/*.ts', '**/*.tsx', 'vite.config.ts', 'package.json']
 
-  # The SDK is built first, its types generated from the WIT and the project format so they cannot
-  # drift, and the end-to-end project and every example are checked against what it built; then
+  # The SDK is built first, its types generated from the WIT, the project format and the platform
+  # API so they cannot drift, and the end-to-end project and every example, its apps included, are
+  # checked against what it built; then
   # console, against the platform API's client generated from its contract.
   typecheck:
     script: |
@@ -74,7 +75,7 @@ tasks:
       pnpm exec tsc --noEmit -p tsconfig.json
       pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
       pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
-      for example in examples/*/xor; do pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1; done
+      for example in examples/*/xor examples/*/apps/*; do pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1; done
       pnpm exec tsc --noEmit -p web/console/tsconfig.json
     deps: ['~:console-generate']
     inputs:
@@ -87,15 +88,19 @@ tasks:
       - 'contracts/external/sealed.schema.json'
       - '**/package.json'
 
-  # The SDK's tests, with Vitest through Vite+, on the types generated as `typecheck` makes them.
+  # The SDK's tests, with Vitest through Vite+, on the types and the session client generated as
+  # `typecheck` makes them.
   sdk-test:
     script: |
       pnpm --filter @aikuora/xor --silent run generate
       pnpm exec vp test run --root sdk/typescript
     inputs:
       - 'sdk/typescript/**/*'
+      - '!sdk/typescript/src/generated/**/*'
       - 'contracts/external/tool.wit'
       - 'contracts/external/project.schema.json'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
 
   # console's client of the platform API, generated from the contract once for every task that
@@ -173,12 +178,14 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', 'cli/**/*.rs', '@group(checks)']
 
-  # Every example's own version, and a range of `@aikuora/xor` that a published version satisfies,
-  # so a builder's copy installs; it asks the registry, so it needs the network.
+  # Every example's own version, and a range of `@aikuora/xor` that a published version or the
+  # SDK's next release satisfies, so a builder's copy installs once that release is published. It
+  # asks the registry, so it needs the network, and works the next release out as release-please
+  # will, from git's whole history and tags, so it fails on a shallow clone or one without tags.
   published:
     command: 'target/tools/bin/checks published .'
     deps: ['~:build-checks']
-    inputs: ['examples/*/xor/package.json', '@group(checks)']
+    inputs: ['examples/*/xor/package.json', 'release-please-config.json', '.release-please-manifest.json', '@group(checks)']
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
@@ -186,7 +193,7 @@ tasks:
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
     command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
-    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', 'release-please-config.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
   # `its_documents_are_committed` writes its documents instead of comparing them.
@@ -276,17 +283,19 @@ tasks:
     options:
       cache: false
 
-  # The governed write, a deploy, and a project admin governing a deployed project in console, end
-  # to end, each in Docker under a Compose project of its own: the platform, the notes API and the
-  # add_note tool, built first; the deploy's stack also deploys every example, and console's test
-  # drives Chromium through Dex with console's build. They run one after the other, since each builds
-  # the same tool; the deploy's and console's `xor login` use the system's keychain.
+  # The governed write, a deploy, and a project admin governing a deployed project in console while
+  # an app talks to its agent, end to end, each in Docker under a Compose project of its own: the
+  # platform, the notes API, the test model provider and the add_note tool, built first; the
+  # deploy's stack also deploys every example, and console's test drives Chromium through Dex with
+  # console's build and the session client the SDK builds. They run one after the other, since each
+  # builds the same tool; the deploy's and console's `xor login` use the system's keychain.
   e2e:
     script: |
       set -e
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
       sh tools/cargo.sh nextest run -p conductor -p cli --locked --test-threads 1 -E 'binary(~e2e)'
       sh tools/cargo.sh build -p cli --locked --bin xor
+      pnpm --filter @aikuora/xor --silent run build
       pnpm --filter console --silent run e2e
     deps: ['~:console-build', '~:browsers']
     inputs:

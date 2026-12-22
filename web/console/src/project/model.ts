@@ -1,8 +1,16 @@
 // What the platform API's answers mean for the person: each external system the AI reaches, with
 // what it may do there, what waits for a project admin and where its key stands; what needs the
-// person; and which of the overview's moments the project is in. Pure, so each rule is tested.
-import type { Change, ConnectorCredential, Grant } from "../api/generated/platform.ts";
+// person; which of the overview's moments the project is in; and each key a project admin enters,
+// a connector's or a declared model provider's. Pure, so each rule is tested.
+import type {
+  Change,
+  ConnectorCredential,
+  Grant,
+  ModelProviderKey,
+} from "../api/generated/platform.ts";
+import type { KeyTarget } from "../sealing/info.ts";
 import type { ProjectData } from "./data.ts";
+import { MODEL_KEY_WORDS, credentialWords } from "./words.ts";
 
 /** One endpoint of a system, as the version declares it or as it was approved. */
 export interface Endpoint {
@@ -40,6 +48,24 @@ export interface System {
   waiting: Action[];
   reach: Reach;
 }
+
+/**
+ * A key a project admin enters, replaces and revokes, as its card draws it: a connector's
+ * credential or a declared model provider's key, never a character of the key itself.
+ */
+export interface Keyed {
+  target: KeyTarget;
+  /** The key as a person names it: "API token", "API key". */
+  words: string;
+  state: KeyState;
+  /** The key's id; while revoked, its revocation's, which is followed until it is confirmed. */
+  id: string | null;
+  enteredBy: string | null;
+  enteredAt: string | null;
+}
+
+/** A declared model provider's key, named by the provider's name and kind. */
+export type ModelKeyed = Keyed & { target: Extract<KeyTarget, { purpose: "model" }> };
 
 export type Need =
   | { kind: "review"; version: number; changes: number; systems: string[] }
@@ -228,4 +254,37 @@ export function momentOf(project: ProjectData, needs: Need[]): Moment {
     project.grants.length > 0 || project.versions.some((version) => version.approved_by !== null);
   if (!approvedBefore && needs.length > 0) return "first";
   return needs.length > 0 ? "needs" : "normal";
+}
+
+/** A system's key, as a key of its own. */
+export function systemKey(system: System): Keyed {
+  return {
+    target: { purpose: "connector", name: system.name },
+    words: credentialWords(system.credential),
+    state: system.keyState,
+    id: system.key?.credential_id ?? null,
+    enteredBy: system.key?.entered_by ?? null,
+    enteredAt: system.key?.entered_at ?? null,
+  };
+}
+
+const MODEL_KEY_STATES: Record<ModelProviderKey["key"], KeyState> = {
+  entered: "live",
+  revoked: "revoked",
+  needed: "none",
+};
+
+/**
+ * Each model provider the newest version declares, with its own key: one per declared provider,
+ * so two providers of one kind hold two keys, and a provider may share a connector's name.
+ */
+export function modelKeysOf(project: ProjectData): ModelKeyed[] {
+  return project.models.map((provider) => ({
+    target: { purpose: "model", name: provider.name, kind: provider.kind },
+    words: MODEL_KEY_WORDS,
+    state: MODEL_KEY_STATES[provider.key],
+    id: provider.credential_id,
+    enteredBy: provider.entered_by,
+    enteredAt: provider.entered_at,
+  }));
 }

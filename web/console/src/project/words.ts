@@ -1,5 +1,6 @@
 // The console's own words for what the platform answers in its terms: a provider by its name, an
-// endpoint's effect, where a fact travels, a credential's kind, a moment, a list.
+// endpoint's effect, where a fact travels, a credential's kind, a model provider's kind, a moment,
+// a list.
 
 /** Providers whose issuers a person recognizes by name. */
 const KNOWN_PROVIDERS: Record<string, string> = {
@@ -48,6 +49,29 @@ const CREDENTIALS: Record<string, string> = { bearer: "API token" };
 /** A credential's kind as a person names it: "API token". */
 export function credentialWords(kind: string | null): string {
   return kind === null ? "Key" : (CREDENTIALS[kind] ?? kind);
+}
+
+/** What a model provider's key is called, whatever its kind. */
+export const MODEL_KEY_WORDS = "API key";
+
+const MODEL_KINDS: Record<string, { name: string; api: string }> = {
+  anthropic: { name: "Anthropic", api: "Messages API" },
+  openai: { name: "OpenAI", api: "Responses API" },
+};
+
+/** A model provider's kind as a person names it: "Anthropic". */
+export function kindWords(kind: string): string {
+  return MODEL_KINDS[kind]?.name ?? kind;
+}
+
+/** The API a model provider's kind speaks: "Messages API". */
+export function apiWords(kind: string): string {
+  return MODEL_KINDS[kind]?.api ?? kind;
+}
+
+/** The API a model provider's kind speaks, with whose it is: "Anthropic’s Messages API". */
+export function whoseApiWords(kind: string): string {
+  return `${kindWords(kind)}’s ${apiWords(kind)}`;
 }
 
 /** "a", "a and b", "a, b and c". */

@@ -1,11 +1,11 @@
 //! A call, its answer, the credential that opens it, and striking that credential.
 
-mod forms;
+pub mod forms;
 
 use std::fmt;
 
-/// The request for one exact call, as `conductor` issued it with the run's work; it travels
-/// unchanged.
+/// The request for one exact call of a run, as `conductor` issued it when the run asked for the
+/// call; it travels unchanged.
 pub use protocol::Request;
 
 /// A run's call: its request and the body to send.

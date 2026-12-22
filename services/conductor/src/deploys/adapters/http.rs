@@ -17,7 +17,7 @@ use crate::ids::ProjectId;
 use crate::platform::Platform;
 
 use super::super::application::{DeployError, VersionView, read_version, upload};
-use super::super::domain::{BUNDLE_MAX_BYTES, VersionState};
+use super::super::domain::{BUNDLE_MAX_BYTES, KeyState, ModelProvider, ProviderKind, VersionState};
 use super::wire::ChangeBody;
 
 /// The largest upload read: room for a bundle of the largest size, escaped as JSON text.
@@ -25,6 +25,10 @@ const UPLOAD_LIMIT_BYTES: usize = BUNDLE_MAX_BYTES * 2 + 4096;
 
 pub(super) fn version_states() -> Object {
     one_of(&VersionState::ALL.map(VersionState::as_str))
+}
+
+fn key_states() -> Object {
+    one_of(&[KeyState::Entered, KeyState::Needed].map(KeyState::as_str))
 }
 
 /// A version's bundle: one ES module with every dependency inlined, as the SDK's build writes it.
@@ -45,11 +49,12 @@ pub struct AcceptedBody {
 }
 
 /// A version: whether it builds, runs or was refused and why, the changes it makes that wait for a
-/// project admin, and how many project admins the project has, its invited first one included.
+/// project admin, how many project admins the project has, its invited first one included, and
+/// each model provider it declares, with whether its key is entered for that name and kind.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Version, examples(
-    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "project_admins": 1}),
-    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "project_admins": 1})
+    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "project_admins": 1, "model_providers": [{"name": "anthropic", "kind": "anthropic", "key": "needed"}]}),
+    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "project_admins": 1, "model_providers": []})
 ))]
 pub struct VersionBody {
     #[schema(minimum = 1)]
@@ -60,6 +65,28 @@ pub struct VersionBody {
     pub refusal: Option<String>,
     pub changes: Vec<ChangeBody>,
     pub project_admins: u32,
+    pub model_providers: Vec<ModelProviderBody>,
+}
+
+/// A model provider the version declares. It waits for no approval; a project admin enters its
+/// key in console, and a key entered under its name for another kind counts as `needed`.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ModelProvider, examples(json!({"name": "anthropic", "kind": "anthropic", "key": "needed"})))]
+pub struct ModelProviderBody {
+    pub name: String,
+    pub kind: ProviderKind,
+    #[schema(schema_with = key_states)]
+    pub key: String,
+}
+
+impl From<ModelProvider> for ModelProviderBody {
+    fn from(provider: ModelProvider) -> Self {
+        Self {
+            name: provider.name,
+            kind: provider.kind,
+            key: provider.key.as_str().to_owned(),
+        }
+    }
 }
 
 impl From<VersionView> for VersionBody {
@@ -70,6 +97,11 @@ impl From<VersionView> for VersionBody {
             refusal: view.refusal,
             changes: view.changes.into_iter().map(ChangeBody::from).collect(),
             project_admins: view.project_admins,
+            model_providers: view
+                .model_providers
+                .into_iter()
+                .map(ModelProviderBody::from)
+                .collect(),
         }
     }
 }
@@ -160,8 +192,7 @@ async fn read_handler(
     };
     let secret = bearer(&headers).unwrap_or_default();
     match read_version(
-        &platform.deploys,
-        &platform.tenancy,
+        (&platform.deploys, &platform.tenancy, &platform.credentials),
         &project,
         secret,
         number,
@@ -178,7 +209,7 @@ mod tests {
     use crate::http::contract::round_trips;
 
     use super::super::wire::ChangeBody;
-    use super::{AcceptedBody, NewVersionBody, VersionBody};
+    use super::{AcceptedBody, ModelProviderBody, NewVersionBody, VersionBody};
 
     const DEPLOY: &str = "external/deploy.openapi.json";
 
@@ -188,5 +219,6 @@ mod tests {
         round_trips::<AcceptedBody>(DEPLOY, "VersionAccepted");
         round_trips::<VersionBody>(DEPLOY, "Version");
         round_trips::<ChangeBody>(DEPLOY, "Change");
+        round_trips::<ModelProviderBody>(DEPLOY, "ModelProvider");
     }
 }

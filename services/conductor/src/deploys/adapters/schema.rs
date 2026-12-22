@@ -5,7 +5,7 @@ use super::super::domain::{FORMAT, Manifest};
 
 /// The schema's version, set here and never taken from the crate's; its major is the format a
 /// manifest names.
-const SCHEMA_VERSION: &str = "1.0.0";
+const SCHEMA_VERSION: &str = "1.1.0";
 
 pub fn project_schema() -> String {
     let mut schema = schemars::schema_for!(Manifest);

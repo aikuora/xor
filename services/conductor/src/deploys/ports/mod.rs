@@ -1,5 +1,6 @@
 //! What deploys needs from outside: where versions are kept, tenancy's answer on who may deploy a
-//! project, and governance's answer on what its project admins approved.
+//! project, governance's answer on what its project admins approved, and credentials' answer on
+//! which model providers' keys are entered.
 
 use std::future::Future;
 
@@ -7,14 +8,15 @@ use crate::database::{StoreError, Work};
 use crate::governance::Use;
 use crate::ids::{ProjectId, VersionId};
 
-use super::domain::{Change, VersionState};
+use super::domain::{Change, ProviderKind, VersionState};
 
-/// A version as it is kept.
+/// A version as it is kept, with its manifest once it is active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredVersion {
     pub state: VersionState,
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
+    pub manifest: Option<String>,
 }
 
 /// A version to build: its id and its bundle.
@@ -137,4 +139,15 @@ pub trait Approvals: Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Use>, StoreError>> + Send;
+}
+
+/// Credentials' answer on whether a key is live for a declared model provider, by its name and
+/// kind both.
+pub trait ModelKeys: Sync {
+    fn entered(
+        &self,
+        project: &ProjectId,
+        name: &str,
+        kind: ProviderKind,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }

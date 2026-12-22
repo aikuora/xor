@@ -1,4 +1,5 @@
-//! The platform API's tool calls, and the work API `sandbox` uses.
+//! The platform API's tool calls, and the work API `sandbox` uses: a run handed out, each call it
+//! asks for, and how it ended.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -19,9 +20,9 @@ use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
 
 use super::super::application::{
-    FinishError, finish_run, hand_out_work, read_tool_call, request_tool_call,
+    FinishError, ask_call, finish_run, hand_out_work, read_tool_call, request_tool_call,
 };
-use super::super::domain::{Outcome, RunState, ToolCallView, Work, holds_nul, storable};
+use super::super::domain::{Outcome, Refusal, RunState, ToolCallView, Work, holds_nul, storable};
 use super::super::ports::Finish;
 
 /// The longest output a run may report; `protocol::RunResult` declares the same limit, which a test
@@ -104,6 +105,7 @@ pub fn platform_router() -> OpenApiRouter<Platform> {
 pub fn internal_router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(work_handler))
+        .routes(routes!(call_handler))
         .routes(routes!(result_handler))
 }
 
@@ -213,19 +215,71 @@ async fn work_handler(State(platform): State<Platform>, Path(project): Path<Stri
         return error(StatusCode::NOT_FOUND, "no such project");
     };
     match hand_out_work(&platform.runs, &project).await {
-        Ok(Some(work)) => Json(work_body(&project, work)).into_response(),
+        Ok(Some(work)) => Json(work_body(work)).into_response(),
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(_) => internal(),
     }
 }
 
-fn work_body(project: &ProjectId, work: Work) -> protocol::Work {
+fn work_body(work: Work) -> protocol::Work {
     protocol::Work {
-        request: request(project, &work.run, &work.endpoint),
         run_id: work.run.to_string(),
         tool: work.tool.as_str().to_owned(),
         input: work.input,
     }
+}
+
+/// Decides a call a running run asks for: `send` with its request only for the run's next call,
+/// up to 16, to an endpoint its tool uses with a Grant that applies and a live credential, and at
+/// most one call to an endpoint whose Grant approved it as a write; `refused` with why otherwise.
+/// Only a refusal a revocation caused is recorded, naming the run and the revocation, once; the
+/// record checks the request again before it leaves.
+#[utoipa::path(
+    post,
+    path = "/internal/v1/projects/{project_id}/runs/{run_id}/calls",
+    operation_id = "askCall",
+    params(
+        ("project_id" = String, Path, format = "uuid"),
+        ("run_id" = String, Path, format = "uuid"),
+    ),
+    request_body = protocol::AskedCall,
+    responses(
+        (status = 200, description = "Decided: the request to carry to egress, or why the call may not leave.", body = protocol::CallDecision),
+        (status = 400, description = "The asked call is over its limits.", body = protocol::Error),
+        (status = 404, description = "The project id or the run id is not a UUID.", body = protocol::Error),
+    ),
+)]
+async fn call_handler(
+    State(platform): State<Platform>,
+    Path((project, run)): Path<(String, String)>,
+    Json(asked): Json<protocol::AskedCall>,
+) -> Response {
+    let (Ok(project), Ok(run)) = (ProjectId::parse(&project), RunId::parse(&run)) else {
+        return error(StatusCode::NOT_FOUND, "no such run");
+    };
+    let within = asked.endpoint.chars().count() <= protocol::CALL_ENDPOINT_MAX_CHARS
+        && asked.body.chars().count() <= protocol::CALL_BODY_MAX_CHARS;
+    if !within {
+        return error(StatusCode::BAD_REQUEST, "the call is over its limits");
+    }
+    let decided = ask_call(
+        (&platform.runs, &platform),
+        (&project, &run),
+        (asked.sequence, &asked.endpoint),
+    )
+    .await;
+    match decided {
+        Ok(Ok(endpoint)) => {
+            let request = request((&project, &run), &endpoint, asked.sequence);
+            Json(protocol::CallDecision::send(request)).into_response()
+        }
+        Ok(Err(refusal)) => Json(refused(refusal)).into_response(),
+        Err(_) => internal(),
+    }
+}
+
+fn refused(refusal: Refusal) -> protocol::CallDecision {
+    protocol::CallDecision::refused(refusal.as_str())
 }
 
 /// Stores a running run's result.
@@ -263,7 +317,8 @@ async fn result_handler(
         output: &output,
         startup_micros: body.startup_micros,
     };
-    match finish_run(&platform.runs, &platform.record, &project, &run, finish).await {
+    let stores = (&platform.runs, platform.sessions.as_ref());
+    match finish_run(stores, &platform.record, &project, &run, finish).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(FinishError::NotRunning) => not_running(),
         Err(FinishError::Store(_)) => internal(),
