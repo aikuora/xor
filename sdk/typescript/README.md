@@ -98,9 +98,10 @@ does not type-check. **project** lists the tools and the agents; a connector is 
 listed tool uses it, a model when a listed agent runs on it, and a provider when such a model runs
 on it. The manifest writes each tool's input as JSON Schema (Draft 2020-12), with `toJSONSchema`
 from `zod/mini`, as the model writes it, so a field with a default may be left out; it refuses two
-different declarations of a tool, connector, provider, model or agent with one name, and an agent
-offering a tool the project does not list. The platform checks every name, count, size and
-reference again when it keeps the version. Nothing a project declares is read when its module
+different declarations of a tool or a connector with one name. Two providers, models or agents with
+one name, and an agent offering a tool the project does not list, are written as they are, since a
+component's manifest cannot fail with a reason: the platform refuses that version, naming them. The
+platform checks every name, count, size and reference again when it keeps the version. Nothing a project declares is read when its module
 loads: the manifest is written, and a declaration's fields are read, only when the platform asks,
 so the same code always yields the same manifest.
 
@@ -152,7 +153,8 @@ interface, `contracts/external/tool.wit`, and reads the platform API's session r
 
 `moon run repo:sdk-test` runs Vitest on the manifest (the project format's own example), agents
 (models and providers found once through them, tools' inputs as JSON Schema, two declarations with
-one name, an agent offering a tool the project does not list), dispatch (input checks, endpoints a
+one name, written for the platform to refuse or refused, an agent offering a tool the project does
+not list), dispatch (input checks, endpoints a
 tool does not list, a call's failure), the environment check, a real build of the fixture projects
 in `test/fixtures`, and the session client against a stand-in platform (opening, a message sent
 again with its id, pieces then the whole answer, a reconnection after `Last-Event-ID` with no event

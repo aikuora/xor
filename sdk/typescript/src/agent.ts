@@ -7,7 +7,6 @@ import type {
   Provider as ProviderManifest,
 } from "./generated/project.ts";
 import type { Model } from "./model.ts";
-import { once } from "./names.ts";
 import type { Provider } from "./provider.ts";
 import type { Tool } from "./tool.ts";
 
@@ -58,41 +57,35 @@ export interface Agents {
 }
 
 /**
- * The manifest's agents, its models found through them and its providers found through those,
- * refusing two different declarations with one name and a tool the project does not list.
+ * The manifest's agents, its models found through them and its providers found through those, each
+ * declaration once however many refer to it. Two declarations with one name, and a tool the project
+ * does not list, are written as they are, since a component's manifest cannot fail with a reason:
+ * the platform refuses the version, naming them. A tool offered in place of a listed one of its
+ * name is refused here, since the manifest names tools only and could not show the two apart.
  */
 export function agentsManifest(
   declared: readonly Agent[],
   listed: ReadonlyMap<string, Tool>,
 ): Agents {
-  const names = new Set<string>();
-  const models = new Map<string, Model>();
-  const providers = new Map<string, Provider>();
+  const models: Model[] = [];
+  const providers: Provider[] = [];
   const agents = declared.map((each) => {
-    const name = each.name;
-    if (names.has(name)) {
-      throw `two agents are named ${name}`;
-    }
-    names.add(name);
     const used = each.model;
-    once(models, "models", used);
-    once(providers, "providers", used.provider);
+    if (!models.includes(used)) models.push(used);
+    if (!providers.includes(used.provider)) providers.push(used.provider);
     const tools = each.tools.map((offered) => {
       const known = listed.get(offered.name);
-      if (known === undefined) {
-        throw `the agent ${name} offers the tool ${offered.name}, which the project does not list`;
-      }
-      if (known !== offered) {
+      if (known !== undefined && known !== offered) {
         throw `two tools are named ${offered.name}`;
       }
       return offered.name;
     });
-    const manifest = { name, description: each.description, instructions: each.instructions };
-    return { ...manifest, model: used.name, tools };
+    const manifest = { name: each.name, description: each.description };
+    return { ...manifest, instructions: each.instructions, model: used.name, tools };
   });
   return {
-    providers: [...providers.values()].map((each) => ({ name: each.name, kind: each.kind })),
-    models: [...models.values()].map(modelManifest),
+    providers: providers.map((each) => ({ name: each.name, kind: each.kind })),
+    models: models.map(modelManifest),
     agents,
   };
 }

@@ -75,28 +75,25 @@ describe("manifestOf with agents", () => {
     expect(manifest).toMatchObject({ providers: [], models: [], agents: [] });
   });
 
-  test("refuses two providers, models or agents with one name", () => {
+  test("writes two providers, models or agents with one name, for the platform to refuse", () => {
+    const names = (agents: Parameters<typeof project>[0]["agents"]) => {
+      const written = manifestOf(project({ tools: [addNote], agents }));
+      const named = (list: readonly { name: string }[] = []) => list.map((each) => each.name);
+      return [named(written.providers), named(written.models), named(written.agents)];
+    };
     const impostor = provider({ name: "anthropic", kind: "openai" });
     const elsewhere = model({ name: "elsewhere", provider: impostor, id: "gpt-5" });
-    const twoProviders = [assistant, agentOn("second", elsewhere)];
-    expect(() => manifestOf(project({ tools: [addNote], agents: twoProviders }))).toThrow(
-      "two providers are named anthropic",
-    );
+    expect(names([assistant, agentOn("second", elsewhere)])[0]).toEqual(["anthropic", "anthropic"]);
     const again = model({ name: "standard", provider: anthropic, id: "claude-opus-4-1" });
-    const twoModels = [assistant, agentOn("second", again)];
-    expect(() => manifestOf(project({ tools: [addNote], agents: twoModels }))).toThrow(
-      "two models are named standard",
-    );
-    expect(() => manifestOf(project({ tools: [addNote], agents: [assistant, assistant] }))).toThrow(
-      "two agents are named assistant",
-    );
+    expect(names([assistant, agentOn("second", again)])[1]).toEqual(["standard", "standard"]);
+    expect(names([assistant, assistant])[2]).toEqual(["assistant", "assistant"]);
   });
 
-  test("refuses an agent offering a tool the project does not list, or another of its name", () => {
+  test("writes a tool the project does not list, and refuses another of a listed one's name", () => {
     const offering = agent({ ...assistantFields("lister"), model: standard, tools: [listNotes] });
-    expect(() => manifestOf(project({ tools: [addNote], agents: [offering] }))).toThrow(
-      "the agent lister offers the tool list_notes, which the project does not list",
-    );
+    const written = manifestOf(project({ tools: [addNote], agents: [offering] }));
+    expect(written.agents?.[0]?.tools).toEqual(["list_notes"]);
+    expect(written.tools.map((each) => each.name)).toEqual(["add_note"]);
     const impostor = tool({ ...listNotes, name: "add_note", run: () => null });
     const fooled = agent({ ...assistantFields("fooled"), model: standard, tools: [impostor] });
     expect(() => manifestOf(project({ tools: [addNote], agents: [fooled] }))).toThrow(
