@@ -33,6 +33,8 @@ struct FakeRecords {
     posted: Arc<Notify>,
     /// How many of the next outcomes find `conductor` away, as while it restarts.
     away: Arc<Mutex<usize>>,
+    /// Whether `conductor` refuses the next outcome, as one it has already.
+    has_it: Arc<Mutex<bool>>,
 }
 
 impl Records for FakeRecords {
@@ -51,6 +53,9 @@ impl Records for FakeRecords {
         outcome: &Outcome,
     ) -> impl Future<Output = Result<(), PortError>> {
         self.log.push(format!("outcome {entry}"));
+        if std::mem::take(&mut *self.has_it.lock().unwrap()) {
+            return ready(Err(PortError::Refused("409".to_owned())));
+        }
         let mut away = self.away.lock().unwrap();
         if *away > 0 {
             *away -= 1;
@@ -122,6 +127,7 @@ struct Setup {
     outcomes: Arc<Mutex<Vec<Outcome>>>,
     posted: Arc<Notify>,
     away: Arc<Mutex<usize>>,
+    has_it: Arc<Mutex<bool>>,
     call: CallModel<FakeRecords, FakeKeys, FakeProviders>,
 }
 
@@ -130,6 +136,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let posted = Arc::new(Notify::new());
     let away = Arc::new(Mutex::new(0));
+    let has_it = Arc::new(Mutex::new(false));
     let call = CallModel::new(Ports {
         records: FakeRecords {
             log: log.clone(),
@@ -137,6 +144,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
             outcomes: Arc::clone(&outcomes),
             posted: Arc::clone(&posted),
             away: Arc::clone(&away),
+            has_it: Arc::clone(&has_it),
         },
         keys: FakeKeys {
             log: log.clone(),
@@ -154,6 +162,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
         outcomes,
         posted,
         away,
+        has_it,
         call,
     }
 }
@@ -255,7 +264,26 @@ async fn an_outcome_conductor_stays_away_for_is_given_up_at_the_calls_limit_and_
         lines.last(),
         Some(&ModelLine::End(Recorded { entry_id: 42 }))
     );
+    let posts = setup.log.events();
+    assert!(posts.iter().filter(|event| *event == "outcome 42").count() >= 2);
     assert!(setup.outcomes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_outcome_conductor_refuses_is_not_posted_again_and_the_end_line_is_told() {
+    let said = vec![Said::Text("Hello.".to_owned())];
+    let setup = setup(false, true, (said, Ok(ended())));
+    *setup.has_it.lock().unwrap() = true;
+    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    assert_eq!(
+        lines.last(),
+        Some(&ModelLine::End(Recorded { entry_id: 42 }))
+    );
+    let posts = setup.log.events();
+    assert_eq!(
+        posts.iter().filter(|event| *event == "outcome 42").count(),
+        1
+    );
 }
 
 #[tokio::test]

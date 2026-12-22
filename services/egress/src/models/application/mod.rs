@@ -159,8 +159,10 @@ async fn answer<R: Records, K: Keys, P: Providers>(
 }
 
 /// Posts `outcome`, and again while `conductor` cannot be reached, until `until`, the call's
-/// limit. An outcome still not recorded is marked uncertain by `conductor` once the call is older
-/// than its own limit, which is longer, so the last line is told either way.
+/// limit from when its answer started. An outcome still not recorded is marked uncertain by
+/// `conductor` once the call is older than its own limit, which is longer, so the last line is
+/// told either way. A refusal is not posted again: the call has its outcome already, is uncertain
+/// or is not `conductor`'s, and posting it again changes none of those.
 async fn post(records: &impl Records, entry: i64, outcome: &Outcome, until: Instant) {
     let mut wait = FIRST_WAIT;
     while let Err(PortError::Unavailable(_)) = records.outcome(entry, outcome).await {

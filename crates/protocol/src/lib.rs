@@ -203,6 +203,15 @@ mod tests {
     use super::*;
 
     /// `T` reads every example its own schema declares and writes it back unchanged.
+    #[test]
+    fn the_work_contract_names_the_output_of_a_run_too_large_to_report() {
+        let schema = serde_json::to_value(RunResult::schema()).unwrap();
+        let description = schema["properties"]["output"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains(OUTPUT_TOO_LARGE));
+    }
+
     fn declares_its_examples<T: PartialSchema + DeserializeOwned + Serialize>() {
         let schema = serde_json::to_value(T::schema()).unwrap();
         let examples = schema["examples"].as_array().unwrap();
