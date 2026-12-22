@@ -7,7 +7,7 @@
     "start": "node index.ts"
   },
   "dependencies": {
-    "@aikuora/xor": "^0.1.0"
+    "@aikuora/xor": "^0.2.0"
   },
   "devDependencies": {
     "@types/node": "26.6.12"

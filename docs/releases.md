@@ -40,8 +40,39 @@ raises the minor (`bump-minor-pre-major`); `refactor`, `docs`, `test`, `build`, 
 raise nothing. The changelog lists them under Features, Bug Fixes, Performance and Reverts.
 
 `release-please-config.json` holds these settings, and `.release-please-manifest.json` the last
-released version. It starts at `0.0.0` with `initial-version` set to `0.1.0`: release-please would
-read any other version that has no tag as an earlier release, and propose the version after it.
+released version, `0.1.0` for the SDK; before the first release it held `0.0.0`, with
+`initial-version` set to `0.1.0`, since release-please reads any other version that has no tag as
+an earlier release, and proposes the version after it.
+
+## Examples written for the next release
+
+An example in `examples/` names the range of `@aikuora/xor` it is written for, and
+`moon run repo:published` accepts a range that a published version or the SDK's next release
+satisfies (a caret range `^X.Y.Z` or an exact version; a range of any other form only by the
+registry). It works that version out from git as release-please will:
+
+- It starts from the version `.release-please-manifest.json` holds for `sdk/typescript`, the
+  package whose `package-name` is `@aikuora/xor` in `release-please-config.json`, and its tag
+  `sdk-typescript-v<version>`, which must be reachable from the commit judged.
+- It reads the commits after that tag that change a file under `sdk/typescript/`, merge commits
+  left out, as release-please's `node` release type reads them: a conventional commit's type, and
+  a breaking change by `!` or by a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer. A message in
+  any other form counts for nothing.
+- It applies the rules of [Versions and the changelog](#versions-and-the-changelog), read from
+  `release-please-config.json`: its `changelog-sections`, `bump-minor-pre-major` and
+  `bump-patch-for-minor-pre-major`, a package's own setting before the top-level one. From 1.0, a
+  breaking change raises the major and `feat` the minor. Without a commit of a type the changelog
+  shows or a breaking change, there is no next release.
+- When the manifest's version has no tag yet, as in the release pull request, or its tag is on the
+  commit judged, as in the `release` run that tag starts, that version is the next release.
+
+The check needs git's whole history and the SDK's tags; `pull-request.yml` and `release.yml` check
+out with `fetch-depth: 0`, which fetches both. On a shallow clone, with no reachable tag of the SDK
+or without git, it judges nothing and fails, saying why, as when the registry cannot be reached.
+
+So an example can ask for what the SDK has on `main` but has not published: from the merge of such
+a change until a maintainer merges the release pull request and the `release` workflow publishes
+that version, a fresh copy of the example cannot install.
 
 ## What GitHub and npm hold
 

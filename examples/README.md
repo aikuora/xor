@@ -23,9 +23,14 @@ pinned pnpm 12.
 
 An example is never tagged, released or published. Its `xor/package.json` carries its own `version`,
 raised when the example gains or loses something, and names the range of `@aikuora/xor` it is
-written for, `^0.1.0`, which a published version must satisfy so a copy installs as it is. In this
-repository, `pnpm-workspace.yaml` overrides `@aikuora/xor` with `workspace:*`, so each example
-builds with the SDK of the same commit while its `package.json` keeps its range; so does each app.
+written for, as each of its apps does: `^0.2.0` in `notes` and `^0.1.0` in `starter`. A published
+version or the SDK's next release must satisfy it, so a copy installs as it is: an example that
+uses what the SDK has on `main` but has not published asks for that next release, and a fresh copy
+of it cannot install until that release is published
+([how it is worked out](../docs/releases.md#examples-written-for-the-next-release)).
+In this repository, `pnpm-workspace.yaml` overrides `@aikuora/xor` with `workspace:*`, so each
+example builds with the SDK of the same commit while its `package.json` keeps its range; so does
+each app.
 
 To try an example with an SDK not published yet, this repository's own, a builder uses the same
 kind of override in their own repository, pointing to this repository's SDK after `pnpm --filter
@@ -49,4 +54,5 @@ Each example writes the project format, `contracts/external/project.schema.json`
 `moon run repo:typecheck` checks every example and its apps against the SDK of the same commit,
 `moon run repo:e2e` deploys each one, as a project of its own, on the local stack
 (`cli/tests/e2e_deploy.rs`), and `moon run repo:published` fails on an example without a version of
-its own or whose range of `@aikuora/xor` no published version satisfies.
+its own or whose range of `@aikuora/xor` neither a published version nor the SDK's next release
+satisfies.

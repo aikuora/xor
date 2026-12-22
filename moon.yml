@@ -178,12 +178,14 @@ tasks:
     deps: ['~:build-checks']
     inputs: ['services/**/*.rs', 'cli/**/*.rs', '@group(checks)']
 
-  # Every example's own version, and a range of `@aikuora/xor` that a published version satisfies,
-  # so a builder's copy installs; it asks the registry, so it needs the network.
+  # Every example's own version, and a range of `@aikuora/xor` that a published version or the
+  # SDK's next release satisfies, so a builder's copy installs once that release is published. It
+  # asks the registry, so it needs the network, and works the next release out as release-please
+  # will, from git's whole history and tags, so it fails on a shallow clone or one without tags.
   published:
     command: 'target/tools/bin/checks published .'
     deps: ['~:build-checks']
-    inputs: ['examples/*/xor/package.json', '@group(checks)']
+    inputs: ['examples/*/xor/package.json', 'release-please-config.json', '.release-please-manifest.json', '@group(checks)']
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
@@ -191,7 +193,7 @@ tasks:
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
     command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
-    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', '.prototools']
+    inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', 'release-please-config.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
   # `its_documents_are_committed` writes its documents instead of comparing them.

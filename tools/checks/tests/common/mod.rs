@@ -62,7 +62,17 @@ impl fmt::Display for Expected {
 }
 
 pub fn assert_passes(check: &str, case: &str) -> Result<()> {
-    let run = run_check(check, case)?;
+    assert_passes_after(check, case, |_| Ok(()))
+}
+
+/// As [`assert_passes`], once `prepare` has changed the fixture's copy, such as by giving it a git
+/// history, which a fixture cannot hold.
+pub fn assert_passes_after(
+    check: &str,
+    case: &str,
+    prepare: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let run = run_after(check, case, prepare)?;
     ensure!(
         run.exit_code == Some(EXIT_PASSED) && run.violations.is_empty(),
         "`checks {check}` must pass on fixture `{case}`\n{run}"
@@ -71,7 +81,17 @@ pub fn assert_passes(check: &str, case: &str) -> Result<()> {
 }
 
 pub fn assert_fails(check: &str, case: &str, expected: &Expected) -> Result<()> {
-    let run = run_check(check, case)?;
+    assert_fails_after(check, case, expected, |_| Ok(()))
+}
+
+/// As [`assert_fails`], once `prepare` has changed the fixture's copy.
+pub fn assert_fails_after(
+    check: &str,
+    case: &str,
+    expected: &Expected,
+    prepare: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let run = run_after(check, case, prepare)?;
     ensure!(
         run.exit_code == Some(EXIT_VIOLATIONS),
         "`checks {check}` must exit {EXIT_VIOLATIONS} on fixture `{case}`\n{run}"
@@ -107,10 +127,10 @@ fn parse_violation(text: &str) -> Option<Violation> {
     })
 }
 
-struct CheckRun {
-    exit_code: Option<i32>,
+pub struct CheckRun {
+    pub exit_code: Option<i32>,
     stdout: String,
-    stderr: String,
+    pub stderr: String,
     violations: Vec<Violation>,
 }
 
@@ -137,8 +157,14 @@ impl fmt::Display for CheckRun {
     }
 }
 
-fn run_check(check: &str, case: &str) -> Result<CheckRun> {
+/// Runs `checks <check>` on a copy of the fixture `case`, once `prepare` has changed the copy.
+pub fn run_after(
+    check: &str,
+    case: &str,
+    prepare: impl FnOnce(&Path) -> Result<()>,
+) -> Result<CheckRun> {
     let copy = FixtureCopy::create(check, case)?;
+    prepare(&copy.root).with_context(|| format!("preparing fixture `{case}`"))?;
     let mut command = Command::new(env!("CARGO_BIN_EXE_checks"));
     // Started from outside the fixture, since the binary must judge `<root>` from anywhere.
     command
@@ -167,7 +193,7 @@ fn path_with_first(folder: &Path) -> Result<OsString> {
     std::env::join_paths(folders).context("putting the stand-ins on the PATH")
 }
 
-fn repository_root() -> PathBuf {
+pub fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
