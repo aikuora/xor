@@ -3,7 +3,7 @@
 //! cannot run, a failed run or an output over 64 KiB each reach the model as an error and nothing
 //! else runs.
 
-use protocol::{Returned, ToolError, ToolFailed, ToolResult};
+use protocol::{OUTPUT_TOO_LARGE, Returned, ToolError, ToolFailed, ToolResult};
 use serde_json::{Value, json};
 
 use crate::runs::holds_nul;
@@ -47,12 +47,12 @@ impl Ran {
     }
 
     /// What a run that ended gives: its output, read as JSON when it is one, or, when it failed,
-    /// the tool's error with that output; an output over 64 KiB reaches the model only as its
-    /// size.
+    /// the tool's error with that output; an output over 64 KiB, or one `sandbox` already found
+    /// too large to report, reaches the model only as `output_too_large` and the limit.
     pub fn ended(succeeded: bool, output: Option<&str>) -> Self {
         let output = output.unwrap_or_default();
-        if output.len() > RESULT_MAX_BYTES {
-            return failed("output_too_large", json!({"size": output.len()}));
+        if output.len() > RESULT_MAX_BYTES || (!succeeded && output == OUTPUT_TOO_LARGE) {
+            return failed("output_too_large", json!({"limit": RESULT_MAX_BYTES}));
         }
         let value =
             serde_json::from_str(output).unwrap_or_else(|_| Value::String(output.to_owned()));
@@ -131,7 +131,16 @@ mod tests {
             panic!("an output over the limit reached the model");
         };
         assert_eq!(error.code, "output_too_large");
-        assert_eq!(error.parameters["size"], RESULT_MAX_BYTES + 1);
+        assert_eq!(error.parameters["limit"], RESULT_MAX_BYTES);
+    }
+
+    #[test]
+    fn a_run_sandbox_found_too_large_to_report_reaches_the_model_as_output_too_large() {
+        let Ran::Failed(error) = Ran::ended(false, Some(OUTPUT_TOO_LARGE)) else {
+            panic!("a run too large to report reached the model as its output");
+        };
+        assert_eq!(error.code, "output_too_large");
+        assert_eq!(error.parameters["limit"], RESULT_MAX_BYTES);
     }
 
     #[test]

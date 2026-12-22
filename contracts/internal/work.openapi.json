@@ -575,6 +575,7 @@
           },
           "output": {
             "type": "string",
+            "description": "The tool's output, or why its run failed; a tool that returned more is reported `failed`\nwith `the tool's output is too large`.",
             "maxLength": 65536
           },
           "startup_micros": {

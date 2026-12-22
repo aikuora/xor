@@ -119,7 +119,7 @@ impl From<ToolRun> for Finished {
     fn from(run: ToolRun) -> Self {
         let (succeeded, output) = match run.result {
             Ok(output) if output.chars().count() > OUTPUT_MAX_CHARS => {
-                (false, "the tool's output is too large".to_owned())
+                (false, protocol::OUTPUT_TOO_LARGE.to_owned())
             }
             Ok(output) => (true, output),
             Err(failure) => (false, failure.chars().take(OUTPUT_MAX_CHARS).collect()),

@@ -328,8 +328,8 @@ public interface; the `layers` check keeps it so.
   session step. The tools one answer chooses run one after another, each as the session step
   `t<turn>/a<answer>/c<choice>`, through governance's Grant and approval as any tool call, since
   only a person answers an approval through the platform API; one the turn does not offer, with
-  an input that cannot run, or with no Grant gives the model an error, and an output over 64 KiB
-  gives it `output_too_large`. A turn whose tool call waits for its run lets go of itself and holds
+  an input that cannot run, or with no Grant gives the model an error, and an output over 64 KiB,
+  or a run `sandbox` reports failed as too large to report, gives it `output_too_large`. A turn whose tool call waits for its run lets go of itself and holds
   nothing; the run's end queues it. A turn has at most 16 answers, 16 tool calls per answer, and 15
   minutes not counting its waits for runs. Each kept event is told with `NOTIFY` on
   `xor_session_events`, naming the project, session and sequence. A session's stream, as

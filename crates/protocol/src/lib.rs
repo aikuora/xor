@@ -161,6 +161,10 @@ pub struct Work {
     pub input: Value,
 }
 
+/// The output of a run whose tool returned more than `RunResult`'s `output` may hold: the run is
+/// reported `failed` with it, and a turn gives its model `output_too_large`.
+pub const OUTPUT_TOO_LARGE: &str = "the tool's output is too large";
+
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +175,8 @@ pub struct Work {
 pub struct RunResult {
     #[schema(schema_with = outcomes)]
     pub outcome: String,
+    /// The tool's output, or why its run failed; a tool that returned more is reported `failed`
+    /// with `the tool's output is too large`.
     #[schema(max_length = 65536)]
     pub output: String,
     pub startup_micros: u64,

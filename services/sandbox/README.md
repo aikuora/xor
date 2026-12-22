@@ -99,8 +99,9 @@ memory of its component together, kept by the store's limiter, a growth past it 
 that computes yields to the others at each tick, so one stopped at a limit, or trapping, never
 stops or slows the runs beside it. A run stopped at either limit fails with that limit as its
 reason; the limits are injected, so the tests use a fraction of a second. A tool that cannot be
-loaded, traps, or returns more than 65,536 characters fails its run, and its result is reported to
-`conductor`; if that report fails, the run stays `running` and the error is dropped, since no unit
+loaded, traps, or returns more than 65,536 characters fails its run, the last with the output
+`the tool's output is too large`, which a turn gives its model as `output_too_large`, and its
+result is reported to `conductor`; if that report fails, the run stays `running` and the error is dropped, since no unit
 emits telemetry yet. `startup_micros` measures from asking for the tool to entering its export:
 loading the component the first time, from its kept file or by compiling it, or taking it from the
 cache after, and instantiating it.
