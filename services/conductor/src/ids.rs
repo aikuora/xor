@@ -50,6 +50,10 @@ identifier!(
     RunId
 );
 identifier!(
+    /// One call a run asks for, saved the first time it asks: a step of the run.
+    StepId
+);
+identifier!(
     /// One request for approval of an exact effect.
     ApprovalId
 );

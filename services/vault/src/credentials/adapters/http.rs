@@ -22,8 +22,9 @@ use super::super::application::{StoreRefusal, delete_sealed, open_credential, st
 use super::super::domain::{Entry, NotSealed, Wanted};
 use super::super::ports::Stored;
 
-/// The largest request to open a credential vault reads.
-const REQUEST_LIMIT_BYTES: usize = 16 * 1024;
+/// The largest request to open a credential vault reads: a call's request, its facts among it,
+/// which is never larger than the call.
+const REQUEST_LIMIT_BYTES: usize = protocol::CALL_MAX_BYTES;
 
 pub fn router() -> OpenApiRouter<Vault> {
     let sealed = OpenApiRouter::new()
@@ -191,7 +192,7 @@ fn requested(request: &CredentialRequest) -> Option<(ProjectId, Wanted)> {
         (status = 401, description = "No known service key.", body = Error),
         (status = 403, description = "The service key is not egress's.", body = Error),
         (status = 404, description = "The entry has no credential, or a model key sealed for another kind.", body = Error),
-        (status = 413, description = "Over 16 KiB.", body = Error),
+        (status = 413, description = "Over 272 KiB.", body = Error),
         (status = 500, description = "The key service or the database failed.", body = Error),
     ),
 )]

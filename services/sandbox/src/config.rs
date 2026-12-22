@@ -31,8 +31,9 @@ pub struct Config {
     pub conductor_url: String,
     /// `egress`, where a run's call goes.
     pub egress_url: String,
-    /// The folder of projects' components, each `<project>.wasm`.
-    pub tools: PathBuf,
+    /// The folder of components placed for projects with no version, each `<project>.wasm`, when
+    /// one is set: only the walking skeleton's fixture runs from it.
+    pub tools: Option<PathBuf>,
     /// The folder where each project's compiled component is kept, in a folder of its own.
     pub compiled: PathBuf,
     /// How long to wait before asking again when there is no work.
@@ -57,7 +58,7 @@ impl Config {
             wit: existing(settings, WIT, Kind::File)?,
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
-            tools: existing(settings, TOOLS, Kind::Folder)?,
+            tools: tools(settings)?,
             compiled: compiled(settings)?,
             poll: poll(settings)?,
             parallelism: parallelism(settings)?,
@@ -125,11 +126,24 @@ fn existing(
         .ok_or_else(|| invalid(name, expected))
 }
 
-/// The compiled folder, which every start empties, so it may neither be the tools folder nor hold
-/// it or lie inside it: a start would delete the projects' components.
+/// The folder of placed components, when the setting is set, which must then be a folder that
+/// exists.
+fn tools(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Option<PathBuf>, SettingError> {
+    settings
+        .optional(TOOLS)
+        .map(|_| existing(settings, TOOLS, Kind::Folder))
+        .transpose()
+}
+
+/// The compiled folder, which every start empties, so it may neither be the tools folder, when one
+/// is set, nor hold it or lie inside it: a start would delete the placed components.
 fn compiled(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<PathBuf, SettingError> {
     let compiled = existing(settings, COMPILED, Kind::Folder)?;
-    let tools = existing(settings, TOOLS, Kind::Folder)?;
+    let Some(tools) = tools(settings)? else {
+        return Ok(compiled);
+    };
     let (Ok(inner), Ok(outer)) = (compiled.canonicalize(), tools.canonicalize()) else {
         return Err(invalid(COMPILED, "a folder that exists"));
     };
@@ -182,6 +196,14 @@ mod tests {
         assert_eq!(config.poll, Duration::from_millis(250));
     }
 
+    #[test]
+    fn without_a_tools_folder_no_component_is_placed() {
+        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/compiler");
+        assert_eq!(read(&[], None).unwrap().tools, Some(PathBuf::from(tools)));
+        assert_eq!(read(&[], Some(TOOLS)).unwrap().tools, None);
+        assert_eq!(read(&[(TOOLS, "")], None).unwrap().tools, None);
+    }
+
     fn bounds(runs: usize, memory_mib: usize) -> Parallelism {
         Parallelism::new(runs, memory_mib * MIB, RUN_LIMITS).unwrap()
     }
@@ -232,15 +254,7 @@ mod tests {
 
     #[test]
     fn a_missing_or_invalid_setting_is_refused() {
-        for name in [
-            CONDUCTOR_URL,
-            EGRESS_URL,
-            TOOLS,
-            COMPILED,
-            NODE,
-            COMPILER,
-            WIT,
-        ] {
+        for name in [CONDUCTOR_URL, EGRESS_URL, COMPILED, NODE, COMPILER, WIT] {
             assert!(read(&[], Some(name)).is_err(), "{name}");
         }
         assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());

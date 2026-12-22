@@ -60,7 +60,7 @@
     },
     "/internal/v1/records": {
       "post": {
-        "summary": "Writes the record entry of a call that is about to leave.",
+        "summary": "Writes the record entry of a call that is about to leave, and marks its step sent.",
         "operationId": "recordCall",
         "requestBody": {
           "content": {
@@ -84,7 +84,7 @@
             }
           },
           "409": {
-            "description": "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, its sequence is not the run's next or is past the 16 calls a run may make, or it would be the run's second call to an endpoint a Grant approved as a write; a refusal a revocation caused is recorded with the run and the revocation.",
+            "description": "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, or the request is no step the call route let out: none, one that waits for its approval, one rejected or whose approval expired, one already sent, or one whose sequence, endpoint or facts differ from the body's; a refusal a revocation caused is recorded with the run and the revocation, and any other with the person the run acts for, within the record's cap, past which the same answer comes and no entry is kept.",
             "content": {
               "application/json": {
                 "schema": {
@@ -98,13 +98,13 @@
     },
     "/internal/v1/records/{entry_id}/outcome": {
       "post": {
-        "summary": "Writes the outcome of a recorded model call, once.",
+        "summary": "Writes the outcome of a recorded model call or connector call, once.",
         "operationId": "recordOutcome",
         "parameters": [
           {
             "name": "entry_id",
             "in": "path",
-            "description": "The model call's entry.",
+            "description": "The call's entry.",
             "required": true,
             "schema": {
               "type": "integer",
@@ -125,7 +125,7 @@
         },
         "responses": {
           "201": {
-            "description": "Recorded, with the answer's usage, and the session's turn queued again; the outcome's entry.",
+            "description": "Recorded: a model call's with the answer's usage, and the session's turn queued again; a connector call's as its step's answer, or its step marked uncertain. The outcome's entry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -135,7 +135,7 @@
             }
           },
           "400": {
-            "description": "Not of the contract's form: a tool the model chose has a malformed name or id.",
+            "description": "Not of the contract's form: neither or both of a model call's and a connector call's outcome, or a tool the model chose has a malformed name or id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -145,7 +145,7 @@
             }
           },
           "404": {
-            "description": "No model call is recorded as that entry in that project.",
+            "description": "No call of the outcome's kind is recorded as that entry in that project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -155,7 +155,7 @@
             }
           },
           "409": {
-            "description": "The model call has its outcome already, or was marked uncertain; nothing changes.",
+            "description": "The call has its outcome already, or was marked uncertain; nothing changes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -170,6 +170,32 @@
   },
   "components": {
     "schemas": {
+      "Answer": {
+        "type": "object",
+        "description": "The external system's answer, as `egress` gives it.",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 599,
+            "minimum": 100
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"id\":1,\"text\":\"hello\"}",
+            "status": 201
+          }
+        ]
+      },
       "Call": {
         "type": "object",
         "description": "A run's call: its request and the body to send.",
@@ -180,6 +206,7 @@
         "properties": {
           "body": {
             "type": "string",
+            "description": "At most 65,536 bytes of UTF-8.",
             "maxLength": 65536
           },
           "request": {
@@ -192,12 +219,19 @@
             "body": "{\"text\":\"hello\"}",
             "request": {
               "connector": "notes",
+              "declaration": {
+                "body": [
+                  "text"
+                ]
+              },
               "endpoint": "create",
+              "facts": "{\"text\":\"hello\"}",
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
               "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "sequence": 1
+              "sequence": 1,
+              "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
             }
           }
         ]
@@ -230,6 +264,73 @@
               "text": "hello"
             },
             "tool": "add_note"
+          }
+        ]
+      },
+      "ConnectorCallOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "answered"
+            ],
+            "properties": {
+              "answered": {
+                "$ref": "#/components/schemas/Answer"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "uncertain"
+            ],
+            "properties": {
+              "uncertain": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "How a connector call ended: answered, with the credential struck from the answer, or uncertain, exactly one of them.",
+        "examples": [
+          {
+            "answered": {
+              "body": "{\"id\":1,\"text\":\"hello\"}",
+              "status": 201
+            }
+          },
+          {
+            "uncertain": {}
+          }
+        ]
+      },
+      "Declaration": {
+        "type": "object",
+        "description": "What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with\nit: the facts that travel in the body, the one place a run's call carries facts.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name of each fact the endpoint declares in the body, the only fields a body may hold; at\nmost 64, as many as an endpoint may declare.",
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": [
+              "text"
+            ]
           }
         ]
       },
@@ -555,14 +656,30 @@
       },
       "Outcome": {
         "type": "object",
-        "description": "The outcome of a recorded model call, for its project.",
+        "description": "The outcome of a recorded call, for its project: a model call's or a connector call's, exactly\none of them.",
         "required": [
-          "project_id",
-          "model_call"
+          "project_id"
         ],
         "properties": {
+          "connector_call": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectorCallOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model_call": {
-            "$ref": "#/components/schemas/ModelCallOutcome"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelCallOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "project_id": {
             "type": "string",
@@ -606,6 +723,21 @@
               }
             },
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"
+          },
+          {
+            "connector_call": {
+              "answered": {
+                "body": "{\"id\":1,\"text\":\"hello\"}",
+                "status": 201
+              }
+            },
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"
+          },
+          {
+            "connector_call": {
+              "uncertain": {}
+            },
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"
           }
         ]
       },
@@ -642,15 +774,17 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe step `conductor` saved for it, the call's sequence within the run, the endpoint's\ndeclaration and the call's facts. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "step_id",
           "sequence",
           "connector",
           "endpoint",
           "method",
-          "path"
+          "path",
+          "facts"
         ],
         "properties": {
           "connector": {
@@ -658,11 +792,27 @@
             "maxLength": 64,
             "minLength": 1
           },
+          "declaration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Declaration",
+                "description": "The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant\nkept without one, which takes any field of the body as a fact."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "endpoint": {
             "type": "string",
             "description": "The endpoint's name within its connector, by which the tool calls it.",
             "maxLength": 64,
             "minLength": 1
+          },
+          "facts": {
+            "type": "string",
+            "description": "The call's facts in canonical form, as its step keeps them, the empty text when it has none:\nfor a write, the facts its person approved. Its body holds exactly these, and the body that\nleaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.",
+            "maxLength": 65536
           },
           "method": {
             "type": "string",
@@ -692,18 +842,30 @@
             "format": "int32",
             "description": "The call's place among the run's calls, from 1.",
             "minimum": 1
+          },
+          "step_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The step the call is: the run's call of this sequence, as `conductor` saved it when the run\nfirst asked for it."
           }
         },
         "additionalProperties": false,
         "examples": [
           {
             "connector": "notes",
+            "declaration": {
+              "body": [
+                "text"
+              ]
+            },
             "endpoint": "create",
+            "facts": "{\"text\":\"hello\"}",
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "sequence": 1
+            "sequence": 1,
+            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
           }
         ]
       },

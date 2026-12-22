@@ -52,11 +52,14 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 Compose project of its own, removed when it ends: the governed write
 (`services/conductor/tests/e2e_governed_write.rs`), deploys of the walking skeleton's project and of
 every example (`cli/tests/e2e_deploy.rs`), and a project admin governing a deployed project in
-`console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider
+`console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
+and an end user approves and rejects its writes in the notes web app
 (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
 [`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
-CLI and the SDK, and installs Playwright's Chromium (`repo:browsers`), which needs nothing more on a
-Mac; on Linux, the workflows install it with `--with-deps`, for the libraries it needs. `console`'s
-test fails on any content-security-policy violation, and on either key it entered, the notes API's
-or the model provider's, found in any log, database row, session event, record content, run input,
-answer of the platform API or prompt the model received.
+notes web app, the CLI and the SDK, and installs Playwright's Chromium (`repo:browsers`), which
+needs nothing more on a Mac; on Linux, the workflows install it with `--with-deps`, for the
+libraries it needs. `console`'s test fails on any content-security-policy violation in console or
+in the notes web app, and on either key it entered, the notes API's or the model provider's,
+either app's secret, the key platform tokens are signed with or their header, found in any log,
+container configuration, database row, session event, record content, run input, step, answer or
+prompt the model received.

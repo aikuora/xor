@@ -3,6 +3,8 @@
 //! request of `console` that changes something must be: from the platform's own origin, with a
 //! JSON body.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -12,9 +14,10 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 
 use crate::governance::{Endpoint, Method};
-use crate::ids::{ProjectId, RunId};
+use crate::ids::{ProjectId, RunId, StepId};
 
 /// The largest request body conductor reads; anything larger is refused before it is parsed.
 pub const BODY_LIMIT_BYTES: usize = 128 * 1024;
@@ -26,6 +29,40 @@ pub const BODY_LIMIT_BYTES: usize = 128 * 1024;
 #[schema(as = Error, examples(json!({"error": "the approval was already answered"})))]
 pub struct PlatformError {
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(schema_with = reasons)]
+    pub reason: Option<String>,
+}
+
+/// A refusal's case, named beside its words where `console` draws the cases of one status apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// A project lists the app at its issuer already.
+    AppListed,
+    /// The app is the project's own platform client at its issuer.
+    PlatformClient,
+}
+
+impl Reason {
+    const ALL: [Self; 2] = [Self::AppListed, Self::PlatformClient];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AppListed => "app_listed",
+            Self::PlatformClient => "platform_client",
+        }
+    }
+}
+
+fn reasons() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(Reason::ALL.map(Reason::as_str)))
+        .description(Some(
+            "The refusal's case, where the console draws the cases of one status apart; most \
+             refusals name none.",
+        ))
+        .build()
 }
 
 /// Where a revocation stands: `pending` until `vault` deleted what it revoked, when that is a
@@ -87,13 +124,21 @@ pub fn vault_status(error: crate::vault::VaultError) -> StatusCode {
 
 /// An error of the platform API.
 pub fn platform_error(status: StatusCode, message: impl Into<String>) -> Response {
-    (
-        status,
-        Json(PlatformError {
-            error: message.into(),
-        }),
-    )
-        .into_response()
+    answer_error(status, message.into(), None)
+}
+
+/// An error of the platform API that names its case, `reason`, beside its words.
+pub fn platform_refusal(
+    status: StatusCode,
+    message: impl Into<String>,
+    reason: Reason,
+) -> Response {
+    answer_error(status, message.into(), Some(reason))
+}
+
+fn answer_error(status: StatusCode, error: String, reason: Option<Reason>) -> Response {
+    let reason = reason.map(|reason| reason.as_str().to_owned());
+    (status, Json(PlatformError { error, reason })).into_response()
 }
 
 /// An error of an internal API.
@@ -107,37 +152,53 @@ pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// The request for the call of `sequence` a running run asked for, to `endpoint`, which `sandbox`
-/// carries to `egress`.
+/// The request for the call of `sequence` a running run asked for, its step `step`, to
+/// `endpoint`, with `body_facts`, the facts the endpoint declares in the body, `None` for a Grant
+/// kept without a declaration, and `facts`, its step's in canonical form, which `sandbox` carries
+/// to `egress`.
 pub fn request(
-    (project, run): (&ProjectId, &RunId),
+    (project, run, step): (&ProjectId, &RunId, &StepId),
     endpoint: &Endpoint,
     sequence: u32,
+    (body_facts, facts): (Option<&BTreeSet<String>>, &str),
 ) -> protocol::Request {
     protocol::Request {
         project_id: project.to_string(),
         run_id: run.to_string(),
+        step_id: step.to_string(),
         sequence,
         connector: endpoint.connector.clone(),
         endpoint: endpoint.name.clone(),
         method: endpoint.method.as_str().to_owned(),
         path: endpoint.path.clone(),
+        declaration: body_facts.map(|body| protocol::Declaration { body: body.clone() }),
+        facts: facts.to_owned(),
     }
 }
 
-/// The project, run, endpoint and sequence a request names; `None` when any of them is malformed.
-pub fn parse_request(request: &protocol::Request) -> Option<(ProjectId, RunId, Endpoint, u32)> {
-    Some((
-        ProjectId::parse(&request.project_id).ok()?,
-        RunId::parse(&request.run_id).ok()?,
-        Endpoint {
+/// A request as the record reads it: its project, run, step, endpoint and sequence.
+pub struct Named {
+    pub project: ProjectId,
+    pub run: RunId,
+    pub step: StepId,
+    pub endpoint: Endpoint,
+    pub sequence: u32,
+}
+
+/// What a request names; `None` when any of it is malformed.
+pub fn parse_request(request: &protocol::Request) -> Option<Named> {
+    Some(Named {
+        project: ProjectId::parse(&request.project_id).ok()?,
+        run: RunId::parse(&request.run_id).ok()?,
+        step: StepId::parse(&request.step_id).ok()?,
+        endpoint: Endpoint {
             connector: request.connector.clone(),
             name: request.endpoint.clone(),
             method: Method::parse(&request.method)?,
             path: request.path.clone(),
         },
-        request.sequence,
-    ))
+        sequence: request.sequence,
+    })
 }
 
 /// The credential a request carries as `Authorization: Bearer <credential>`.
@@ -195,13 +256,16 @@ pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
     }
 }
 
+/// A request's body as axum read it, or why it could not, for `json_body` to read.
+pub type Sent = Result<Bytes, BytesRejection>;
+
 /// A request's body read as `T`.
 ///
 /// # Errors
 ///
 /// 413 when it is over the limit, which axum refuses before reading it, and 400 when it is not one
 /// `T`.
-pub fn json_body<T: DeserializeOwned>(body: Result<Bytes, BytesRejection>) -> Result<T, Response> {
+pub fn json_body<T: DeserializeOwned>(body: Sent) -> Result<T, Response> {
     let body = body.map_err(|rejection| match rejection.status() {
         StatusCode::PAYLOAD_TOO_LARGE => {
             platform_error(StatusCode::PAYLOAD_TOO_LARGE, "the body is too large")

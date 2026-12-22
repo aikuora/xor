@@ -15,7 +15,7 @@ allowBuilds:
 # pnpm waits a while before it installs a new release; Aikuora's own components package, which its
 # release workflow publishes with provenance, may be installed the day it is released.
 minimumReleaseAgeExclude:
-  - "@aikuora/ui@0.2.0"
+  - "@aikuora/ui@0.3.0"
 overrides:
   # The examples name the published SDK, as a builder's copy does; here they use the SDK of the
   # same commit, so the end-to-end tests deploy them with it.

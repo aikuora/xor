@@ -1,5 +1,6 @@
-//! Deploys' store in PostgreSQL: each version inside its project's row-level security, and the work
-//! function, the one query that reads across projects, which only answers their ids.
+//! Deploys' store in PostgreSQL: each version and the component its build kept inside its project's
+//! row-level security, and the work function, the one query that reads across projects, which only
+//! answers their ids.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -8,7 +9,7 @@ use crate::database::{StoreError, Work, in_project, projects_answered};
 use crate::ids::{ProjectId, VersionId};
 
 use super::super::domain::{Change, VersionState};
-use super::super::ports::{Build, DeploysStore, Finished, Kept, Listed, StoredVersion};
+use super::super::ports::{Build, DeploysStore, Finished, Finishing, Kept, Listed, StoredVersion};
 
 /// Serializes the numbering of a project's versions, so two uploads never take the same number.
 const NUMBERING_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.version'), hashtext($1))";
@@ -51,6 +52,57 @@ fn listed(row: &PgRow) -> Result<Listed, StoreError> {
         refusal: row.try_get("refusal")?,
         changes: changes_of(row.try_get("changes")?)?,
     })
+}
+
+/// Whether `version` builds, holding its row until `connection`'s transaction ends, so its
+/// component is stored and its build finished one after the other, each judged on what the other
+/// left: a component is never replaced once its version is no longer building.
+async fn held_building(
+    connection: &mut PgConnection,
+    version: &VersionId,
+) -> Result<bool, StoreError> {
+    let held =
+        sqlx::query("SELECT 1 FROM version WHERE id = $1::uuid AND state = 'building' FOR UPDATE")
+            .bind(version.as_str())
+            .fetch_optional(connection)
+            .await?;
+    Ok(held.is_some())
+}
+
+/// Why `version`'s build cannot end as `finished`, holding its row when it can: it no longer
+/// builds, or it would become active without the component its build reported kept for it.
+async fn unfinishable(
+    connection: &mut PgConnection,
+    version: &VersionId,
+    finished: &Finished,
+) -> Result<Option<Finishing>, StoreError> {
+    if !held_building(connection, version).await? {
+        return Ok(Some(Finishing::NotBuilding));
+    }
+    if let Finished::Active {
+        component_sha256, ..
+    } = finished
+        && !component_is(connection, version, component_sha256).await?
+    {
+        return Ok(Some(Finishing::OtherComponent));
+    }
+    Ok(None)
+}
+
+/// Whether the component kept for `version` has the SHA-256 `sha256`, in lowercase hexadecimal.
+async fn component_is(
+    connection: &mut PgConnection,
+    version: &VersionId,
+    sha256: &str,
+) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM version_artifact
+                        WHERE version_id = $1::uuid AND encode(sha256, 'hex') = $2)",
+    )
+    .bind(version.as_str())
+    .bind(sha256)
+    .fetch_one(connection)
+    .await?)
 }
 
 #[derive(Clone)]
@@ -184,9 +236,11 @@ impl DeploysStore for PgDeploys {
         project: &ProjectId,
         version: &VersionId,
         finished: &Finished,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Finishing, StoreError> {
         let (state, manifest, refusal, changes) = match finished {
-            Finished::Active { manifest, changes } => (
+            Finished::Active {
+                manifest, changes, ..
+            } => (
                 VersionState::Active,
                 Some(manifest.as_str()),
                 None,
@@ -195,7 +249,10 @@ impl DeploysStore for PgDeploys {
             Finished::Refused(reason) => (VersionState::Refused, None, Some(reason.as_str()), None),
         };
         let mut transaction = in_project(&self.pool, project).await?;
-        let updated = sqlx::query(
+        if let Some(refused) = unfinishable(&mut transaction, version, finished).await? {
+            return Ok(refused);
+        }
+        sqlx::query(
             "UPDATE version SET state = $2, manifest = $3::text, refusal = $4::text,
                     manifest_hash = sha256(convert_to($3::text, 'UTF8')), changes = $5::jsonb
              WHERE id = $1::uuid AND state = 'building'",
@@ -208,7 +265,61 @@ impl DeploysStore for PgDeploys {
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        Ok(updated.rows_affected() == 1)
+        Ok(Finishing::Kept)
+    }
+
+    async fn keep_component(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+        component: &[u8],
+    ) -> Result<bool, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        if !held_building(&mut transaction, version).await? {
+            return Ok(false);
+        }
+        sqlx::query(
+            "INSERT INTO version_artifact (project_id, version_id, component)
+             VALUES ($1::uuid, $2::uuid, $3)
+             ON CONFLICT (project_id, version_id)
+             DO UPDATE SET component = EXCLUDED.component, stored_at = now()",
+        )
+        .bind(project.as_str())
+        .bind(version.as_str())
+        .bind(component)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(true)
+    }
+
+    async fn component(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let mut transaction = in_project(&self.pool, project).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT artifact.component FROM version_artifact artifact
+             JOIN version ON (version.project_id, version.id) = (artifact.project_id, artifact.version_id)
+             WHERE artifact.version_id = $1::uuid AND version.state = 'active'",
+        )
+        .bind(version.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?)
+    }
+
+    async fn component_sha256(
+        &self,
+        work: &mut Work,
+        version: &VersionId,
+    ) -> Result<Option<String>, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT encode(sha256, 'hex') FROM version_artifact WHERE version_id = $1::uuid",
+        )
+        .bind(version.as_str())
+        .fetch_optional(work.connection())
+        .await?)
     }
 
     async fn projects_with_work(&self) -> Result<Vec<ProjectId>, StoreError> {

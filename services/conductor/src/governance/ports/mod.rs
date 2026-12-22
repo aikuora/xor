@@ -1,14 +1,22 @@
 //! What governance needs from outside: where its Grants and approvals are kept, deploys' newest
-//! version, and the other modules an approval or a revocation sets in motion.
+//! version, the trees an approval is shown in, and the other modules an approval or a revocation
+//! sets in motion.
 
 use std::future::Future;
 
 use serde_json::Value;
 
 use crate::database::{StoreError, Work};
-use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId};
+use crate::identity::{ActingError, Caller};
+use crate::ids::{
+    AgentSessionId, ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId, StepId,
+};
+use crate::trees::{InterfaceTree, Shown};
 
-use super::domain::{ApprovalState, Approved, Endpoint, Grant, Newest, Scope, ToolName, Use};
+use super::domain::{
+    Approval, ApprovalLifetime, ApprovalState, Approved, Grant, Newest, NotApproved, Scope,
+    ToolName, Use,
+};
 
 /// A Grant as it is kept: its id, its tool, what it allows, and the values it was approved with;
 /// a fixture's Grant has none.
@@ -47,14 +55,6 @@ pub trait GovernanceStore: Sync {
         use_of: UseOf<'_>,
     ) -> impl Future<Output = Result<(Option<Kept>, Option<GrantId>), StoreError>> + Send;
 
-    /// Every endpoint a Grant of `tool` approved as a write, revoked ones included, read as part of
-    /// `work`.
-    fn writes(
-        &self,
-        work: &mut Work,
-        tool: &ToolName,
-    ) -> impl Future<Output = Result<Vec<Endpoint>, StoreError>> + Send;
-
     /// Every Grant of the project that is not revoked, in the order they were approved.
     fn live(
         &self,
@@ -88,34 +88,80 @@ pub trait GovernanceStore: Sync {
         grant: &GrantId,
     ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
-    /// Opens a pending approval of `effect` for `run`.
+    /// Opens, as part of `work`, a pending approval of `effect` for the step `step` of `run`,
+    /// answered by `person` within `lifetime`.
     fn open_approval(
         &self,
+        work: &mut Work,
         project: &ProjectId,
-        run: &RunId,
-        effect: &Value,
+        of: (&RunId, &StepId),
+        asked: (Option<&PersonId>, ApprovalLifetime, &Value),
     ) -> impl Future<Output = Result<ApprovalId, StoreError>> + Send;
 
-    /// The approval opened for `run`, if one was.
-    fn approval_of_run(
-        &self,
-        project: &ProjectId,
-        run: &RunId,
-    ) -> impl Future<Output = Result<Option<ApprovalId>, StoreError>> + Send;
-
-    /// The approval's run and state, if it exists.
+    /// The approval, if it exists, read as part of `work`; `hold` holds its row until the work
+    /// ends.
     fn approval(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         approval: &ApprovalId,
-    ) -> impl Future<Output = Result<Option<(RunId, ApprovalState)>, StoreError>> + Send;
+        hold: bool,
+    ) -> impl Future<Output = Result<Option<Approval>, StoreError>> + Send;
 
-    /// Moves a pending approval to approved; false when it was no longer pending.
-    fn mark_approved(
+    /// Moves a pending approval to `state`, as part of `work`, with who answered it and with which
+    /// node of which version of its tree; false when it was no longer pending.
+    fn mark(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         approval: &ApprovalId,
+        marked: (ApprovalState, Option<(&PersonId, u32, &str)>),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The pending approvals past their lifetime, read as part of `work`.
+    fn due(
+        &self,
+        work: &mut Work,
+    ) -> impl Future<Output = Result<Vec<ApprovalId>, StoreError>> + Send;
+
+    /// Cancels, as part of `work`, the pending approvals of `runs`.
+    fn cancel(
+        &self,
+        work: &mut Work,
+        runs: &[RunId],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// The projects with an approval pending, across every project.
+    fn projects_with_approvals(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ProjectId>, StoreError>> + Send;
+}
+
+/// The trees an approval is shown in.
+pub trait Trees: Sync {
+    /// Builds and keeps, as part of `work`, the first tree of `approval`, which `shown` says, in
+    /// `session` when a session shows it.
+    fn show(
+        &self,
+        work: &mut Work,
+        shown_in: (&ProjectId, &ApprovalId, Option<&AgentSessionId>),
+        shown: Shown,
+    ) -> impl Future<Output = Result<InterfaceTree, StoreError>> + Send;
+
+    /// The newest tree shown for `approval`, read as part of `work`.
+    fn newest(
+        &self,
+        work: &mut Work,
+        approval: &ApprovalId,
+    ) -> impl Future<Output = Result<Option<InterfaceTree>, StoreError>> + Send;
+}
+
+/// An approval's answer, or its expiry, as the record keeps it: its run and step, where it ended,
+/// the person who asked, and who answered with which node of which version of its tree.
+pub struct Answer<'a> {
+    pub run: &'a RunId,
+    pub step: Option<&'a StepId>,
+    pub state: ApprovalState,
+    pub asked: Option<&'a PersonId>,
+    pub answered: Option<(&'a PersonId, u32, &'a str)>,
 }
 
 /// Deploys' answer on the project's newest kept version.
@@ -130,18 +176,47 @@ pub trait Versions: Sync {
         &self,
         work: &mut Work,
     ) -> impl Future<Output = Result<Option<Newest>, StoreError>> + Send;
+
+    /// The description the newest kept version's builder wrote for `tool`, read as part of
+    /// `work`; `None` when no kept version declares it.
+    fn description_in(
+        &self,
+        work: &mut Work,
+        tool: &ToolName,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 }
 
 /// The runs an approval or a revocation moves.
 pub trait RunQueue: Sync {
-    /// Queues an approved run, so it can be handed out.
-    fn queue(
+    /// The person `run` acts for, the only one who answers its approval, read as part of `work`,
+    /// which holds the run's row until it ends.
+    fn asker(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         run: &RunId,
+    ) -> impl Future<Output = Result<Option<PersonId>, StoreError>> + Send;
+
+    /// Lets the approved step `step` of `run` leave, as part of `work`, and queues the run if its
+    /// attempt already ended waiting for it; an approval opened before steps queues its run.
+    fn allow(
+        &self,
+        work: &mut Work,
+        approved: (&RunId, Option<&StepId>),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Fails every waiting or queued run of one of `tools`, with `reason` as its output; their ids.
+    /// Ends, as part of `work`, the run whose step `step` was not approved, as `ended` says: the
+    /// step ends so, and the run too once its attempt reported that it waits, its session told and
+    /// its end recorded.
+    fn end(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        unapproved: (&RunId, Option<&StepId>),
+        ended: NotApproved,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Fails every waiting or queued run of one of `tools`, with `reason` as its output, and
+    /// cancels their pending approvals; their ids.
     fn fail(
         &self,
         project: &ProjectId,
@@ -152,12 +227,24 @@ pub trait RunQueue: Sync {
 
 /// The record of what governance does, and of the calls a revocation waits on.
 pub trait ApprovalRecorder: Sync {
-    /// Records that an approval of a run's effect was given.
-    fn record_approval(
+    /// Records, as part of `work`, how an approval of a run's step was answered, or that it
+    /// expired: the person who asked, and who answered with which node of which tree's version. An
+    /// approval still pending or cancelled records nothing here.
+    fn record_answer(
         &self,
+        work: &mut Work,
         project: &ProjectId,
-        run: &RunId,
+        answered: Answer<'_>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Records that `caller`'s read or answer of an approval was refused for `reason`, once their
+    /// platform token still counts, unless they had as many refusals recorded as the record keeps
+    /// per person within its period.
+    fn record_refused_answer(
+        &self,
+        caller: &impl Caller,
+        reason: &str,
+    ) -> impl Future<Output = Result<(), ActingError>> + Send;
 
     /// Records, as part of `work`, that `person` approved a version's changes.
     fn record_changes(

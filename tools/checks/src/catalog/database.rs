@@ -21,6 +21,13 @@ const POSTGRES_PORT: u16 = 5432;
 /// one check.
 pub const SUPERUSER: &str = "postgres";
 const THROWAWAY_PASSWORD: &str = "postgres";
+/// Colima forwards a container's port to the host some time after PostgreSQL is ready inside it,
+/// and a host port it picks may already answer something else: the port is tried `ANSWERS` times
+/// `RETRY` apart, and a container whose port never answers as PostgreSQL is replaced, up to
+/// `STARTS` containers.
+const ANSWERS: u32 = 20;
+const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
+const STARTS: u32 = 3;
 
 /// How a statement tried as some role ended.
 pub enum Outcome {
@@ -40,11 +47,29 @@ pub struct Database {
 
 impl Database {
     pub async fn start(params: &Params) -> Result<Self, CheckError> {
+        let mut started = Self::reached().await;
+        for _ in 1..STARTS {
+            if started.is_ok() {
+                break;
+            }
+            started = Self::reached().await;
+        }
+        let database = started?;
+        database.create_roles(params).await?;
+        Ok(database)
+    }
+
+    /// A started PostgreSQL, once its host port answers as PostgreSQL.
+    async fn reached() -> Result<Self, CheckError> {
         let container = GenericImage::new(IMAGE, IMAGE_TAG)
             .with_exposed_port(POSTGRES_PORT.tcp())
             .with_wait_for(WaitFor::message_on_stdout(READY))
             .with_wait_for(WaitFor::message_on_stderr(READY))
             .with_env_var("POSTGRES_PASSWORD", THROWAWAY_PASSWORD)
+            .with_label(
+                "xor.test-owner",
+                std::env::var("XOR_TEST_OWNER").unwrap_or_default(),
+            )
             .start()
             .await
             .map_err(database_failed)?;
@@ -57,15 +82,20 @@ impl Database {
             .get_host_port_ipv4(POSTGRES_PORT)
             .await
             .map_err(database_failed)?;
-        let admin = connect(&host, port, SUPERUSER, "postgres").await?;
-        let database = Self {
+        let mut answered = connect(&host, port, SUPERUSER, THROWAWAY_PASSWORD).await;
+        for _ in 1..ANSWERS {
+            if answered.is_ok() {
+                break;
+            }
+            tokio::time::sleep(RETRY).await;
+            answered = connect(&host, port, SUPERUSER, THROWAWAY_PASSWORD).await;
+        }
+        Ok(Self {
             _container: container,
             host,
             port,
-            admin,
-        };
-        database.create_roles(params).await?;
-        Ok(database)
+            admin: answered?,
+        })
     }
 
     /// Runs the migrations with sqlx's migrator, connected as the migration role.

@@ -40,25 +40,30 @@ pub struct OidcProviderRequest {
     pub kid: Option<String>,
 }
 
-/// A trusted provider as `conductor` needs it: where to send a person's browser to sign in, and
-/// the key set to verify its ID tokens against.
+/// A trusted provider as `conductor` needs it: the key set to verify its ID tokens against, and,
+/// for a provider a project admin may sign in through, where to send their browser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[schema(examples(json!({
-    "authorization_endpoint": "https://accounts.acme.example/authorize",
-    "key_set": {"keys": [{
-        "kty": "RSA",
-        "kid": "2026-12-key",
-        "use": "sig",
-        "alg": "RS256",
-        "n": "example-modulus",
-        "e": "AQAB"
-    }]}
-})))]
+#[schema(examples(
+    json!({
+        "authorization_endpoint": "https://accounts.acme.example/authorize",
+        "key_set": {"keys": [{
+            "kty": "RSA",
+            "kid": "2026-12-key",
+            "use": "sig",
+            "alg": "RS256",
+            "n": "example-modulus",
+            "e": "AQAB"
+        }]}
+    }),
+    json!({"key_set": {"keys": [{"kty": "RSA", "kid": "keys-only", "n": "other-modulus", "e": "AQAB"}]}})
+))]
 pub struct OidcProvider {
-    /// The provider's authorization endpoint, at its issuer's origin.
+    /// The provider's authorization endpoint, at its issuer's origin; absent for a provider
+    /// `egress` believes only for its key set, which no project admin signs in through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = "uri")]
-    pub authorization_endpoint: String,
+    pub authorization_endpoint: Option<String>,
     /// The provider's JSON Web Key Set, as it published it.
     #[schema(value_type = Object)]
     pub key_set: Map<String, Value>,

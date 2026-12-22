@@ -39,13 +39,14 @@ fn project(test: &str, body: &str) -> Project {
 }
 
 /// A new runtime of `project`, its compiled component kept under `key`.
-fn runtime(project: &Project, key: &Key) -> ComponentRuntime {
+fn runtime(project: &Project, key: &Key) -> ComponentRuntime<Source> {
     let limits = RunLimits {
         time_millis: LIMIT_MILLIS,
         memory_bytes: RUN_MEMORY_MAX_BYTES,
     };
     let kept = Kept::new(project.kept.clone(), key.clone());
-    ComponentRuntime::new(project.component.clone(), kept, limits).unwrap()
+    let placed = Some(project.component.clone());
+    ComponentRuntime::new(placed, Source::default(), kept, limits).unwrap()
 }
 
 /// What a component that answers returns.
@@ -59,7 +60,7 @@ async fn ran(project: &Project, key: &Key) -> String {
     let ran = run_tool(&runtime, "curate", &Route::default(), &Gate::default()).await;
     ran.map_or_else(
         |stopped| stopped.0,
-        |run| run.result.unwrap_or_else(|failure| failure),
+        |run| returned(run).unwrap_or_else(|failure| failure),
     )
 }
 

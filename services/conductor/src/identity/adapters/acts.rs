@@ -13,9 +13,12 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use protocol::{ModelProvider, Sealed};
 
-use crate::http::{PlatformError, internal, platform_error, vault_status};
+use crate::http::{
+    PlatformError, Reason, internal, platform_error, platform_refusal, vault_status,
+};
 use crate::ids::{ActId, VersionId};
 use crate::platform::Platform;
+use crate::tenancy;
 
 use super::super::application::{PerformRefusal, ask, perform};
 use super::super::domain::{Act, ActKind, ActRefusal, Target};
@@ -34,11 +37,25 @@ fn purposes() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["connector", "model"])
 }
 
+/// An app of a trusted provider: its issuer, and its client id there, written as a trusted
+/// provider's.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = AppName, examples(json!({
+    "issuer": "https://accounts.acme.example", "client_id": "notes-web"
+})))]
+pub struct AppNameBody {
+    #[schema(min_length = 1, max_length = 255)]
+    pub issuer: String,
+    #[schema(min_length = 1, max_length = 255, pattern = r"^[^\s\x00-\x1f\x7f]+$")]
+    pub client_id: String,
+}
+
 /// An act to ask for, with what it is about: approving a version's changes names the version and
 /// its manifest's hash as shown, entering or revoking a connector's credential names the connector,
-/// and entering or revoking a model provider's key names the purpose `model` and the provider's
-/// name and kind. Any other field, an issuer among them, is ignored: its sign-in is always made at
-/// the issuer the session's person signed in through.
+/// entering or revoking a model provider's key names the purpose `model` and the provider's name
+/// and kind, and adding or removing an app names it. Any other field, an issuer among them, is
+/// ignored: its sign-in is always made at the issuer the session's person signed in through.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ActRequest, examples(
     json!({"kind": "enter_credential", "connector": "notes"}),
@@ -51,6 +68,10 @@ fn purposes() -> utoipa::openapi::schema::Object {
         "kind": "approve_changes",
         "version_id": "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8",
         "manifest_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+    }),
+    json!({
+        "kind": "add_app",
+        "app": {"issuer": "https://accounts.acme.example", "client_id": "notes-web"}
     })
 ))]
 pub struct ActRequestBody {
@@ -76,6 +97,9 @@ pub struct ActRequestBody {
     /// `revoke_credential` revokes, with the purpose `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<ModelProvider>,
+    /// The app `add_app` adds or `remove_app` removes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppNameBody>,
 }
 
 impl ActRequestBody {
@@ -85,10 +109,20 @@ impl ActRequestBody {
         kind.about(self.target()?)
     }
 
-    /// What it names: a version with its hash, a connector, or a model provider with the purpose
-    /// `model`, and nothing else beside it.
+    /// What it names: a version with its hash, a connector, a model provider with the purpose
+    /// `model`, or an app, and nothing else beside it.
     fn target(&self) -> Option<Target> {
         let version = (&self.version_id, &self.manifest_hash);
+        if let Some(app) = &self.app {
+            let alone = matches!(
+                (version, &self.connector, &self.purpose, &self.provider),
+                ((None, None), None, None, None)
+            );
+            return (alone && tenancy::is_app(&app.issuer, &app.client_id)).then(|| Target::App {
+                issuer: app.issuer.clone(),
+                client_id: app.client_id.clone(),
+            });
+        }
         match (
             version,
             &self.connector,
@@ -171,14 +205,23 @@ pub struct ActBody {
 }
 
 /// An act, once performed; revoking a credential names its revocation, whose state the console
-/// follows.
+/// follows, and adding an app carries the secret it was given.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = PerformedAct, examples(json!({
-    "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
-    "kind": "revoke_credential",
-    "state": "performed",
-    "revocation_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d"
-})))]
+#[schema(as = PerformedAct, examples(
+    json!({
+        "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
+        "kind": "revoke_credential",
+        "state": "performed",
+        "revocation_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d"
+    }),
+    json!({
+        "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
+        "kind": "add_app",
+        "state": "performed",
+        "revocation_id": null,
+        "secret": "11111111-2222-4333-8444-555555555555"
+    })
+))]
 pub struct PerformedBody {
     #[schema(format = "uuid")]
     pub id: String,
@@ -188,6 +231,10 @@ pub struct PerformedBody {
     pub state: String,
     #[schema(required = true, format = "uuid")]
     pub revocation_id: Option<String>,
+    /// The app's secret, which it authenticates with at the token exchange: only when `add_app`
+    /// was performed, and only now, since only its SHA-256 is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
 }
 
 pub fn router() -> OpenApiRouter<Platform> {
@@ -271,8 +318,8 @@ async fn ask_handler(
         (status = 400, description = "Not one such request, or not the act's payload: entering a credential carries exactly one sealed credential, of the format, and no other act carries one.", body = PlatformError),
         (status = 401, description = "No session of this project.", body = PlatformError),
         (status = 403, description = "Not from the platform's own console, not a project admin, or without a sign-in made for the act after it was asked for in the last 5 minutes.", body = PlatformError),
-        (status = 404, description = "No such act of this session, or for revoking, the connector or the model provider has no live credential.", body = PlatformError),
-        (status = 409, description = "The act was already performed, the version is no longer the newest or its manifest is not the one shown, or the sealed credential names another ticket or one already spent.", body = PlatformError),
+        (status = 404, description = "No such act of this session; for revoking, the connector or the model provider has no live credential; for adding an app, the project does not trust its issuer; for removing one, the project does not list it.", body = PlatformError),
+        (status = 409, description = "The act was already performed, the version is no longer the newest or its manifest is not the one shown, the sealed credential names another ticket or one already spent, or the app added is listed already by a project at that issuer, this one or another, or is this project's own platform client there.", body = PlatformError),
         (status = 413, description = "The sealed credential is larger than the format allows.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
         (status = 422, description = "The sealed credential does not open as this connector's credential, or this model provider's key for its kind, of this project with the project's key.", body = PlatformError),
@@ -302,6 +349,7 @@ async fn perform_handler(
             revocation_id: performed
                 .revocation
                 .map(|revocation| revocation.to_string()),
+            secret: performed.secret,
         })
         .into_response(),
         Err(refusal) => perform_refusal(&refusal),
@@ -311,14 +359,18 @@ async fn perform_handler(
 /// The answer of an act that was not performed.
 fn perform_refusal(refusal: &PerformRefusal) -> Response {
     let status = match refusal {
-        PerformRefusal::NotFound | PerformRefusal::Effect(EffectRefusal::NoCredential) => {
-            StatusCode::NOT_FOUND
-        }
+        PerformRefusal::NotFound
+        | PerformRefusal::Effect(
+            EffectRefusal::NoCredential | EffectRefusal::Untrusted | EffectRefusal::NoApp,
+        ) => StatusCode::NOT_FOUND,
         PerformRefusal::Payload => StatusCode::BAD_REQUEST,
         PerformRefusal::Refused(ActRefusal::Performed)
-        | PerformRefusal::Effect(EffectRefusal::Outdated | EffectRefusal::OtherTicket) => {
-            StatusCode::CONFLICT
-        }
+        | PerformRefusal::Effect(
+            EffectRefusal::Outdated
+            | EffectRefusal::OtherTicket
+            | EffectRefusal::AppListed
+            | EffectRefusal::PlatformClient,
+        ) => StatusCode::CONFLICT,
         PerformRefusal::Refused(_) => StatusCode::FORBIDDEN,
         PerformRefusal::Effect(EffectRefusal::OtherKind) => StatusCode::UNPROCESSABLE_ENTITY,
         PerformRefusal::Effect(EffectRefusal::Vault(refused)) => vault_status(*refused),
@@ -326,17 +378,30 @@ fn perform_refusal(refusal: &PerformRefusal) -> Response {
             return internal();
         }
     };
-    platform_error(status, refusal.to_string())
+    match refusal {
+        PerformRefusal::Effect(EffectRefusal::AppListed) => {
+            platform_refusal(status, refusal.to_string(), Reason::AppListed)
+        }
+        PerformRefusal::Effect(EffectRefusal::PlatformClient) => {
+            platform_refusal(status, refusal.to_string(), Reason::PlatformClient)
+        }
+        _ => platform_error(status, refusal.to_string()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+
     use crate::http::contract::round_trips;
 
     use super::super::http::{
         EmptyBody, ProvidersBody, SessionBody, SignInBody, SignInRequestBody,
     };
-    use super::{ActBody, ActRequestBody, PayloadBody, PerformedBody};
+    use super::{
+        ActBody, ActRequestBody, AppNameBody, EffectRefusal, PayloadBody, PerformRefusal,
+        PerformedBody, perform_refusal,
+    };
 
     const PLATFORM: &str = "external/platform.openapi.json";
 
@@ -348,8 +413,38 @@ mod tests {
         round_trips::<SessionBody>(PLATFORM, "ConsoleSession");
         round_trips::<EmptyBody>(PLATFORM, "Empty");
         round_trips::<ActRequestBody>(PLATFORM, "ActRequest");
+        round_trips::<AppNameBody>(PLATFORM, "AppName");
         round_trips::<ActBody>(PLATFORM, "Act");
         round_trips::<PerformedBody>(PLATFORM, "PerformedAct");
         round_trips::<PayloadBody>(PLATFORM, "ActPayload");
+    }
+
+    /// The body of a refused perform, as JSON.
+    async fn body_of(refusal: PerformRefusal) -> (StatusCode, serde_json::Value) {
+        let answer = perform_refusal(&refusal);
+        let status = answer.status();
+        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_app_refused_as_listed_or_as_the_platform_client_names_its_case() {
+        let listed = EffectRefusal::AppListed.to_string();
+        let (status, body) = body_of(EffectRefusal::AppListed.into()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"], listed.as_str());
+        assert_eq!(body["reason"], "app_listed");
+        let client = EffectRefusal::PlatformClient.to_string();
+        let (status, body) = body_of(EffectRefusal::PlatformClient.into()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"], client.as_str());
+        assert_eq!(body["reason"], "platform_client");
+        // Every other refusal keeps its body as it was, its words alone.
+        let outdated = EffectRefusal::Outdated.to_string();
+        let (status, body) = body_of(EffectRefusal::Outdated.into()).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body, serde_json::json!({ "error": outdated }));
     }
 }

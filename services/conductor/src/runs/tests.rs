@@ -1,16 +1,21 @@
 //! Runs against conductor's own migrations in PostgreSQL 18, as the application role: handing them
-//! out, the sessions a run's end tells, and, in `calls`, the calls a run asks for. Each test's name
-//! ends in `in_postgres`, so `moon run repo:integration` runs them apart.
+//! out, the sessions a run's end tells, in `calls`, the calls a run asks for, in `steps`, each saved
+//! as a step, waited on, replayed and sent once, and in `versions`, the version whose component
+//! each runs. Each test's name ends in `in_postgres`, so `moon run repo:integration` runs them
+//! apart.
 
 mod calls;
+mod steps;
+mod versions;
 
 use std::sync::Mutex;
 
 use crate::database::testing::{Database, PROJECT, database, run};
 use crate::database::{StoreError, Work};
 use crate::governance::ToolName;
-use crate::ids::{AgentSessionId, ProjectId, RunId};
-use crate::record::PgRecord;
+use crate::ids::{AgentSessionId, ApprovalId, ProjectId, RunId};
+use crate::platform::without_vault;
+use crate::trees::InterfaceTree;
 
 use super::adapters::postgres::PgRuns;
 use super::application::{FinishError, fail, finish_run};
@@ -19,27 +24,34 @@ use super::ports::{Finish, Pending, RunStore, Sessions};
 
 const SESSION: &str = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
 
+/// Takes one queued run of `project`, in a transaction of its own: the run taken, if any.
+async fn claim(runs: &PgRuns, project: &ProjectId) -> Option<RunId> {
+    let mut work = runs.begin(project).await.unwrap();
+    let claimed = runs.claim(&mut work, project).await.unwrap();
+    work.commit().await.unwrap();
+    claimed.map(|(work, _)| work.run)
+}
+
 #[tokio::test]
 async fn hands_out_only_a_queued_run_and_only_once_in_postgres() {
     let database = database().await;
     let project = ProjectId::parse(PROJECT).unwrap();
     let runs = PgRuns::new(database.app.clone());
     run(&database, PROJECT, "waiting").await;
-    assert_eq!(runs.claim(&project).await.unwrap(), None);
+    assert_eq!(claim(&runs, &project).await, None);
     let queued = run(&database, PROJECT, "queued").await;
     let tasks: Vec<_> = (0..8)
         .map(|_| {
             let (runs, project) = (runs.clone(), project.clone());
-            tokio::spawn(async move { runs.claim(&project).await.unwrap() })
+            tokio::spawn(async move { claim(&runs, &project).await })
         })
         .collect();
     let mut won = Vec::new();
     for task in tasks {
         won.extend(task.await.unwrap());
     }
-    assert_eq!(won.len(), 1);
-    assert_eq!(won[0].run, queued);
-    assert_eq!(runs.claim(&project).await.unwrap(), None);
+    assert_eq!(won, [queued]);
+    assert_eq!(claim(&runs, &project).await, None);
 }
 
 /// Sessions that remember each step told its run ended, or refuse to be told.
@@ -63,6 +75,16 @@ impl Sessions for Told {
         }
         let told = (session.to_string(), step.to_owned());
         self.steps.lock().unwrap().push(told);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn run_waits<'a>(
+        &'a self,
+        _work: &'a mut Work,
+        _project: &'a ProjectId,
+        _step: (&'a AgentSessionId, &'a str),
+        _waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+    ) -> Pending<'a, ()> {
         Box::pin(std::future::ready(Ok(())))
     }
 }
@@ -93,6 +115,7 @@ fn succeeded() -> Finish<'static> {
         outcome: Outcome::Succeeded,
         output: "{}",
         startup_micros: 1,
+        run_micros: 2,
     }
 }
 
@@ -102,7 +125,7 @@ async fn a_run_a_session_started_tells_it_when_it_ends_in_the_same_transaction_i
     let project = ProjectId::parse(PROJECT).unwrap();
     let (runs, record) = (
         PgRuns::new(database.app.clone()),
-        PgRecord::new(database.app.clone()),
+        without_vault(&database.app),
     );
     let running = of_session(&database, "running", "t1/a1/c1").await;
     let refusing = Told {
@@ -120,7 +143,8 @@ async fn a_run_a_session_started_tells_it_when_it_ends_in_the_same_transaction_i
     let queued = of_session(&database, "queued", "t1/a1/c2").await;
     let alone = run(&database, PROJECT, "waiting").await;
     let tools = [ToolName::parse("add_note").unwrap()];
-    let failed = fail((&runs, &told), &project, &tools, "revoked")
+    let governor = without_vault(&database.app);
+    let failed = fail((&runs, &told, &governor), &project, &tools, "revoked")
         .await
         .unwrap();
     assert_eq!(failed.len(), 2);

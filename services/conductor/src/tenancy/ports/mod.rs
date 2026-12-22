@@ -6,10 +6,10 @@ use std::future::Future;
 use protocol::{ProjectKey, Sealed};
 
 use crate::database::{StoreError, Work};
-use crate::ids::{InvitationId, OperatorId, ProjectId};
+use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
 pub use crate::vault::VaultError;
 
-use super::domain::{NewProject, ProviderClient, SecretState};
+use super::domain::{App, AppRefusal, AppSecret, NewProject, ProviderClient, SecretState};
 
 /// A project just made: its id, and the token of its first project admin's invitation, shown once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +135,50 @@ pub trait TenancyStore: Sync {
         project: &ProjectId,
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Lists `app`, `(issuer, client_id)`, as part of `work`, added by `person`; the secret it is
+    /// given, shown once, or why it cannot be added.
+    fn add_app(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+        person: &PersonId,
+    ) -> impl Future<Output = Result<Result<String, AppRefusal>, StoreError>> + Send;
+
+    /// Deletes `app`, as part of `work`, once no exchange or check of a token traded through it is
+    /// under way; `false` when the project does not list it.
+    fn remove_app(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The apps `project` lists, by issuer then client id.
+    fn apps(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<App>, StoreError>> + Send;
+
+    /// Each app of `project` whose client id is the one `presented`, `(client_id, secret)`, at any
+    /// of its issuers, with the SHA-256 of its secret and of the secret presented, held as part of
+    /// `work` so it is removed only after the work ends.
+    fn app_secrets(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        presented: (&str, &str),
+    ) -> impl Future<Output = Result<Vec<AppSecret>, StoreError>> + Send;
+
+    /// The first whole second, since the Unix epoch, from when `app` was added, held as part of
+    /// `work` so it is removed only after the work ends; `None` when the project does not list it.
+    fn app_added(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+    ) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send;
 }
 
 /// `vault`, the credential store: it makes each project's key and stores sealed client secrets,

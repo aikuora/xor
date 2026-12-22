@@ -1,5 +1,6 @@
 //! The agent loop against conductor's own migrations in PostgreSQL 18, through its APIs as
-//! `conductor serve` serves them: sessions and messages through the platform API, turns taken up
+//! `conductor serve` serves them: sessions and messages through the platform API, each call as the
+//! end user whose platform token an app traded for, turns taken up
 //! as a replica takes them, and a fake of `egress`'s model calls that records each call and its
 //! outcome through the record-before-sending API and answers as the test's script says. The clock
 //! never waits. Each attack the security zones name has its own test, named as what it defends.
@@ -13,6 +14,7 @@ mod turns;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
@@ -24,6 +26,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
+use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::ADMIN;
 use crate::identity::tests::modelled::agents;
 use crate::identity::tests::{Answer, Call, Platformed, platformed_with};
@@ -37,7 +40,7 @@ use super::ports::{Clock, Held, TurnError};
 const SESSIONS: &str = "/v1/projects/{project_id}/sessions";
 const SESSION: &str = "/v1/projects/{project_id}/sessions/{session_id}";
 const MESSAGES: &str = "/v1/projects/{project_id}/sessions/{session_id}/messages";
-const EVENTS: &str = "/v1/projects/{project_id}/sessions/{session_id}/events";
+pub const EVENTS: &str = "/v1/projects/{project_id}/sessions/{session_id}/events";
 
 /// What the fake of `egress` does with the next model call.
 #[derive(Debug, Clone)]
@@ -252,8 +255,11 @@ pub async fn agents_platform() -> Agents {
     let base = serve(models.clone()).await;
     let mut kept = None;
     let platformed = platformed_with(|platform| {
+        let mut streams = platform.streams.clone();
+        streams.recheck = Duration::ZERO;
         let platform = Platform {
             models: EgressModels::new(&base, ModelCallTime::default()).unwrap(),
+            streams,
             ..platform
         };
         kept = Some(platform.clone());
@@ -295,8 +301,19 @@ impl Agents {
         self.models.script.lock().unwrap().asked.clone()
     }
 
+    /// The platform token of `END_USER`, who every test's sessions belong to unless it names
+    /// another.
+    pub async fn token(&self) -> String {
+        self.platformed.end_user(END_USER).await
+    }
+
     pub async fn open(&self, agent: &str) -> Answer {
-        let call = Call::new("POST", SESSIONS, &[self.project()]);
+        self.open_as(&self.token().await, agent).await
+    }
+
+    /// Opens a session with `agent` as the end user whose platform token is `token`.
+    pub async fn open_as(&self, token: &str, agent: &str) -> Answer {
+        let call = Call::new("POST", SESSIONS, &[self.project()]).with_token(token);
         self.platformed
             .send(call.json(&json!({"agent": agent})))
             .await
@@ -310,12 +327,23 @@ impl Agents {
     }
 
     pub async fn read(&self, session: &str) -> Value {
-        let call = Call::new("GET", SESSION, &[self.project(), session]);
-        self.platformed.send(call).await.json()
+        self.read_as(&self.token().await, session).await.json()
+    }
+
+    /// Reads `session` as the end user whose platform token is `token`.
+    pub async fn read_as(&self, token: &str, session: &str) -> Answer {
+        let call = Call::new("GET", SESSION, &[self.project(), session]).with_token(token);
+        self.platformed.send(call).await
     }
 
     pub async fn message(&self, session: &str, id: &str, text: &str) -> Answer {
-        let call = Call::new("POST", MESSAGES, &[self.project(), session]);
+        self.message_as(&self.token().await, session, (id, text))
+            .await
+    }
+
+    /// Sends the message `(id, text)` to `session` as the end user whose platform token is `token`.
+    pub async fn message_as(&self, token: &str, session: &str, (id, text): (&str, &str)) -> Answer {
+        let call = Call::new("POST", MESSAGES, &[self.project(), session]).with_token(token);
         let body = json!({"id": id, "text": text});
         self.platformed.send(call.json(&body)).await
     }
@@ -329,7 +357,8 @@ impl Agents {
     }
 
     pub async fn events_page(&self, session: &str, query: &'static str) -> Answer {
-        let mut call = Call::new("GET", EVENTS, &[self.project(), session]);
+        let token = self.token().await;
+        let mut call = Call::new("GET", EVENTS, &[self.project(), session]).with_token(&token);
         call.query = query;
         self.platformed.send(call).await
     }

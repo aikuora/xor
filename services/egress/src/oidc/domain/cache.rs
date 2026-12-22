@@ -118,7 +118,7 @@ impl Cache {
 mod tests {
     use serde_json::json;
 
-    use super::super::discovery::ClientAuth;
+    use super::super::discovery::{ClientAuth, SignIn};
     use super::*;
 
     fn keys(kids: &[&str]) -> KeySet {
@@ -132,10 +132,12 @@ mod tests {
     fn known(at: u64) -> Known {
         Known {
             endpoints: Endpoints {
-                authorization: "https://accounts.example/authorize".to_owned(),
-                token: "/token".to_owned(),
+                sign_in: Some(SignIn {
+                    authorization: "https://accounts.example/authorize".to_owned(),
+                    token: "/token".to_owned(),
+                    auth: ClientAuth::Basic,
+                }),
                 keys: "/keys".to_owned(),
-                auth: ClientAuth::Basic,
             },
             keys: keys(&["one"]),
             fetched: Moment(at),
@@ -192,6 +194,19 @@ mod tests {
             );
         }
         assert_eq!(cache.step(Some("rotated"), Moment(1060)), Step::Fetch);
+    }
+
+    #[test]
+    fn a_key_the_provider_removed_is_answered_for_at_most_five_minutes() {
+        let cache = fetched(1000);
+        assert_eq!(
+            cache.step(Some("one"), Moment(1299)),
+            Step::Kept(known(1000))
+        );
+        assert_eq!(cache.step(Some("one"), Moment(1300)), Step::Fetch);
+        let mut failing = fetched(1000);
+        failing.asked(Moment(1290));
+        assert_eq!(failing.step(Some("one"), Moment(1300)), Step::Wait);
     }
 
     #[test]

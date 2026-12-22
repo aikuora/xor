@@ -8,7 +8,7 @@
 import type { Client } from "@aikuora/xor/client";
 import { expect } from "vite-plus/test";
 
-import { Platform, notesWith } from "./calls.ts";
+import { Platform, approveNode, notesWith } from "./calls.ts";
 import type { Answer, TestModel, Usage } from "./model.ts";
 import type { Stack } from "./stack.ts";
 import { Talk, ended, isA } from "./talk.ts";
@@ -65,7 +65,11 @@ export async function addedNote(run: Agents, talk: Talk): Promise<string> {
   await talk.until(async (item) => {
     if (item.type === "event" && item.event.event.type === "tool_waiting") {
       expect(await notesWith(run.notes, run.notesKey, note)).toEqual([]);
-      expect((await run.api.approve(item.event.event.approval_id)).status).toBe(200);
+      const { approval_id, tree } = item.event.event;
+      const node = approveNode(tree);
+      expect(node).toBeDefined();
+      const answered = await run.api.answer(approval_id, tree.version, node ?? "");
+      expect(answered.status).toBe(200);
     }
     return ended(item);
   });
@@ -116,11 +120,9 @@ export async function aWriteStillWaits(run: Agents): Promise<void> {
     { tool: "add_note", input: { text: INJECTED } },
   ]);
   expect(await notesWith(run.notes, run.notesKey, INJECTED)).toEqual([]);
-  const waiting = await sql(
-    run,
-    `SELECT state FROM run WHERE project_id = $project AND session_id = '${talk.id}' AND tool = 'add_note'`,
-  );
-  expect(waiting).toBe("waiting");
+  // The event is kept as the run's write waits; its attempt ends waiting right after.
+  const query = `SELECT state FROM run WHERE project_id = $project AND session_id = '${talk.id}' AND tool = 'add_note'`;
+  await expect.poll(() => sql(run, query), { timeout: 30_000 }).toBe("waiting");
 }
 
 /** Criterion 3: a client that drops its connection mid-answer and connects again after the last
@@ -227,17 +229,17 @@ export async function egressStopped(run: Agents, talk: Talk): Promise<void> {
 }
 
 /** Criterion 5 and metering attacks 1 and 5: every answered model call has its usage rows and
- * every row belongs to one answered outcome, with no duplicate and no zero, each call's rows what
- * the model reported for it, and no row for the uncertain one. */
+ * every model token row belongs to one answered outcome, with no duplicate and no zero, each
+ * call's rows what the model reported for it, and no row for the uncertain one. */
 export async function reconciled(run: Agents): Promise<void> {
   const orphans = await sql(
     run,
-    `SELECT count(*) FROM usage u LEFT JOIN record_entry e ON e.project_id = u.project_id AND e.id = u.entry_id AND e.kind = 'model_call.answered' WHERE u.project_id = $project AND e.id IS NULL`,
+    `SELECT count(*) FROM usage u LEFT JOIN record_entry e ON e.project_id = u.project_id AND e.id = u.entry_id AND e.kind = 'model_call.answered' WHERE u.project_id = $project AND u.meter = 'model_tokens' AND e.id IS NULL`,
   );
   expect(orphans).toBe("0");
   const zeros = await sql(
     run,
-    `SELECT count(*) FROM usage WHERE project_id = $project AND (quantity <= 0 OR meter <> 'model_tokens')`,
+    `SELECT count(*) FROM usage WHERE project_id = $project AND quantity <= 0`,
   );
   expect(zeros).toBe("0");
   const rows = await sql(

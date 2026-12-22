@@ -1,5 +1,6 @@
-// The frame of a dialog that revokes: its mark, its question, what it stops, and its decision.
-import { BanGlyph, Dialog, Text } from "@aikuora/ui";
+// The frame of a dialog that revokes: its mark, its question, what it stops, and its decision,
+// which for an act says the person signs in again first.
+import { ArrowRightGlyph, BanGlyph, Button, Dialog, ShieldCheckGlyph, Text } from "@aikuora/ui";
 import { useRef } from "react";
 import type { ReactElement, ReactNode } from "react";
 
@@ -37,5 +38,36 @@ export function RevokeDialog({
         <Dialog.Footer className="items-center">{children}</Dialog.Footer>
       </Dialog.Popup>
     </Dialog.Root>
+  );
+}
+
+/** Cancelling, or going on to sign in again for the act, which then revokes. */
+export function SignInAgainDecision({
+  label,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  label: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}): ReactElement {
+  return (
+    <>
+      <span className="mr-auto flex items-center gap-ui-2 text-meta text-muted">
+        <ShieldCheckGlyph />
+        You’ll sign in again first.
+      </span>
+      <Button.Root variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button.Root>
+      <Button.Root variant="danger" loading={busy} onClick={onConfirm}>
+        {label}
+        <Button.Icon>
+          <ArrowRightGlyph />
+        </Button.Icon>
+      </Button.Root>
+    </>
   );
 }

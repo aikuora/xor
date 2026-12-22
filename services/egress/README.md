@@ -1,12 +1,14 @@
 # egress
 
 The only way out of the platform. It sends a run's call to its external system with the
-connector's credential, only after `conductor` recorded the call, and strikes the credential from
+connector's credential, built only from the facts its request names, only after `conductor`
+recorded the call, and strikes the credential from
 what it answers, in every form an external system may echo it: raw (also in JSON that escapes `/`), base64 (also inside a Basic
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
 write. It also reaches the OIDC providers a project trusts for `conductor`, which signs project admins
-in with them in flow 3: each provider's authorization endpoint and key set, and the exchange of an
-authorization code with the project's client secret, which never leaves `egress`. And it sends an
+in with them in flow 3: each provider's key set, with its authorization endpoint when a project
+admin may sign in through it, and the exchange of an authorization code with the project's client
+secret, which never leaves `egress`. And it sends an
 agent session's model call to its model provider through rig, only after `conductor` recorded it,
 with the key `vault` opens for that provider, and streams the answer back line by line with the key
 struck from every line.
@@ -18,9 +20,13 @@ internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_UR
 key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential, each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
-object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`.
+object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
+an issuer whose key set is at another origin, to `{"base", "keys"}`, where `keys` is that origin,
+reached there directly, such as `{"https://accounts.google.com": {"base":
+"https://accounts.google.com", "keys": "https://www.googleapis.com"}}`.
 `XOR_EGRESS_PROVIDERS` may be absent or empty, for a platform with no provider; each issuer and each
-base must be an http or https URL, and an issuer has no query or fragment. Each kind of model
+base must be an http or https URL, an issuer has no query or fragment, and a `keys` is an http or
+https origin, with no user, path, query or fragment. Each kind of model
 provider is reached at its official address, `https://api.anthropic.com` for `anthropic` and
 `https://api.openai.com/v1` for `openai`, unless `XOR_EGRESS_MODEL_PROVIDERS`, a JSON object of
 kinds to base URLs such as `{"anthropic": "http://model:8080"}`, replaces the whole table: a kind
@@ -43,10 +49,10 @@ flowchart LR
   calls["calls: send_call"]
   oidc_http["oidc http adapter: POST /v1/oidc/provider, POST /v1/oidc/token"]
   oidc["oidc: provider, exchange"]
-  conductor["conductor adapter: record before sending"]
+  conductor["conductor adapter: record before sending, then the call's outcome"]
   vault["vault adapters: the connector's credential, the client secret"]
   external["connectors adapter: the external systems"]
-  providers["providers adapter: each provider at its configured base URL"]
+  providers["providers adapter: each provider at its configured base URL, a key set at its configured origin"]
   models_http["models http adapter: POST /v1/models/calls"]
   models["models: call_model"]
   records["conductor adapter: record the model call, then its outcome"]
@@ -57,6 +63,7 @@ flowchart LR
   calls -- "1. record" --> conductor
   calls -- "2. credential" --> vault
   calls -- "3. send" --> external
+  calls -- "4. outcome" --> conductor
   conductor_in -- "a provider, a code exchange" --> oidc_http
   oidc_http --> oidc
   oidc -- "discovery, key set, token" --> providers
@@ -70,11 +77,25 @@ flowchart LR
 ```
 
 **calls** owns nothing persistent. A call's request is one `conductor` issued for one call of a
-run, naming its sequence within the run, which egress passes unchanged to the record, so the record
-judges that call and no other. `send_call` records the call, then opens the credential of its
-connector, then sends it with `Authorization: Bearer <credential>`, and replaces every occurrence of
-the credential in the answer's body with `[credential]`. If `conductor` refuses the call or cannot
-be asked, nothing is sent. A `Secret` never prints itself in a debug form. Interface: `router`,
+run, naming its step, its sequence within the run, the facts its endpoint declares in the body and
+the call's facts in canonical form, which egress passes unchanged to the record, so the record
+judges that call and no other. `send_call` first reads the tool's body with `protocol`'s
+`canonical`, the rules `conductor` read it by, with the request's declaration (any field is a fact
+when it has none), and refuses the call, with nothing recorded, opened or sent, unless the body
+holds exactly the request's facts: a field no fact declares, a header's name among them, since a
+tool's call has no headers of its own, a key given twice, a number not in its shortest form, an
+integer beyond 2^53 - 1 in magnitude, or another fact or value. The call that leaves is built from the request's facts alone, written in
+canonical form, with no body when they are empty (`leaving`). `send_call` records that call, then
+opens the credential of its connector, then sends it with the headers egress writes itself:
+`Authorization: Bearer <credential>`, `Idempotency-Key: <step id>`, and the `Host` and
+`Content-Length` `link` writes from the connector's address and the body; no header of the request
+`sandbox` sent egress goes on. It replaces every occurrence of the credential in the answer's body
+with `[credential]`. If `conductor` refuses the call or cannot be asked, nothing is sent. The call's outcome then goes to `conductor`, which
+keeps it as its step's answer: the answer with the credential struck, or uncertain when the
+external system gave none within `link`'s call time limit; the run gets the answer only once
+`conductor` took it, and `502` otherwise, so a run never acts on an answer its replay would not
+get back. The declaration and the facts come from the request `sandbox` carries, which is not
+signed yet. A `Secret` never prints itself in a debug form. Interface: `router`,
 `Ports`, `EgressPorts`, and the adapters `ConductorRecorder`, `VaultCredentials` and `Connectors`.
 
 **oidc** owns, in memory only, what it keeps of each provider. It reaches a provider only at the
@@ -82,13 +103,21 @@ base URL configured for its issuer: it reads the discovery document at `<base UR
 path>/.well-known/openid-configuration`, believes it only when its `issuer` is exactly the
 configured issuer and its `authorization_endpoint`, `token_endpoint` and `jwks_uri` each have the
 issuer's origin (scheme, host and port), and then reaches the key set and the token endpoint at
-their path under the base URL, never at the address the document gives. It keeps a provider's
-endpoints and key set 5 minutes per issuer; asked with a key id the kept set lacks, it asks the
-provider again only when it last asked at least a minute ago, and otherwise answers the kept set; a
-provider that failed is asked again only after a minute too. One request at a time asks a given
-provider. Every address, each configured issuer and base URL and each endpoint a discovery
-document names, is read at the edge with `link`'s `Url` (http or https only, and an issuer or base
-without a query or fragment), so the domain compares origins without parsing. The domain reads no
+their path under the base URL, never at the address the document gives. For an issuer configured
+with `keys`, it believes the discovery document when its `issuer` is exactly the configured issuer
+and its `jwks_uri` has the `keys` origin, whatever origins its other endpoints have, and fetches the
+key set at the `jwks_uri`'s path at that origin, never at another address. Such a provider is
+believed only for its key set: `provider` answers no authorization endpoint for it, and `exchange`
+refuses it before asking `vault`, so no project admin signs in through it and no client secret
+reaches its token endpoint. It keeps a provider's endpoints and key set 5 minutes per issuer, so a
+key the provider removed is answered for at most 5 minutes; asked with a key id the kept set lacks,
+it asks the provider again only when it last asked at least a minute ago, and otherwise answers the
+kept set; a provider that failed is asked again only after a minute too, and a set older than 5
+minutes is never answered. One request at a time asks a given provider. Every address, each
+configured issuer, base URL and key set origin and each endpoint a discovery document names, is
+read at the edge with `link`'s `Url` (http or https only, an issuer or base without a query or
+fragment, and a key set origin with no path either), so the domain compares origins without
+parsing. The domain reads no
 clock: the time comes through the `Clock` port, a monotonic clock in `SystemClock` and a clock the
 tests move by hand. A code exchange opens the project's client secret
 from `vault` (`purpose: "oidc-client"`) and posts the authorization-code grant
@@ -101,6 +130,7 @@ and secret `link` form-encodes first as RFC 6749 section 2.3.1 says, when the pr
 holds the secret raw, JSON-escaped or form-encoded, which egress refuses. `ClientSecret` and the
 grant never print themselves in a debug form, and no error names the secret. Interface: `router`,
 `Oidc`, `Ports`, `OidcPorts`, `Providers`, `providers` (the configured map read at the edge),
+`Reach` (where the operator has one issuer reached),
 `Clock`, and the adapters `ProviderLinks`,
 `VaultSecrets` and `SystemClock`.
 
@@ -140,21 +170,30 @@ adapters `ConductorRecords`, `VaultKeys` and `RigProviders`.
 ## Contracts
 
 Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
-contract: `{request, body}` answers `200 {status, body}` or `502 {error}` when nothing was sent.
+contract: `{request, body}`, at most 272 KiB (`CALL_MAX_BYTES`), room for a body of 64 KiB beside
+its request's facts as long, each escaped its longest, answers `200 {status, body}`, `409 {error}`
+when the body is not exactly its request's facts and nothing was recorded or sent, `413 {error}`
+over 272 KiB, with nothing recorded or sent, or `502 {error}` when the run gets no answer: nothing
+was sent, as the call was not recorded or its connector has no credential; whether it was sent is
+uncertain, as no answer came, and it is recorded so; or it was answered and `conductor` did not
+take the answer.
 Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, for
 `conductor`: `POST /v1/oidc/provider` takes `{issuer, kid?}` and answers
-`200 {authorization_endpoint, key_set}`; `POST /v1/oidc/token` takes `{project_id, issuer,
-client_id, code, verifier, redirect_uri}` and answers `200 {response}`, the provider's token
-response. An issuer `egress` is not configured for is `404`, a project with no client secret for
-the provider `409`, the provider refusing the code exchange `422`, and a provider that cannot be
-reached or believed `502`; a request outside the contract is `400`, or `413` over 16 KiB.
+`200 {authorization_endpoint?, key_set}`, with `authorization_endpoint` only for a provider a
+project admin may sign in through, and only `key_set` for one configured with `keys`;
+`POST /v1/oidc/token` takes `{project_id, issuer, client_id, code, verifier, redirect_uri}` and
+answers `200 {response}`, the provider's token response. An issuer `egress` is not configured for
+is `404`, a project with no client secret for the provider `409`, the provider refusing the code
+exchange `422`, and a provider that cannot be reached or believed, or, for a code exchange, one
+believed only for its key set, `502`; a request outside the contract is `400`, or `413` over 16 KiB.
 `POST /v1/models/calls` takes a `ModelCallRequest` and answers `200` with
 `application/x-ndjson`, one line each: `{"text": {"text"}}`, `{"choice": {"id", "tool",
 "input"}}`, then `{"end": {"entry_id"}}` or `{"failed": {"code", "retry_after"?}}`. A kind with no
 address is `404`, a call `conductor` refuses to record `409`, `conductor` out of reach `502`, a
 request outside the contract `400`, and one over 8 MiB `413`; in every one of those, nothing was
 sent.
-Consumes the [record before sending](../../contracts/internal/record.openapi.json) and
+Consumes the [record before sending](../../contracts/internal/record.openapi.json), its outcome
+route for each connector call's too, and
 [credential](../../contracts/internal/credential.openapi.json) APIs; it asks `vault` with
 `purpose: "connector"` for a call, `purpose: "oidc-client"` for a code exchange and
 `purpose: "model"` for a model call. It consumes each model provider's own API, Anthropic's
@@ -173,9 +212,17 @@ by one.
 
 External calls, credentials and identity, whose attack lists are `security/external-calls.md`,
 `security/credentials.md` and `security/identity.md` in the system's direction repository. Each
-attack the OIDC requests defend (unknown key ids forcing key-set fetches, a discovery document
-pointing at another origin or naming another issuer, a key-set address used to reach another host,
-and the client secret leaving `egress`) has its own test in `src/api/tests/attacks.rs`. Each attack
+attack a run's call defends (a fact other than the approved one or written another way, the
+approved fact beside another value elsewhere, a header the tool tries to set or `sandbox` sends,
+and the credential echoed back in the answer) has its own test in `src/api/tests/call_attacks.rs`,
+against a fake external system that keeps whatever reaches it, and in `src/calls/domain/leaving.rs`.
+Each
+attack the OIDC requests defend (unknown key ids forcing key-set fetches, a key the provider
+removed kept in use past 5 minutes, a discovery document pointing at another origin or naming
+another issuer, a key-set address used to reach another host or at another origin than the one
+configured for it, a code exchanged with a provider believed only for its key set, and the client
+secret leaving `egress`) has its own test in `src/api/tests/attacks.rs`, against fakes that include
+a provider shaped as Google, its key set at another origin. Each attack
 the model calls defend (two providers of one kind each sent with its own key, a kind changed under
 the same name sending nothing with the old key, the key echoed in any form even split, a model call
 and a connector call each asking only for its own credential, an answer that never ends or goes
@@ -197,14 +244,21 @@ sequenceDiagram
   participant V as VaultCredentials
   participant X as Connectors
   H->>A: the call
-  A->>C: record it
+  A->>A: its body exactly its request's facts in canonical form, or 409, nothing recorded or sent
+  A->>C: record it, its body the request's facts
   alt refused or no answer
     A-->>H: not recorded, 502, nothing sent
   else 201
     A->>V: the connector's credential
-    A->>X: method and path below the base URL, with the credential
-    X-->>A: status and body
-    A-->>H: the answer with the credential struck, 200
+    A->>X: method and path below the base URL, the facts, the credential and the step as idempotency key
+    alt no answer
+      A->>C: the call's outcome, uncertain
+      A-->>H: 502
+    else answered
+      X-->>A: status and body
+      A->>C: the call's outcome, the answer with the credential struck
+      A-->>H: the answer with the credential struck, 200, or 502 when conductor did not take it
+    end
   end
 ```
 
@@ -225,11 +279,11 @@ sequenceDiagram
     O-->>H: 502
   else ask the provider
     O->>P: discovery document at the base URL
-    O->>O: issuer equal, every endpoint at the issuer's origin, or 502
-    O->>P: key set at its path under the base URL
+    O->>O: issuer equal, and every endpoint at the issuer's origin, or with keys the key set at that origin, or 502
+    O->>P: key set at its path under the base URL, or with keys at that origin
     O->>K: keep them, 5 minutes
   end
-  O-->>H: authorization endpoint and key set, 200
+  O-->>H: key set, with the authorization endpoint unless configured with keys, 200
 ```
 
 ```mermaid
@@ -240,6 +294,9 @@ sequenceDiagram
   participant P as ProviderLinks
   H->>O: exchange(project, issuer, client id, code, verifier, redirect URI)
   O->>O: the provider's endpoints, as above
+  alt believed only for its key set
+    O-->>H: 502
+  end
   O->>V: the client secret, purpose oidc-client
   alt vault has none
     O-->>H: 409

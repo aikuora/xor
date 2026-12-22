@@ -1,0 +1,123 @@
+// What the search after console's end-to-end flow looks for, and where it looks: each secret the
+// flow handled in every form an echo could carry it, the key conductor signs platform tokens with
+// as its file holds it and as its 32 bytes, and the header every platform token that key signs
+// begins with; in every place the stack, the browsers and the model keep text, each named by
+// where it is.
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
+
+import { expect } from "vite-plus/test";
+
+/** Where text was kept, each place by its name, with its texts. */
+export type Places = ReadonlyMap<string, string[]>;
+
+/** A secret, by its name, and its forms, each by its name. */
+export interface Sought {
+  name: string;
+  forms: ReadonlyMap<string, string>;
+}
+
+/** An Ed25519 private key's PKCS#8 (RFC 8410): a fixed 16-byte prefix, then the key's 32 bytes. */
+const PKCS8_PREFIX_BYTES = 16;
+const ED25519_KEY_BYTES = 32;
+
+/** Base64url with the padding base64 would have. */
+function padded(url: string): string {
+  return url.padEnd(Math.ceil(url.length / 4) * 4, "=");
+}
+
+/** `forms` with each form the same as one before it left out. */
+function distinct(forms: [string, string][]): ReadonlyMap<string, string> {
+  const kept = new Map<string, string>();
+  for (const [name, form] of forms) {
+    if (![...kept.values()].includes(form)) kept.set(name, form);
+  }
+  return kept;
+}
+
+/** The secret in each form attack 10 of `security/credentials.md` lists for an echo, by name: raw,
+ * base64 standard and URL-safe, each with and without padding, percent-encoded and form-encoded
+ * (`application/x-www-form-urlencoded`, a space as `+`). */
+export function formsOf(key: string): ReadonlyMap<string, string> {
+  const base64 = Buffer.from(key).toString("base64");
+  const url = Buffer.from(key).toString("base64url");
+  return distinct([
+    ["raw", key],
+    ["base64", base64],
+    ["unpadded base64", base64.replace(/=+$/, "")],
+    ["URL-safe base64", padded(url)],
+    ["unpadded URL-safe base64", url],
+    ["percent-encoded", encodeURIComponent(key)],
+    ["form-encoded", new URLSearchParams({ key }).toString().slice("key=".length)],
+  ]);
+}
+
+/** The keys conductor's key file holds, one per line, each PKCS#8 in base64. */
+function keyLines(file: string): string[] {
+  return file
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/** Each key of conductor's key file as the file holds it, and its 32 bytes in hex, base64 and
+ * base64url, each with and without padding. */
+export function signingKeyForms(file: string): ReadonlyMap<string, string> {
+  return distinct(
+    keyLines(file).flatMap((line, index) => {
+      const key = Buffer.from(line, "base64").subarray(PKCS8_PREFIX_BYTES);
+      expect(key).toHaveLength(ED25519_KEY_BYTES);
+      const base64 = key.toString("base64");
+      const url = key.toString("base64url");
+      const forms: [string, string][] = [
+        ["as its file holds it", line],
+        ["in hex", key.toString("hex")],
+        ["in base64", base64],
+        ["in unpadded base64", base64.replace(/=+$/, "")],
+        ["in base64url", url],
+        ["in padded base64url", padded(url)],
+      ];
+      return forms.map(([name, form]): [string, string] => [`key ${index + 1} ${name}`, form]);
+    }),
+  );
+}
+
+/** The RFC 7638 thumbprint of the public half of the key that signs, the file's first. */
+export function signingKeyId(file: string): string {
+  const [first = ""] = keyLines(file);
+  const key = createPrivateKey({ key: Buffer.from(first, "base64"), format: "der", type: "pkcs8" });
+  const { crv, kty, x } = createPublicKey(key).export({ format: "jwk" });
+  return createHash("sha256").update(JSON.stringify({ crv, kty, x })).digest("base64url");
+}
+
+/** The names of the forms of `forms` any of `texts` holds. */
+export function echoed(forms: ReadonlyMap<string, string>, ...texts: string[]): string[] {
+  return [...forms]
+    .filter(([, form]) => texts.some((text) => text.includes(form)))
+    .map(([name]) => name);
+}
+
+/** Where each form of each secret is found among `places`, as `<secret> <form> in <place>`. */
+export function found(places: Places, sought: Sought[]): string[] {
+  return sought.flatMap(({ name, forms }) =>
+    [...places].flatMap(([where, texts]) =>
+      echoed(forms, ...texts).map((form) => `${name} ${form} in ${where}`),
+    ),
+  );
+}
+
+/** The names of the containers whose configuration mounts a file named `file`. */
+export function mounting(configurations: ReadonlyMap<string, string>, file: string): string[] {
+  return [...configurations]
+    .filter(([, inspected]) => {
+      const [container]: unknown[] = JSON.parse(inspected) as unknown[];
+      const mounts: unknown =
+        typeof container === "object" && container !== null
+          ? Reflect.get(container, "Mounts")
+          : undefined;
+      return (
+        Array.isArray(mounts) &&
+        mounts.some((mount: unknown) => String(Reflect.get(Object(mount), "Source")).endsWith(file))
+      );
+    })
+    .map(([name]) => name);
+}

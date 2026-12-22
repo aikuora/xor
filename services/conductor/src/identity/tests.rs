@@ -2,12 +2,18 @@
 //! `conductor serve` serves it, with a fake of `egress` that also plays each OIDC provider: it
 //! answers the key set of an RSA key made at test time, and hands out the ID tokens a test signs.
 //! A fake of `vault` keeps its credential contract, and `governed` deploys versions, runs their tool
-//! calls and records their calls through conductor's own APIs. Every answer conductor gives is
+//! calls and records their calls through conductor's own APIs. An app trades its end users' ID
+//! tokens for platform tokens in `exchange`, whose fake providers shaped as Google and as Apple sign
+//! theirs with `jsonwebtoken`; every end user's call carries one. Every answer conductor gives is
 //! checked against its contract. Each attack the security zones name has its own test, named as the
-//! attack, in `tokens`, `sign_in`, `sessions` and `acts`, and in governance's, credentials' and
-//! the record's tests, which use this harness and `modelled`'s model providers and agents.
+//! attack, in `tokens`, `sign_in`, `sessions`, `acts`, `exchange`, `end_users` and `apps`, and in
+//! governance's, credentials' and the record's tests, which use this harness and `modelled`'s model
+//! providers and agents.
 
 mod acts;
+mod apps;
+mod end_users;
+pub mod exchange;
 pub mod governed;
 pub mod modelled;
 mod sessions;
@@ -15,7 +21,7 @@ mod sign_in;
 mod tokens;
 pub mod vault;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
@@ -108,33 +114,54 @@ pub struct Provided {
     pub asked_kids: Vec<Option<String>>,
     /// The token requests it received.
     pub exchanges: Vec<Value>,
+    /// Whether it answers each provider as one it believes only for its key set: without an
+    /// authorization endpoint.
+    pub keys_only: bool,
+    /// The other issuers it answers, each with its key set and whether it is believed only for it.
+    pub others: HashMap<String, (Vec<Value>, bool)>,
+}
+
+/// Whether `keys` holds one whose key id is `kid`.
+fn holds(keys: &[Value], kid: &str) -> bool {
+    keys.iter().any(|key| key["kid"] == kid)
 }
 
 #[derive(Clone, Default)]
 pub struct Egress(pub Arc<Mutex<Provided>>);
 
+/// The provider `issuer` as `egress` answers it: the key set it holds, or, asked for a key id it
+/// lacks, the one it fetched again; `None` when `egress` has no such issuer configured.
+fn provided(provided: &Provided, issuer: &str, kid: Option<&str>) -> Option<(Vec<Value>, bool)> {
+    if let Some((keys, keys_only)) = provided.others.get(issuer) {
+        return Some((keys.clone(), *keys_only));
+    }
+    if ![ISSUER, OTHER_ISSUER].contains(&issuer) {
+        return None;
+    }
+    let keys = match kid {
+        Some(kid) if !holds(&provided.keys, kid) => provided.rotated.clone(),
+        _ => provided.keys.clone(),
+    };
+    Some((keys, provided.keys_only))
+}
+
 async fn provider(State(egress): State<Egress>, Json(asked): Json<Value>) -> Response {
     let issuer = asked["issuer"].as_str().unwrap_or_default().to_owned();
-    if ![ISSUER, OTHER_ISSUER].contains(&issuer.as_str()) {
+    let kid = asked["kid"].as_str().map(str::to_owned);
+    let mut kept = egress.0.lock().unwrap();
+    let Some((keys, keys_only)) = provided(&kept, &issuer, kid.as_deref()) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "not configured"})),
         )
             .into_response();
-    }
-    let kid = asked["kid"].as_str().map(str::to_owned);
-    let mut provided = egress.0.lock().unwrap();
-    let keys = if kid.is_some() {
-        provided.rotated.clone()
-    } else {
-        provided.keys.clone()
     };
-    provided.asked_kids.push(kid);
-    Json(json!({
-        "authorization_endpoint": format!("{issuer}/authorize"),
-        "key_set": {"keys": keys}
-    }))
-    .into_response()
+    kept.asked_kids.push(kid);
+    let mut answer = json!({"key_set": {"keys": keys}});
+    if !keys_only {
+        answer["authorization_endpoint"] = format!("{issuer}/authorize").into();
+    }
+    Json(answer).into_response()
 }
 
 async fn token(State(egress): State<Egress>, Json(asked): Json<Value>) -> Response {
@@ -212,6 +239,8 @@ pub struct Call<'a> {
     pub body: Option<String>,
     /// Sent as `Authorization: Bearer <credential>`.
     pub bearer: Option<String>,
+    /// Sent as `Authorization` whole, in place of `bearer`.
+    pub authorization: Option<String>,
 }
 
 impl<'a> Call<'a> {
@@ -226,7 +255,21 @@ impl<'a> Call<'a> {
             content_type: None,
             body: None,
             bearer: None,
+            authorization: None,
         }
+    }
+
+    /// With `body` as a form, from no browser.
+    pub fn form(mut self, body: String) -> Self {
+        self.content_type = Some("application/x-www-form-urlencoded");
+        self.body = Some(body);
+        self
+    }
+
+    /// As the end user whose platform token is `token`.
+    pub fn with_token(mut self, token: &str) -> Self {
+        self.bearer = Some(token.to_owned());
+        self
     }
 
     /// With `body` as JSON, from no browser.
@@ -277,6 +320,12 @@ pub struct Platformed {
     pub invitation: String,
     pub key: Key,
     pub operator: String,
+    /// What the platform API is served with.
+    pub platform: Platform,
+    /// The app end users' tokens are traded through, once listed: its secret.
+    pub app: Mutex<Option<String>>,
+    /// Each end user's platform token, by subject, once traded.
+    pub tokens: Mutex<HashMap<String, String>>,
 }
 
 pub async fn platformed() -> Platformed {
@@ -294,7 +343,7 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
     let vault_api = VaultApi::new(&fake_vault(vault.clone()).await, CONDUCTOR_KEY).unwrap();
     let platform = change(with(&database.app, Some(vault_api), Some(&base)));
     let router = platform_api(platform.clone());
-    let internal = internal_api(platform);
+    let internal = internal_api(platform.clone());
     let operator = install(&PgTenancy::new(database.app.clone()))
         .await
         .unwrap()
@@ -311,6 +360,9 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
         invitation,
         key,
         operator,
+        platform,
+        app: Mutex::default(),
+        tokens: Mutex::default(),
     }
 }
 
@@ -372,8 +424,9 @@ impl Platformed {
     pub async fn send_to(&self, router: &Router, contract: &str, call: Call<'_>) -> Answer {
         let path = format!("{}{}", fill(call.path, &call.values), call.query);
         let mut request = Request::builder().method(call.method).uri(path);
-        if let Some(credential) = &call.bearer {
-            request = request.header("authorization", format!("Bearer {credential}"));
+        let bearer = call.bearer.map(|credential| format!("Bearer {credential}"));
+        if let Some(authorization) = call.authorization.or(bearer) {
+            request = request.header("authorization", authorization);
         }
         for (name, value) in [
             ("cookie", call.cookie.as_deref()),

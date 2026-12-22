@@ -84,7 +84,8 @@ its caller's bearer key:
 - `POST /v1/credentials`, for `egress`, takes `{purpose: "connector", request}` with the
   [request](../../contracts/internal/signed-request.openapi.json) for one exact call,
   `{purpose: "oidc-client", project_id, issuer}`, or `{purpose: "model", project_id, provider:
-  {name, kind}}`, and answers `{secret}`, or `404`, also for a model key sealed for another kind.
+  {name, kind}}`, and answers `{secret}`, or `404`, also for a model key sealed for another kind,
+  and `413` over 272 KiB, as a call is, of which a call's request with its facts is a part.
 
 Every route also declares `401`, `403` and `500`. The module `api` builds the credential document
 from the routes' own declarations (utoipa and utoipa-axum), and the sealed format's JSON Schema

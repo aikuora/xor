@@ -11,16 +11,17 @@ import { useProject } from "./context.ts";
 import { XorMark } from "./xor-mark.tsx";
 import { providerName } from "./words.ts";
 
-export type Section = "overview" | "systems" | "versions";
+export type Section = "overview" | "systems" | "versions" | "apps";
 
 const SECTIONS: {
   id: Section;
   label: string;
-  to: "/$project" | "/$project/systems" | "/$project/versions";
+  to: "/$project" | "/$project/systems" | "/$project/versions" | "/$project/apps";
 }[] = [
   { id: "overview", label: "Overview", to: "/$project" },
   { id: "systems", label: "Systems", to: "/$project/systems" },
   { id: "versions", label: "Versions", to: "/$project/versions" },
+  { id: "apps", label: "Apps", to: "/$project/apps" },
 ];
 
 function PersonMenu(): ReactElement {

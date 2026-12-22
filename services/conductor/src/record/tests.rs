@@ -5,12 +5,14 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::database::testing::{Database, PROJECT, allowed, database, run, until, until_one_waits};
+use crate::database::testing::{
+    Database, PROJECT, allowed, database, run, step, until, until_one_waits,
+};
 use crate::database::{Hold, StoreError, Work};
-use crate::governance::{Endpoint, Method, Standing, ToolName};
+use crate::governance::{Called, Endpoint, Method, Standing, ToolName};
 use crate::identity::tests::governed::{ADMIN, REVOCATION, governed};
 use crate::identity::tests::{Answer, Platformed};
-use crate::ids::{ProjectId, RunId};
+use crate::ids::{ApprovalId, PersonId, ProjectId, RunId, StepId};
 use crate::platform::{Platform, without_vault};
 
 use crate::runs::Refusal;
@@ -31,9 +33,10 @@ fn notes(path: &str) -> Endpoint {
     }
 }
 
-/// The call of `sequence` to `endpoint`, with the body every test sends.
-fn asked(endpoint: &Endpoint, sequence: u32) -> Asked<'_> {
+/// The call of `sequence` to `endpoint` as the step `step`, with the body every test sends.
+fn asked<'a>(step: &'a StepId, endpoint: &'a Endpoint, sequence: u32) -> Asked<'a> {
     Asked {
+        step,
         endpoint,
         sequence,
         body: "{\"text\":\"hello\"}",
@@ -42,22 +45,36 @@ fn asked(endpoint: &Endpoint, sequence: u32) -> Asked<'_> {
 
 async fn record_at(
     database: &Database,
-    run: &RunId,
+    (run, step): (&RunId, &StepId),
     (endpoint, sequence): (&Endpoint, u32),
 ) -> Result<i64, RecordError> {
     let platform = without_vault(&database.app);
     let project = ProjectId::parse(PROJECT).unwrap();
     record_call(
-        (&platform.record, &platform.runs, &platform),
+        (
+            &platform.record,
+            &platform.runs,
+            &platform,
+            &platform.metering,
+        ),
         &project,
         run,
-        asked(endpoint, sequence),
+        asked(step, endpoint, sequence),
     )
     .await
 }
 
+/// Records `run`'s call to `endpoint` as its step, which is let out, at sequence 1; a run of
+/// another project gets a step of no run.
 async fn record(database: &Database, run: &RunId, endpoint: &Endpoint) -> Result<i64, RecordError> {
-    record_at(database, run, (endpoint, 1)).await
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT id::text FROM step WHERE run_id = $1::uuid AND sequence = 1")
+            .bind(run.as_str())
+            .fetch_optional(&database.admin)
+            .await
+            .unwrap();
+    let step = StepId::parse(&saved.unwrap_or_else(|| OTHER_PROJECT.to_owned())).unwrap();
+    record_at(database, (run, &step), (endpoint, 1)).await
 }
 
 async fn external_calls(database: &Database) -> i64 {
@@ -72,10 +89,12 @@ async fn records_the_running_runs_own_call_in_postgres() {
     let database = database().await;
     allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
+    let sent = step(&database, (PROJECT, &running), "allowed").await;
     let entry = record(&database, &running, &notes("/notes")).await.unwrap();
     assert!(entry >= 1);
-    let body: String = sqlx::query_scalar(
-        "SELECT c.body FROM record_entry e JOIN record_content c ON c.id = e.content_id
+    let (body, named): (String, String) = sqlx::query_as(
+        "SELECT c.body, e.step_id::text FROM record_entry e
+         JOIN record_content c ON c.id = e.content_id
          WHERE e.id = $1 AND e.run_id::text = $2 AND e.path = '/notes'",
     )
     .bind(entry)
@@ -83,7 +102,16 @@ async fn records_the_running_runs_own_call_in_postgres() {
     .fetch_one(&database.admin)
     .await
     .unwrap();
-    assert_eq!(body, "{\"text\":\"hello\"}");
+    assert_eq!(
+        (body.as_str(), named),
+        ("{\"text\":\"hello\"}", sent.to_string())
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM step WHERE id = $1::uuid")
+        .bind(sent.as_str())
+        .fetch_one(&database.admin)
+        .await
+        .unwrap();
+    assert_eq!(state, "sent");
 }
 
 /// External calls attack 7, over several calls of one run: before and after a call it recorded,
@@ -94,6 +122,7 @@ async fn refuses_any_other_call_in_postgres() {
     let database = database().await;
     allowed(&database, PROJECT).await;
     let running = run(&database, PROJECT, "running").await;
+    let steps = step(&database, (PROJECT, &running), "allowed").await;
     let queued = run(&database, PROJECT, "queued").await;
     let finished = run(&database, PROJECT, "succeeded").await;
     let elsewhere = run(&database, OTHER_PROJECT, "running").await;
@@ -116,7 +145,7 @@ async fn refuses_any_other_call_in_postgres() {
     assert_eq!(external_calls(&database).await, 0);
     record(&database, &running, &notes("/notes")).await.unwrap();
     for endpoint in [notes("/notes/1"), admin] {
-        let outcome = record_at(&database, &running, (&endpoint, 2)).await;
+        let outcome = record_at(&database, (&running, &steps), (&endpoint, 2)).await;
         assert!(
             matches!(outcome, Err(RecordError::Refused(Refusal::NotUsed))),
             "{endpoint:?}: {outcome:?}"
@@ -168,12 +197,8 @@ impl Allowance for Paused<'_> {
         work: &mut Work,
         tool: &ToolName,
         named: (&str, &str),
-    ) -> Result<Option<(Endpoint, Standing)>, StoreError> {
+    ) -> Result<Option<Called>, StoreError> {
         self.stores.called(work, tool, named).await
-    }
-
-    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
-        self.stores.writes(work, tool).await
     }
 
     async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {
@@ -189,6 +214,14 @@ impl Allowance for Paused<'_> {
         provider: &protocol::ModelProvider,
     ) -> Result<Standing, StoreError> {
         self.stores.model_key(work, provider).await
+    }
+
+    async fn approved(
+        &self,
+        work: &mut Work,
+        approval: &ApprovalId,
+    ) -> Result<Option<(PersonId, u32, String)>, StoreError> {
+        self.stores.approved(work, approval).await
     }
 }
 
@@ -211,13 +244,14 @@ async fn revoked_while_checked(
         released: &released,
     };
     let project = ProjectId::parse(&platform.project).unwrap();
+    let step = StepId::parse(&platform.step_id(run, 1).await.unwrap()).unwrap();
     let run = RunId::parse(run).unwrap();
     let endpoint = notes("/notes");
     let recording = record_call(
-        (&stores.record, &stores.runs, &paused),
+        (&stores.record, &stores.runs, &paused, &stores.metering),
         &project,
         &run,
-        asked(&endpoint, 1),
+        asked(&step, &endpoint, 1),
     );
     let checked = || checked.load(Ordering::SeqCst);
     let revoking = async {
@@ -303,15 +337,16 @@ async fn a_call_asked_while_its_grant_is_being_revoked_is_refused_in_postgres() 
     .await
     .unwrap();
     let stores = without_vault(&platform.database.app);
+    let step = StepId::parse(&platform.step_id(&running, 1).await.unwrap()).unwrap();
     let run = RunId::parse(&running).unwrap();
     let endpoint = notes("/notes");
     let finished = AtomicBool::new(false);
     let recording = async {
         let recorded = record_call(
-            (&stores.record, &stores.runs, &stores),
+            (&stores.record, &stores.runs, &stores, &stores.metering),
             &project,
             &run,
-            asked(&endpoint, 1),
+            asked(&step, &endpoint, 1),
         )
         .await;
         finished.store(true, Ordering::SeqCst);

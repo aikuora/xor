@@ -63,8 +63,19 @@ fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
     Ok(target_of(row)?.and_then(|target| kind.about(target)))
 }
 
-/// What a row of `act` names: a version with its hash, a model provider of a kind, or a connector.
+/// What a row of `act` names: an app, or what governance or credentials act on.
 fn target_of(row: &PgRow) -> Result<Option<Target>, StoreError> {
+    let issuer: Option<String> = row.try_get("app_issuer")?;
+    let client_id: Option<String> = row.try_get("app_client_id")?;
+    match (issuer, client_id) {
+        (Some(issuer), Some(client_id)) => Ok(Some(Target::App { issuer, client_id })),
+        _ => governed_of(row),
+    }
+}
+
+/// What a row of `act` names otherwise: a version with its hash, a model provider of a kind, or a
+/// connector.
+fn governed_of(row: &PgRow) -> Result<Option<Target>, StoreError> {
     let version: Option<String> = row.try_get("version")?;
     let hash: Option<String> = row.try_get("hash")?;
     let connector: Option<String> = row.try_get("connector")?;
@@ -82,6 +93,40 @@ fn target_of(row: &PgRow) -> Result<Option<Target>, StoreError> {
         _ => None,
     };
     Ok(target)
+}
+
+/// The columns of `act` that keep what an act is about.
+#[derive(Default)]
+pub struct TargetColumns<'a> {
+    pub version: Option<&'a str>,
+    pub hash: Option<&'a str>,
+    pub connector: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub app: Option<(&'a str, &'a str)>,
+}
+
+/// The columns `target` is kept in.
+pub fn target_columns(target: &Target) -> TargetColumns<'_> {
+    match target {
+        Target::Version { version, hash } => TargetColumns {
+            version: Some(version.as_str()),
+            hash: Some(hash.as_str()),
+            ..TargetColumns::default()
+        },
+        Target::Connector(name) => TargetColumns {
+            connector: Some(name.as_str()),
+            ..TargetColumns::default()
+        },
+        Target::ModelProvider { name, kind } => TargetColumns {
+            connector: Some(name.as_str()),
+            kind: Some(kind.as_str()),
+            ..TargetColumns::default()
+        },
+        Target::App { issuer, client_id } => TargetColumns {
+            app: Some((issuer.as_str(), client_id.as_str())),
+            ..TargetColumns::default()
+        },
+    }
 }
 
 /// An act as its row keeps it; `None` for an act about nothing.

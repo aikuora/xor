@@ -28,8 +28,8 @@ pub fn calls() -> OpenApiRouter<Arc<EgressPorts>> {
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Outbound requests",
-    version = "0.2.0",
-    description = "egress's requests to the outside for conductor: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks."
+    version = "0.3.0",
+    description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks."
 ))]
 struct OutboundDocument;
 

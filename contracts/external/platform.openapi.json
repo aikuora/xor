@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What apps and people ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again and refuses a bearer token, every console request that changes something comes from the platform's own origin with a JSON body, and every end user's route refuses console's cookie.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.7.0"
+    "version": "0.10.0"
   },
   "paths": {
     "/v1/projects/{project_id}/acts": {
@@ -188,7 +188,7 @@
             }
           },
           "404": {
-            "description": "No such act of this session, or for revoking, the connector or the model provider has no live credential.",
+            "description": "No such act of this session; for revoking, the connector or the model provider has no live credential; for adding an app, the project does not trust its issuer; for removing one, the project does not list it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -198,7 +198,7 @@
             }
           },
           "409": {
-            "description": "The act was already performed, the version is no longer the newest or its manifest is not the one shown, or the sealed credential names another ticket or one already spent.",
+            "description": "The act was already performed, the version is no longer the newest or its manifest is not the one shown, the sealed credential names another ticket or one already spent, or the app added is listed already by a project at that issuer, this one or another, or is this project's own platform client there.",
             "content": {
               "application/json": {
                 "schema": {
@@ -255,10 +255,10 @@
         ]
       }
     },
-    "/v1/projects/{project_id}/approvals/{approval_id}/approve": {
-      "post": {
-        "summary": "Approves a pending approval; its tool call is queued to run.",
-        "operationId": "approve",
+    "/v1/projects/{project_id}/approvals/{approval_id}": {
+      "get": {
+        "summary": "Reads an approval of a call a run waits on, and the tree it is shown in, as the person the run\nacts for: the one who asked for its tool call, or whose session's agent did. A tool call with\nno session shows its tree here; one past its lifetime is read expired, and its run ends so.",
+        "operationId": "readApproval",
         "parameters": [
           {
             "name": "project_id",
@@ -281,7 +281,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Approved.",
+            "description": "The approval and its tree.",
             "content": {
               "application/json": {
                 "schema": {
@@ -290,8 +290,101 @@
               }
             }
           },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such approval.",
+            "description": "No such approval for the token's person to answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/approvals/{approval_id}/answer": {
+      "post": {
+        "summary": "Answers a pending approval as the person the run acts for, with the id of an action node of the\ntree it was shown in and that tree's version; conductor takes the answer from its own copy of\nthe tree. Approving lets the call leave, queueing the run again once its attempt ended waiting;\nrejecting ends the run as rejected, and nothing leaves.",
+        "operationId": "answerApproval",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a tree version and a node.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such approval for the token's person to answer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -301,7 +394,7 @@
             }
           },
           "409": {
-            "description": "The approval was already answered.",
+            "description": "The approval was answered, expired or cancelled, the version named is not its tree's, or the node is no action of it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -310,7 +403,66 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/apps": {
+      "get": {
+        "summary": "Each trusted issuer with the apps of it the project trusts, who added each and when.",
+        "operationId": "listApps",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trusted issuers and their apps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Apps"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session of this project, or a bearer token in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session's person is not a project admin of the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/changes": {
@@ -864,7 +1016,7 @@
     },
     "/v1/projects/{project_id}/sessions": {
       "post": {
-        "summary": "Opens a session with an agent the project's newest version declares.",
+        "summary": "Opens a session of the token's person with an agent the project's newest version declares.",
         "operationId": "openSession",
         "parameters": [
           {
@@ -898,6 +1050,26 @@
               }
             }
           },
+          "400": {
+            "description": "The body is not one such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The project's newest version declares no such agent.",
             "content": {
@@ -908,12 +1080,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/sessions/{session_id}": {
       "get": {
-        "summary": "Reads a session: where it stands and the sequence of its latest event.",
+        "summary": "Reads a session of the token's person: where it stands and the sequence of its latest event.",
         "operationId": "readAgentSession",
         "parameters": [
           {
@@ -946,8 +1123,18 @@
               }
             }
           },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such session.",
+            "description": "No such session of the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -956,12 +1143,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/sessions/{session_id}/events": {
       "get": {
-        "summary": "Reads the session's durable events after a sequence, in order.",
+        "summary": "Reads the durable events of a session of the token's person after a sequence, in order.",
         "operationId": "readSessionEvents",
         "parameters": [
           {
@@ -1027,8 +1219,18 @@
               }
             }
           },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such session.",
+            "description": "No such session of the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1037,12 +1239,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/sessions/{session_id}/messages": {
       "post": {
-        "summary": "Sends a message, which starts the session's next turn. Its id is looked up first: a message\nsent again gets the sequence it was first kept as, even while its turn is under way.",
+        "summary": "Sends a message to a session of the token's person, which starts the session's next turn. Its\nid is looked up first: a message sent again gets the sequence it was first kept as, even while\nits turn is under way.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -1086,7 +1293,17 @@
             }
           },
           "400": {
-            "description": "The id is not a UUID, or the text is over 32 KiB or holds a NUL character.",
+            "description": "The body is not one such request, its id is not a UUID, or its text is over 32 KiB or holds a NUL character.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1096,7 +1313,7 @@
             }
           },
           "404": {
-            "description": "No such session.",
+            "description": "No such session of the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1115,12 +1332,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/sessions/{session_id}/stream": {
       "get": {
-        "summary": "Streams a session's durable events, each with `id: <seq>` and the session event as `data`,\nfrom after `Last-Event-ID`, and the live text of its answers as `event: text` frames with no\nid and a `LiveText` as `data`; a live piece belongs to its session step's attempt, whose text an\n`attempt_dropped` event drops. A quiet stream sends a comment every 15 seconds.",
+        "summary": "Streams the durable events of a session of the token's person, each with `id: <seq>` and the\nsession event as `data`, from after `Last-Event-ID`, and the live text of its answers as\n`event: text` frames with no id and a `LiveText` as `data`; a live piece belongs to its session\nstep's attempt, whose text an `attempt_dropped` event drops. A quiet stream sends a comment\nevery 15 seconds. The stream ends once the token expires, its person signs out or its app is\nremoved; the app opens it again with a fresh token after `Last-Event-ID`.",
         "operationId": "streamSession",
         "parameters": [
           {
@@ -1157,7 +1379,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The stream, until the client goes away.",
+            "description": "The stream, until the client goes away or the token no longer counts.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -1176,8 +1398,18 @@
               }
             }
           },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such session.",
+            "description": "No such session of the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1196,7 +1428,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/sign-in": {
@@ -1391,9 +1628,140 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/token": {
+      "post": {
+        "summary": "Trades the end user's ID token, which their provider made for the app, for a platform token of\ntheir person in the project, who is added the first time. The app authenticates with HTTP Basic\n(RFC 6749, section 2.3.1). The token lasts at most the operator's lifetime, never past the ID\ntoken's own expiry, and no refresh token comes with it: the app trades again before it expires.\nA refused token is `invalid_grant`, which never says why.",
+        "operationId": "exchangeToken",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A platform token of the person; no cache keeps it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not the exchange's form (`invalid_request`), another grant (`unsupported_grant_type`), or an ID token that trades for nothing (`invalid_grant`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No HTTP Basic of an app the project lists, or another app's secret (`invalid_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider's keys cannot be reached now (`temporarily_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/token/revoke": {
+      "post": {
+        "summary": "Signs out the person of the platform token the form names, once its signature, issuer and\nproject check and it was traded through this app, expired or not: every platform token of\ntheirs issued until now stops, in every app of the project, and so does every ID token of\ntheirs issued until now. It answers 200 whatever the token was (RFC 7009, section 2.2).",
+        "operationId": "revokeToken",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Whatever the token was."
+          },
+          "400": {
+            "description": "Not a revocation's form (`invalid_request`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No HTTP Basic of an app the project lists, or another app's secret (`invalid_client`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "app": []
+          }
+        ]
+      }
+    },
     "/v1/projects/{project_id}/tool-calls": {
       "post": {
-        "summary": "Asks for a tool call; a call whose Grant classifies it as a write waits for approval.",
+        "summary": "Asks for a tool call, queued at once; each call its run makes whose Grant classifies it as a\nwrite waits there for the approval of the token's person.",
         "operationId": "requestToolCall",
         "parameters": [
           {
@@ -1418,7 +1786,7 @@
         },
         "responses": {
           "202": {
-            "description": "Accepted: waiting for approval, or queued to run.",
+            "description": "Accepted: queued to run.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1428,7 +1796,17 @@
             }
           },
           "400": {
-            "description": "The input is not a JSON object, or holds a NUL character.",
+            "description": "The body is not one such request, or its input is not a JSON object or holds a NUL character; the refusal is recorded with the token's person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1438,7 +1816,7 @@
             }
           },
           "404": {
-            "description": "The project has no Grant for the tool.",
+            "description": "The project has no Grant for the tool; the refusal is recorded with the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1447,12 +1825,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/projects/{project_id}/tool-calls/{tool_call_id}": {
       "get": {
-        "summary": "Reads a tool call's state and output.",
+        "summary": "Reads the state and output of a tool call the token's person asked for: one whose step the\nperson rejected, or whose approval expired, ended so, and nothing was sent.",
         "operationId": "readToolCall",
         "parameters": [
           {
@@ -1485,8 +1868,18 @@
               }
             }
           },
+          "401": {
+            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "No such tool call.",
+            "description": "No such tool call of the token's person.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1495,7 +1888,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v1/sign-in/callback": {
@@ -1550,6 +1948,24 @@
           }
         }
       }
+    },
+    "/v1/token/keys": {
+      "get": {
+        "summary": "The public keys that check platform tokens, as a JWK Set, without a session.",
+        "operationId": "readTokenKeys",
+        "responses": {
+          "200": {
+            "description": "Each key kept, by its RFC 7638 thumbprint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenKeys"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1587,7 +2003,9 @@
             "enum": [
               "approve_changes",
               "enter_credential",
-              "revoke_credential"
+              "revoke_credential",
+              "add_app",
+              "remove_app"
             ]
           },
           "public_key": {
@@ -1648,11 +2066,22 @@
       },
       "ActRequest": {
         "type": "object",
-        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a connector's credential names the connector,\nand entering or revoking a model provider's key names the purpose `model` and the provider's\nname and kind. Any other field, an issuer among them, is ignored: its sign-in is always made at\nthe issuer the session's person signed in through.",
+        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a connector's credential names the connector,\nentering or revoking a model provider's key names the purpose `model` and the provider's name\nand kind, and adding or removing an app names it. Any other field, an issuer among them, is\nignored: its sign-in is always made at the issuer the session's person signed in through.",
         "required": [
           "kind"
         ],
         "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppName",
+                "description": "The app `add_app` adds or `remove_app` removes."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connector": {
             "type": [
               "string",
@@ -1666,7 +2095,9 @@
             "enum": [
               "approve_changes",
               "enter_credential",
-              "revoke_credential"
+              "revoke_credential",
+              "add_app",
+              "remove_app"
             ]
           },
           "manifest_hash": {
@@ -1721,15 +2152,78 @@
             "kind": "approve_changes",
             "manifest_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
             "version_id": "6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8"
+          },
+          {
+            "app": {
+              "client_id": "notes-web",
+              "issuer": "https://accounts.acme.example"
+            },
+            "kind": "add_app"
+          }
+        ]
+      },
+      "AnswerRequest": {
+        "type": "object",
+        "description": "An answer: the version of the tree it was shown in, and the id of the action node chosen.",
+        "required": [
+          "tree_version",
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "tree_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "node": "approve",
+            "tree_version": 1
+          }
+        ]
+      },
+      "AppName": {
+        "type": "object",
+        "description": "An app of a trusted provider: its issuer, and its client id there, written as a trusted\nprovider's.",
+        "required": [
+          "issuer",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+          },
+          "issuer": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "client_id": "notes-web",
+            "issuer": "https://accounts.acme.example"
           }
         ]
       },
       "Approval": {
         "type": "object",
-        "description": "An approval, once answered.",
+        "description": "An approval as the person who answers it reads it: where it stands, and the tree it is shown\nin, whose version and one of whose action nodes answer it.",
         "required": [
           "id",
-          "state"
+          "state",
+          "tree"
         ],
         "properties": {
           "id": {
@@ -1739,14 +2233,79 @@
           "state": {
             "type": "string",
             "enum": [
-              "approved"
+              "pending",
+              "approved",
+              "rejected",
+              "expired",
+              "cancelled"
             ]
+          },
+          "tree": {
+            "$ref": "#/components/schemas/InterfaceTree"
           }
         },
         "examples": [
           {
             "id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
-            "state": "approved"
+            "state": "pending",
+            "tree": {
+              "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+              "root": {
+                "children": [
+                  {
+                    "id": "description",
+                    "kind": "text",
+                    "text": "Adds a note."
+                  },
+                  {
+                    "id": "fact-text",
+                    "in": "body",
+                    "kind": "fact",
+                    "name": "text",
+                    "value": "hello"
+                  },
+                  {
+                    "action": "approve",
+                    "id": "approve",
+                    "kind": "action"
+                  },
+                  {
+                    "action": "reject",
+                    "id": "reject",
+                    "kind": "action"
+                  }
+                ],
+                "connector": "notes",
+                "host": "api.notes.example",
+                "id": "effect",
+                "kind": "effect",
+                "method": "POST",
+                "path": "/notes",
+                "tool": "add_note",
+                "write": true
+              },
+              "version": 1
+            }
+          }
+        ]
+      },
+      "Apps": {
+        "type": "object",
+        "description": "Each issuer the project trusts, in order, with its apps.",
+        "required": [
+          "issuers"
+        ],
+        "properties": {
+          "issuers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IssuerApps"
+            }
+          }
+        },
+        "examples": [
+          {
+            "issuers": []
           }
         ]
       },
@@ -2165,6 +2724,14 @@
         "properties": {
           "error": {
             "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "enum": [
+              "app_listed",
+              "platform_client"
+            ]
           }
         },
         "examples": [
@@ -2275,6 +2842,137 @@
         "examples": [
           {
             "grants": []
+          }
+        ]
+      },
+      "InterfaceTree": {
+        "type": "object",
+        "title": "Interface tree",
+        "description": "A tree as the platform shows it: an answer names one of its actions and its version. A field\nno node has is dropped when a tree is read, so only these fields ever leave, and an app accepts\nfields added later, as every answer of the platform API lets it.",
+        "required": [
+          "id",
+          "version",
+          "root"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "root": {
+            "$ref": "#/components/schemas/TreeNode"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "description": "The version shown; only an answer naming it is taken.",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+            "root": {
+              "children": [
+                {
+                  "id": "description",
+                  "kind": "text",
+                  "text": "Adds a note."
+                },
+                {
+                  "id": "fact-text",
+                  "in": "body",
+                  "kind": "fact",
+                  "name": "text",
+                  "value": "hello"
+                },
+                {
+                  "action": "approve",
+                  "id": "approve",
+                  "kind": "action"
+                },
+                {
+                  "action": "reject",
+                  "id": "reject",
+                  "kind": "action"
+                }
+              ],
+              "connector": "notes",
+              "host": "api.notes.example",
+              "id": "effect",
+              "kind": "effect",
+              "method": "POST",
+              "path": "/notes",
+              "tool": "add_note",
+              "write": true
+            },
+            "version": 1
+          }
+        ]
+      },
+      "IssuedToken": {
+        "type": "object",
+        "description": "A platform token, answered once and kept nowhere, and the seconds it lasts.",
+        "required": [
+          "access_token",
+          "issued_token_type",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 1
+          },
+          "issued_token_type": {
+            "type": "string",
+            "enum": [
+              "urn:ietf:params:oauth:token-type:access_token"
+            ]
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "access_token": "header.claims.signature",
+            "expires_in": 900,
+            "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+            "token_type": "Bearer"
+          }
+        ]
+      },
+      "IssuerApps": {
+        "type": "object",
+        "description": "A trusted issuer, and the apps of it the project trusts, by client id.",
+        "required": [
+          "issuer",
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustedApp"
+            }
+          },
+          "issuer": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "apps": [],
+            "issuer": "https://accounts.acme.example"
           }
         ]
       },
@@ -2460,7 +3158,7 @@
       },
       "PerformedAct": {
         "type": "object",
-        "description": "An act, once performed; revoking a credential names its revocation, whose state the console\nfollows.",
+        "description": "An act, once performed; revoking a credential names its revocation, whose state the console\nfollows, and adding an app carries the secret it was given.",
         "required": [
           "id",
           "kind",
@@ -2477,7 +3175,9 @@
             "enum": [
               "approve_changes",
               "enter_credential",
-              "revoke_credential"
+              "revoke_credential",
+              "add_app",
+              "remove_app"
             ]
           },
           "revocation_id": {
@@ -2486,6 +3186,13 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app's secret, which it authenticates with at the token exchange: only when `add_app`\nwas performed, and only now, since only its SHA-256 is kept."
           },
           "state": {
             "type": "string",
@@ -2499,6 +3206,13 @@
             "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
             "kind": "revoke_credential",
             "revocation_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+            "state": "performed"
+          },
+          {
+            "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
+            "kind": "add_app",
+            "revocation_id": null,
+            "secret": "11111111-2222-4333-8444-555555555555",
             "state": "performed"
           }
         ]
@@ -2564,6 +3278,33 @@
           {
             "id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
             "state": "confirmed"
+          }
+        ]
+      },
+      "RevokeRequest": {
+        "type": "object",
+        "description": "A revocation's form (RFC 7009, section 2.1): the platform token whose person signs out.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "token_type_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Taken, and not needed: the platform issues one kind of token."
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "token": "header.claims.signature",
+            "token_type_hint": "access_token"
           }
         ]
       },
@@ -2657,6 +3398,44 @@
             "event": {
               "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
               "tool_call_id": "t1/a1/c1",
+              "tree": {
+                "id": "5f0c7a3e-2b1d-4e8f-9a6c-3d2e1f0a9b8c",
+                "root": {
+                  "children": [
+                    {
+                      "id": "description",
+                      "kind": "text",
+                      "text": "Adds a note."
+                    },
+                    {
+                      "id": "fact-text",
+                      "in": "body",
+                      "kind": "fact",
+                      "name": "text",
+                      "value": "hello"
+                    },
+                    {
+                      "action": "approve",
+                      "id": "approve",
+                      "kind": "action"
+                    },
+                    {
+                      "action": "reject",
+                      "id": "reject",
+                      "kind": "action"
+                    }
+                  ],
+                  "connector": "notes",
+                  "host": "api.notes.example",
+                  "id": "effect",
+                  "kind": "effect",
+                  "method": "POST",
+                  "path": "/notes",
+                  "tool": "add_note",
+                  "write": true
+                },
+                "version": 1
+              },
               "type": "tool_waiting"
             },
             "seq": 4,
@@ -2759,10 +3538,11 @@
           },
           {
             "type": "object",
-            "description": "The tool call's run writes, and waits for this approval.",
+            "description": "A call of the tool call's run writes, and waits for this approval, shown in this tree,\nwhich the person who asked answers with one of its actions and its version; one for each\nsuch call.",
             "required": [
               "tool_call_id",
               "approval_id",
+              "tree",
               "type"
             ],
             "properties": {
@@ -2772,6 +3552,9 @@
               },
               "tool_call_id": {
                 "type": "string"
+              },
+              "tree": {
+                "$ref": "#/components/schemas/InterfaceTree"
               },
               "type": {
                 "type": "string",
@@ -3000,16 +3783,173 @@
           }
         ]
       },
+      "TokenError": {
+        "type": "object",
+        "description": "Why the exchange or a revocation was refused, in RFC 6749's words, never saying more.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "unsupported_grant_type",
+              "invalid_grant",
+              "invalid_client",
+              "temporarily_unavailable"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "error": "invalid_grant"
+          }
+        ]
+      },
+      "TokenKey": {
+        "type": "object",
+        "description": "A public key that checks platform tokens (RFC 8037), named by its RFC 7638 thumbprint.",
+        "required": [
+          "kty",
+          "crv",
+          "x",
+          "alg",
+          "use",
+          "kid"
+        ],
+        "properties": {
+          "alg": {
+            "type": "string",
+            "enum": [
+              "EdDSA"
+            ]
+          },
+          "crv": {
+            "type": "string",
+            "enum": [
+              "Ed25519"
+            ]
+          },
+          "kid": {
+            "type": "string"
+          },
+          "kty": {
+            "type": "string",
+            "enum": [
+              "OKP"
+            ]
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "sig"
+            ]
+          },
+          "x": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "alg": "EdDSA",
+            "crv": "Ed25519",
+            "kid": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+            "kty": "OKP",
+            "use": "sig",
+            "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+          }
+        ]
+      },
+      "TokenKeys": {
+        "type": "object",
+        "description": "The keys that check platform tokens, as a JWK Set (RFC 7517): the one that signs, and the one\nbeing retired while its tokens may still be checked.",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenKey"
+            }
+          }
+        },
+        "examples": [
+          {
+            "keys": [
+              {
+                "alg": "EdDSA",
+                "crv": "Ed25519",
+                "kid": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+                "kty": "OKP",
+                "use": "sig",
+                "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+              }
+            ]
+          }
+        ]
+      },
+      "TokenRequest": {
+        "type": "object",
+        "description": "The token exchange's form (RFC 8693, section 2.1), with nothing else.",
+        "required": [
+          "grant_type",
+          "subject_token",
+          "subject_token_type"
+        ],
+        "properties": {
+          "grant_type": {
+            "type": "string",
+            "enum": [
+              "urn:ietf:params:oauth:grant-type:token-exchange"
+            ]
+          },
+          "requested_token_type": {
+            "type": "string",
+            "enum": [
+              "urn:ietf:params:oauth:token-type:access_token"
+            ]
+          },
+          "subject_token": {
+            "type": "string",
+            "description": "The end user's ID token, as their provider made it for the app.",
+            "minLength": 1
+          },
+          "subject_token_type": {
+            "type": "string",
+            "enum": [
+              "urn:ietf:params:oauth:token-type:id_token"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token": "header.claims.signature",
+            "subject_token_type": "urn:ietf:params:oauth:token-type:id_token"
+          }
+        ]
+      },
       "ToolCall": {
         "type": "object",
-        "description": "A tool call's state, and its output once it ran.",
+        "description": "A tool call's state, its output once it ran, and, while one of its calls waits for its\napproval, that approval.",
         "required": [
           "id",
           "tool",
           "state",
-          "output"
+          "output",
+          "approval_id"
         ],
         "properties": {
+          "approval_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -3027,7 +3967,10 @@
               "queued",
               "running",
               "succeeded",
-              "failed"
+              "failed",
+              "diverged",
+              "rejected",
+              "expired"
             ]
           },
           "tool": {
@@ -3036,12 +3979,14 @@
         },
         "examples": [
           {
+            "approval_id": null,
             "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "output": "{\"id\":1,\"text\":\"hello\"}",
             "state": "succeeded",
             "tool": "add_note"
           },
           {
+            "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
             "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "output": null,
             "state": "waiting",
@@ -3051,20 +3996,12 @@
       },
       "ToolCallAccepted": {
         "type": "object",
-        "description": "A tool call just accepted: waiting for approval, with the approval that answers it, or queued.",
+        "description": "A tool call just accepted, queued to run.",
         "required": [
           "id",
-          "state",
-          "approval_id"
+          "state"
         ],
         "properties": {
-          "approval_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -3072,19 +4009,12 @@
           "state": {
             "type": "string",
             "enum": [
-              "waiting",
               "queued"
             ]
           }
         },
         "examples": [
           {
-            "approval_id": "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
-            "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "state": "waiting"
-          },
-          {
-            "approval_id": null,
             "id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
             "state": "queued"
           }
@@ -3136,6 +4066,189 @@
             "parameters": {
               "tool": "add_note"
             }
+          }
+        ]
+      },
+      "TreeAction": {
+        "type": "string",
+        "description": "What an action answers.",
+        "enum": [
+          "approve",
+          "reject"
+        ],
+        "examples": [
+          "approve"
+        ]
+      },
+      "TreeNode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The call a tool asks to make: its tool, the connector and host it reaches, its request, and\nwhether it changes something outside rather than only reading; its children say the rest.",
+            "required": [
+              "kind",
+              "id",
+              "tool",
+              "connector",
+              "host",
+              "method",
+              "path",
+              "write",
+              "children"
+            ],
+            "properties": {
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TreeNode"
+                }
+              },
+              "connector": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "effect"
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "write": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A value the call sends, by its name, where it travels, and its value as it will leave.",
+            "required": [
+              "kind",
+              "id",
+              "name",
+              "in",
+              "value"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "in": {
+                "$ref": "#/components/schemas/TreeTravel"
+              },
+              "kind": {
+                "type": "string",
+                "const": "fact"
+              },
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "description": "Any JSON value, written as it leaves."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A text the project's builder wrote, shown as text.",
+            "required": [
+              "kind",
+              "id",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An answer the person may give.",
+            "required": [
+              "kind",
+              "id",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/TreeAction"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "const": "action"
+              }
+            }
+          }
+        ],
+        "description": "One node of a tree, by its id, unique within the tree, and its kind.",
+        "examples": [
+          {
+            "action": "approve",
+            "id": "approve",
+            "kind": "action"
+          }
+        ]
+      },
+      "TreeTravel": {
+        "type": "string",
+        "description": "Where a fact travels in the call.",
+        "enum": [
+          "path",
+          "query",
+          "body"
+        ],
+        "examples": [
+          "body"
+        ]
+      },
+      "TrustedApp": {
+        "type": "object",
+        "description": "An app of an issuer: its client id there, the person who added it, and when.",
+        "required": [
+          "client_id",
+          "added_by",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "added_by": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_id": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "added_at": "2026-12-22T10:00:00Z",
+            "added_by": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "client_id": "notes-web"
           }
         ]
       },
@@ -3206,6 +4319,17 @@
       }
     },
     "securitySchemes": {
+      "app": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "An app's client id and the secret adding it answered, each form-encoded (RFC 6749, section 2.3.1)."
+      },
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A platform token of one person in one project, which the token exchange answers."
+      },
       "session": {
         "type": "apiKey",
         "in": "cookie",

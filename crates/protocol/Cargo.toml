@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
 utoipa.workspace = true
 
 [dev-dependencies]

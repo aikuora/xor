@@ -120,6 +120,7 @@ impl PartialSchema for CredentialRequest {
 impl ToSchema for CredentialRequest {
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
         schemas.push((Request::name().into_owned(), Request::schema()));
+        <Request as ToSchema>::schemas(schemas);
         schemas.push((ModelProvider::name().into_owned(), ModelProvider::schema()));
         <ModelProvider as ToSchema>::schemas(schemas);
     }

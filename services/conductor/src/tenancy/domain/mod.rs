@@ -1,9 +1,11 @@
 //! Tenancy's rules, without I/O: what a project's name and its trusted identity providers may be,
 //! when a provider's client secret may be sealed, stored or used to sign in, how long a deploy
-//! credential lasts, and where an invitation is redeemed.
+//! credential lasts, where an invitation is redeemed, and the apps a project trusts.
 
+mod apps;
 mod providers;
 
+pub use apps::{App, AppRefusal, AppSecret, is_app};
 pub use providers::{Issuers, Provider, ProviderClient, SecretRefusal, SecretState, is_issuer};
 
 use crate::ids::ProjectId;

@@ -1,6 +1,6 @@
 //! Each trusted provider, through `link`, at the base URL the operator configured for its issuer
-//! and nowhere else: an address a discovery document names reaches egress only as a path below
-//! that base.
+//! and nowhere else, and a key set the operator placed at another origin at that origin only: an
+//! address a discovery document names reaches egress only as a path below one of them.
 
 use std::collections::BTreeMap;
 
@@ -42,13 +42,21 @@ impl Document {
     }
 }
 
-/// A client per provider, each held to its base URL.
+/// A client per provider, each held to its base URL, and one per key set origin the operator
+/// configured, held to that origin.
 pub struct ProviderLinks {
     clients: BTreeMap<String, Link>,
+    key_sets: BTreeMap<String, Link>,
+}
+
+/// A client of `base`, reading at most what a provider may answer.
+fn client_of(base: &str) -> Result<Link, ClientError> {
+    Ok(Link::new(base)?.with_answer_limit(ANSWER_LIMIT_BYTES))
 }
 
 impl ProviderLinks {
-    /// A client per provider of `providers`, from each one's base URL.
+    /// A client per provider of `providers`, from each one's base URL, and one for each key set
+    /// origin.
     ///
     /// # Errors
     ///
@@ -56,12 +64,14 @@ impl ProviderLinks {
     pub fn new(providers: &Providers) -> Result<Self, ClientError> {
         let clients = providers
             .iter()
-            .map(|provider| {
-                let client = Link::new(provider.base())?.with_answer_limit(ANSWER_LIMIT_BYTES);
-                Ok((provider.issuer().to_owned(), client))
-            })
+            .map(|provider| Ok((provider.issuer().to_owned(), client_of(provider.base())?)))
             .collect::<Result<_, ClientError>>()?;
-        Ok(Self { clients })
+        let key_sets = providers
+            .iter()
+            .filter_map(|provider| Some((provider.issuer(), provider.keys()?)))
+            .map(|(issuer, keys)| Ok((issuer.to_owned(), client_of(keys)?)))
+            .collect::<Result<_, ClientError>>()?;
+        Ok(Self { clients, key_sets })
     }
 
     fn client(&self, provider: &Provider) -> Result<&Link, PortError> {
@@ -70,20 +80,26 @@ impl ProviderLinks {
             .ok_or(PortError::Refused)
     }
 
-    /// The JSON at `path` below the provider's base URL, when it answers 200.
-    async fn read<T: DeserializeOwned>(
-        &self,
-        provider: &Provider,
-        path: &str,
-    ) -> Result<T, PortError> {
+    /// The client the key set is fetched through: the one of its configured origin when the
+    /// provider has one, and otherwise the base URL's.
+    fn key_set_client(&self, provider: &Provider) -> Result<&Link, PortError> {
+        if provider.keys().is_none() {
+            return self.client(provider);
+        }
+        self.key_sets
+            .get(provider.issuer())
+            .ok_or(PortError::Refused)
+    }
+
+    /// The JSON at `path` below `client`'s base URL, when it answers 200.
+    async fn read<T: DeserializeOwned>(client: &Link, path: &str) -> Result<T, PortError> {
         let asked = Outgoing {
             method: "GET",
             path,
             bearer: None,
             body: None,
         };
-        let answer = self
-            .client(provider)?
+        let answer = client
             .send(asked)
             .await
             .map_err(|_| PortError::Unavailable)?;
@@ -96,12 +112,13 @@ impl ProviderLinks {
 
 impl ProviderSites for ProviderLinks {
     async fn discovery(&self, provider: &Provider) -> Result<Discovery, PortError> {
-        let document: Document = self.read(provider, &provider.discovery_path()).await?;
+        let client = self.client(provider)?;
+        let document: Document = Self::read(client, &provider.discovery_path()).await?;
         Ok(document.read())
     }
 
     async fn keys(&self, provider: &Provider, path: &str) -> Result<KeySet, PortError> {
-        let document: Map<String, Value> = self.read(provider, path).await?;
+        let document: Map<String, Value> = Self::read(self.key_set_client(provider)?, path).await?;
         KeySet::new(document).ok_or(PortError::Unavailable)
     }
 

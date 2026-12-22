@@ -26,6 +26,14 @@
         "project_id",
         "state"
       ]
+    },
+    {
+      "name": "projects_with_approvals",
+      "owner": "xor_work",
+      "columns": [
+        "project_id",
+        "state"
+      ]
     }
   ]
 }

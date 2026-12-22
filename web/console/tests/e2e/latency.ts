@@ -31,7 +31,7 @@ function percentile(sorted: number[], at: number): number {
   return Math.round(sorted[rank - 1] ?? Number.NaN);
 }
 
-function spread(values: number[]): Spread {
+export function spread(values: number[]): Spread {
   const sorted = [...values].sort((a, b) => a - b);
   return {
     p50: percentile(sorted, 50),

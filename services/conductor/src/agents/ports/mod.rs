@@ -7,8 +7,9 @@ use std::future::Future;
 use protocol::{ModelCallRequest, ModelLine, ModelProvider, Tool};
 use serde_json::Value;
 
-use crate::database::StoreError;
-use crate::ids::{AgentSessionId, ApprovalId, ProjectId};
+use crate::database::{StoreError, Work};
+use crate::identity::{ActingError, Caller};
+use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
 use super::domain::{AgentSpec, Event, Kept, KeptAttempt, ModelStep, SessionState, ToolStep};
 
@@ -20,10 +21,11 @@ pub struct Held {
     pub lease: i64,
 }
 
-/// A session as its routes read it.
+/// A session as its routes read it, with the person who started it, if one did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionView {
     pub id: AgentSessionId,
+    pub person: Option<PersonId>,
     pub agent: String,
     pub state: SessionState,
     pub last_seq: i64,
@@ -65,10 +67,16 @@ pub enum TurnError {
 
 /// Sessions, their events and their turns' leases.
 pub trait SessionStore: Sync {
+    /// A work of `project`, for what a session's route reads and writes.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
+    /// Opens a session of `person` with `agent`, as part of `work`.
     fn open(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         agent: &str,
+        person: &PersonId,
     ) -> impl Future<Output = Result<AgentSessionId, StoreError>> + Send;
 
     fn read(
@@ -77,19 +85,27 @@ pub trait SessionStore: Sync {
         session: &AgentSessionId,
     ) -> impl Future<Output = Result<Option<SessionView>, StoreError>> + Send;
 
-    /// Keeps the message `id` with `text` and queues its turn, unless its id was sent before,
-    /// which answers the event it was kept as, or a turn is under way.
+    /// The session, as part of `work`.
+    fn read_in(
+        &self,
+        work: &mut Work,
+        session: &AgentSessionId,
+    ) -> impl Future<Output = Result<Option<SessionView>, StoreError>> + Send;
+
+    /// Keeps the message `id` with `text` and queues its turn, as part of `work`, unless its id was
+    /// sent before, which answers the event it was kept as, or a turn is under way.
     fn post(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         session: &AgentSessionId,
         message: (&str, &str),
     ) -> impl Future<Output = Result<Posted, StoreError>> + Send;
 
-    /// The events after `after`, at most `limit`, in order.
+    /// The events after `after`, at most `limit`, in order, as part of `work`.
     fn events(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         session: &AgentSessionId,
         page: (i64, u32),
     ) -> impl Future<Output = Result<Vec<Kept>, StoreError>> + Send;
@@ -197,6 +213,18 @@ pub trait Live: Sync {
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
+/// The record of each refusal of a session's route whose person is known.
+pub trait Refusals: Sync {
+    /// Records that `caller`'s request was refused for `reason`, once their platform token still
+    /// counts, unless they had as many refusals recorded as the record keeps per person within its
+    /// period.
+    fn record_refused(
+        &self,
+        caller: &impl Caller,
+        reason: &str,
+    ) -> impl Future<Output = Result<(), ActingError>> + Send;
+}
+
 /// The newest version's agents.
 pub trait Deployed: Sync {
     fn agent(
@@ -244,19 +272,22 @@ pub trait Steps: Sync {
 /// Where a session step's tool call stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolRun {
-    /// Its run waits for this approval.
-    Waiting(Option<ApprovalId>),
-    /// Its run is queued or running.
+    /// Its run is queued, running, or waits for a call's approval.
     Going,
     Ended {
         succeeded: bool,
         output: Option<String>,
     },
+    /// The person who asked rejected a call of its run, so nothing was sent.
+    Rejected,
+    /// A call's approval expired before the person who asked answered it, so nothing was sent.
+    Expired,
 }
 
 /// Tool calls, through the same path as any other: governance's Grant and approval, then a run.
 pub trait Tools: Sync {
-    /// Asks for the tool call the session step `step` makes, once; `None` when no Grant applies.
+    /// Asks for the tool call the session step `step` makes, once, for the person of its session,
+    /// never for the agent or the model; `None` when no Grant applies or the session has no person.
     fn request(
         &self,
         project: &ProjectId,

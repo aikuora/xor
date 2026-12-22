@@ -1,4 +1,5 @@
-//! The loop's ports to deploys, credentials, the record and runs, through their public interfaces.
+//! The loop's ports to deploys, credentials, the record and runs, through their public interfaces;
+//! and the sessions routes' to the record, for their refusals.
 
 use protocol::{Choice, Finish, ModelProvider, Tool};
 use serde::Deserialize;
@@ -8,14 +9,26 @@ use crate::credentials::{CredentialState, model_key};
 use crate::database::{StoreError, Work, unknown};
 use crate::deploys::newest_agent;
 use crate::governance::{DecideError, ToolName};
+use crate::identity::{ActingError, Caller};
 use crate::ids::{AgentSessionId, ProjectId};
 use crate::metering::model_tokens_of;
 use crate::platform::Platform;
-use crate::record::{KeptOutcome, KeptStep, lose_model_call, session_model_steps};
+use crate::record::{
+    EntryKind, KeptOutcome, KeptStep, lose_model_call, record_caller_refused, session_model_steps,
+};
 use crate::runs::{RunState, request_session_tool_call, session_run, session_runs};
 
 use super::super::domain::{AgentSpec, Answer, KeptAttempt, ModelStep, ToolStep, turn_prefix};
-use super::super::ports::{Deployed, KeyState, Keys, ModelTrace, Steps, ToolRun, Tools, Traces};
+use super::super::ports::{
+    Deployed, KeyState, Keys, ModelTrace, Refusals, SessionStore, Steps, ToolRun, Tools, Traces,
+};
+
+impl Refusals for Platform {
+    async fn record_refused(&self, caller: &impl Caller, reason: &str) -> Result<(), ActingError> {
+        let refused = (EntryKind::SessionRefused, reason);
+        record_caller_refused(&self.record, caller, refused).await
+    }
+}
 
 impl Deployed for Platform {
     async fn agent(
@@ -155,24 +168,25 @@ impl Tools for Platform {
         let Some(tool) = ToolName::parse(tool) else {
             return Ok(None);
         };
-        let step = step.to_string();
-        let stores = (&self.runs, self);
-        let accepted = match request_session_tool_call(
-            stores,
-            project,
-            (&tool, input),
-            (session, &step),
-        )
-        .await
-        {
-            Ok(accepted) => accepted,
-            Err(DecideError::NoGrant) => return Ok(None),
-            Err(DecideError::Store(error)) => return Err(error),
+        let person = self.agents.read(project, session).await?;
+        let Some(person) = person.and_then(|view| view.person) else {
+            return Ok(None);
         };
+        let step = step.to_string();
+        let stores = (&self.runs, self, self);
+        let acting = (project, &person);
+        let accepted =
+            match request_session_tool_call(stores, acting, (&tool, input), (session, &step)).await
+            {
+                Ok(accepted) => accepted,
+                Err(DecideError::NoGrant) => return Ok(None),
+                Err(DecideError::Store(error)) => return Err(error),
+            };
         Ok(Some(match accepted.state {
-            RunState::Waiting => ToolRun::Waiting(accepted.approval),
-            RunState::Queued | RunState::Running => ToolRun::Going,
-            RunState::Succeeded | RunState::Failed => {
+            RunState::Waiting | RunState::Queued | RunState::Running => ToolRun::Going,
+            RunState::Rejected => ToolRun::Rejected,
+            RunState::Expired => ToolRun::Expired,
+            RunState::Succeeded | RunState::Failed | RunState::Diverged => {
                 let run = session_run(&self.runs, project, (session, &step)).await?;
                 ToolRun::Ended {
                     succeeded: accepted.state == RunState::Succeeded,

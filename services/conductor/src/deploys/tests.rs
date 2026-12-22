@@ -1,11 +1,17 @@
 //! Deploys against conductor's own migrations in PostgreSQL 18, through the deploy and work APIs as
-//! `conductor serve` serves them, so every answer is one the contracts declare.
+//! `conductor serve` serves them, so every answer is one the contracts declare; in `components`,
+//! the component each build sends and keeps with its version.
 
+mod components;
+
+use protocol::COMPONENT_MEDIA_TYPE;
 use schema::{Operation, Served};
 use serde_json::{Value, json};
+use sqlx::PgPool;
 
-use crate::database::testing::{Database, database};
+use crate::database::testing::{Database, database, sha256};
 use crate::governance::{Approved, approve_changes};
+use crate::identity::tests::governed::component;
 use crate::ids::{PersonId, ProjectId};
 use crate::platform;
 use crate::tenancy::{PgTenancy, install};
@@ -42,6 +48,16 @@ const FINISH: Operation = Operation {
     method: "POST",
     path: "/internal/v1/projects/{project_id}/builds/{version_id}",
 };
+const KEEP: Operation = Operation {
+    contract: WORK,
+    method: "PUT",
+    path: "/internal/v1/projects/{project_id}/builds/{version_id}/component",
+};
+const COMPONENT: Operation = Operation {
+    contract: WORK,
+    method: "GET",
+    path: "/internal/v1/projects/{project_id}/versions/{version_id}/component",
+};
 
 /// A project made through the operation API, and a deploy credential of it.
 struct Deployer {
@@ -49,6 +65,8 @@ struct Deployer {
     internal: Served,
     project: String,
     credential: String,
+    /// The superuser's pool, which only computes SHA-256s.
+    admin: PgPool,
 }
 
 async fn operation(
@@ -97,6 +115,7 @@ async fn deployer(database: &Database) -> Deployer {
         internal,
         project,
         credential,
+        admin: database.admin.clone(),
     }
 }
 
@@ -136,8 +155,8 @@ impl Deployer {
         (answer.status, answer.json().unwrap_or(Value::Null))
     }
 
-    /// Takes the next build and reports `result` for it; the status of the report.
-    async fn build(&self, result: &Value) -> u16 {
+    /// Takes the next build; the id of its version.
+    async fn next(&self) -> String {
         let next: Value = self
             .internal
             .call(&NEXT, &[&self.project], None)
@@ -145,7 +164,11 @@ impl Deployer {
             .unwrap()
             .json()
             .unwrap();
-        let version = next["version_id"].as_str().unwrap();
+        next["version_id"].as_str().unwrap().to_owned()
+    }
+
+    /// Reports `result` for `version`'s build; the status of the report.
+    async fn finish(&self, version: &str, result: &Value) -> u16 {
         self.internal
             .call(&FINISH, &[&self.project, version], Some(result))
             .await
@@ -153,11 +176,43 @@ impl Deployer {
             .status
     }
 
-    /// Deploys a version whose build reports `manifest`; the version as the deploy API answers it.
+    /// Takes the next build and reports `result` for it; the status of the report.
+    async fn build(&self, result: &Value) -> u16 {
+        let version = self.next().await;
+        self.finish(&version, result).await
+    }
+
+    /// Sends `component` for `version`'s build as `application/wasm`; the status.
+    async fn send(&self, version: &str, component: &str) -> u16 {
+        let bytes = component.as_bytes().to_vec();
+        self.send_as((&self.project, version), COMPONENT_MEDIA_TYPE, bytes)
+            .await
+    }
+
+    /// Sends `bytes` as `media` for the build of `version` in `project`; the status.
+    async fn send_as(&self, (project, version): (&str, &str), media: &str, bytes: Vec<u8>) -> u16 {
+        self.internal
+            .put(&KEEP, &[project, version], media, bytes)
+            .await
+            .unwrap()
+            .status
+    }
+
+    /// The result of a build that read `manifest` from `component`.
+    async fn built(&self, manifest: &str, component: &str) -> Value {
+        let sha256 = sha256(&self.admin, component.as_bytes()).await;
+        json!({"manifest": manifest, "component_sha256": sha256})
+    }
+
+    /// Deploys a version whose build sends its own component and reports `manifest`; the version
+    /// as the deploy API answers it.
     async fn deploy(&self, manifest: &str) -> Value {
         let (status, accepted) = self.upload("export {};", &self.credential).await;
         assert_eq!(status, 202);
-        assert_eq!(self.build(&json!({"manifest": manifest})).await, 204);
+        let version = self.next().await;
+        assert_eq!(self.send(&version, &component(&version)).await, 204);
+        let result = self.built(manifest, &component(&version)).await;
+        assert_eq!(self.finish(&version, &result).await, 204);
         self.read(&accepted["version"].to_string()).await.1
     }
 }

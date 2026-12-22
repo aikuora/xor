@@ -6,7 +6,7 @@ use std::future::ready;
 use std::sync::Mutex;
 
 use crate::database::Work;
-use crate::ids::{AgentSessionId, ProjectId};
+use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
 use super::super::domain::SessionStep;
 use super::super::ports::{Pending, Turns};
@@ -14,6 +14,7 @@ use super::super::ports::{Pending, Turns};
 #[derive(Default)]
 pub struct FakeTurns {
     steps: Mutex<HashMap<String, (String, String)>>,
+    people: Mutex<HashMap<String, PersonId>>,
     requeued: Mutex<Vec<String>>,
 }
 
@@ -25,6 +26,14 @@ impl FakeTurns {
             .lock()
             .unwrap()
             .insert(session.to_owned(), under_way);
+    }
+
+    /// `session` belongs to `person`.
+    pub fn belongs_to(&self, session: &str, person: &PersonId) {
+        self.people
+            .lock()
+            .unwrap()
+            .insert(session.to_owned(), person.clone());
     }
 
     /// Each session queued again, in order.
@@ -45,6 +54,16 @@ impl Turns for FakeTurns {
             .get(session.as_str())
             .and_then(|(step, agent)| SessionStep::model(step).map(|step| (step, agent.clone())));
         Box::pin(ready(Ok(current)))
+    }
+
+    fn person<'a>(
+        &'a self,
+        _work: &'a mut Work,
+        _project: &'a ProjectId,
+        session: &'a AgentSessionId,
+    ) -> Pending<'a, Option<PersonId>> {
+        let person = self.people.lock().unwrap().get(session.as_str()).cloned();
+        Box::pin(ready(Ok(person)))
     }
 
     fn requeue<'a>(

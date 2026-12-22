@@ -1,8 +1,8 @@
 //! A deploy end to end: the local stack in Docker, and `xor` signing in, creating a project with
 //! its OIDC client secret on standard input, stored sealed in `vault`, and deploying the end-to-end
-//! project three times: first, unchanged, and with its host changed, and reads that it has no agent
-//! session yet; then each example in `examples/*/xor` as a project of its own, with the SDK of the
-//! same commit.
+//! project three times: first, unchanged, and with its host changed, each version active with the
+//! component its build kept, and reads that it has no agent session yet; then each example in
+//! `examples/*/xor` as a project of its own, with the SDK of the same commit.
 //! `moon run repo:e2e` runs it; it needs Docker, pnpm, the system's keychain and a few minutes.
 //! `xor`'s configuration folder is a scratch folder, and the operator credential `xor login` keeps
 //! in the keychain, under the stack's address, new each run, is removed when the test ends, even
@@ -324,9 +324,12 @@ async fn projects_are_created_and_deployed() -> Result<()> {
     client_secret_stored(&stack, &project)?;
     three_deploys(&xor, &stack, &address, &project)?;
     let active = stack.sql(&format!(
-        "SELECT count(*) FROM version WHERE project_id = '{project}' AND state = 'active'"
+        "SELECT count(*) FROM version JOIN version_artifact artifact          ON (artifact.project_id, artifact.version_id) = (version.project_id, version.id)          WHERE version.project_id = '{project}' AND state = 'active'"
     ))?;
-    ensure!(active == "3", "{active} versions are active, not 3");
+    ensure!(
+        active == "3",
+        "{active} versions are active with the component their build kept, not 3"
+    );
     no_session_yet(&xor, &address, &project)?;
     every_example_deploys(&xor, &address)?;
     let (forgot, text) = xor.run(&["logout", "--operator", &address], "", None)?;

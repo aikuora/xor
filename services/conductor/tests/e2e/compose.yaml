@@ -21,7 +21,20 @@ services:
 
   seed:
     image: postgres:18-alpine
-    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/seed/seed.sql"]
+    # The issuer the fixture's project trusts and the app it lists there, with its secret's
+    # SHA-256, as `deploy/local/run.sh` makes them per Compose project.
+    command:
+      - psql
+      - "-v"
+      - ON_ERROR_STOP=1
+      - "-v"
+      - "issuer=${XOR_FIXTURE_ISSUER:-}"
+      - "-v"
+      - "app=${XOR_FIXTURE_APP:-}"
+      - "-v"
+      - "app_secret_sha256=${XOR_FIXTURE_APP_SECRET_SHA256:-}"
+      - "-f"
+      - /seed/seed.sql
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -41,7 +54,10 @@ services:
       XOR_EGRESS_CONNECTORS: '{"notes": "http://notes:8080"}'
     depends_on: [notes]
 
+  # The fixture project has no version, so it runs the component placed for it.
   sandbox:
+    environment:
+      XOR_SANDBOX_TOOLS: /tools
     volumes:
       - ./target/e2e/tools:/tools:ro
     depends_on:

@@ -57,6 +57,27 @@ fn act_kinds_have_their_names_and_only_entering_a_credential_has_a_ticket() {
     assert_eq!(ActKind::parse("delete_project"), None);
 }
 
+#[test]
+fn only_adding_and_removing_an_app_are_about_an_app() {
+    let app = || Target::App {
+        issuer: "https://accounts.acme.example".to_owned(),
+        client_id: "notes-web".to_owned(),
+    };
+    for kind in ActKind::ALL {
+        let about = kind.about(app()).is_some();
+        assert_eq!(
+            about,
+            matches!(kind, ActKind::AddApp | ActKind::RemoveApp),
+            "{kind:?}"
+        );
+    }
+    assert!(
+        ActKind::AddApp
+            .about(Target::Connector("notes".to_owned()))
+            .is_none()
+    );
+}
+
 fn act(auth_time: Option<i64>, performed: bool, now: i64) -> ActState {
     ActState {
         act: ActKind::RevokeCredential

@@ -33,6 +33,9 @@ impl Connectors {
 }
 
 impl ExternalSystem for Connectors {
+    /// Sends `call` with the headers egress writes: the credential, and the step as its
+    /// idempotency key, beside the host and length `link` writes from its address and its body;
+    /// a call with no facts carries no body.
     async fn send(&self, call: &Call, secret: &Secret) -> Result<Answer, PortError> {
         let request = &call.request;
         let client = self
@@ -43,10 +46,10 @@ impl ExternalSystem for Connectors {
             method: &request.method,
             path: &request.path,
             bearer: Some(secret.reveal()),
-            body: Some(call.body.clone().into_bytes()),
+            body: (!call.body.is_empty()).then(|| call.body.clone().into_bytes()),
         };
         let answer = client
-            .send(outgoing)
+            .send_idempotent(outgoing, &request.step_id)
             .await
             .map_err(|error| PortError::Unavailable(error.to_string()))?;
         Ok(Answer {

@@ -1,12 +1,14 @@
 //! The APIs conductor serves and the `OpenAPI` document of each, built from its routes' own
 //! declarations, so a document cannot differ from the code that answers it.
 
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{
+    ApiKey, ApiKeyValue, Http, HttpAuthScheme, HttpBuilder, SecurityScheme,
+};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{agents, credentials, deploys, governance, identity, record, runs, tenancy};
+use crate::{agents, credentials, deploys, governance, identity, metering, record, runs, tenancy};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
@@ -42,12 +44,37 @@ impl Modify for SessionCookie {
     }
 }
 
+/// Declares the end user's platform token, which the end user's operations name, and the app's
+/// HTTP Basic, which the token exchange's operations name.
+struct EndUsers;
+
+impl Modify for EndUsers {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        let token = HttpBuilder::new()
+            .scheme(HttpAuthScheme::Bearer)
+            .bearer_format("JWT")
+            .description(Some(
+                "A platform token of one person in one project, which the token exchange answers.",
+            ))
+            .build();
+        components.add_security_scheme("bearer", SecurityScheme::Http(token));
+        let app = HttpBuilder::new()
+            .scheme(HttpAuthScheme::Basic)
+            .description(Some(
+                "An app's client id and the secret adding it answered, each form-encoded (RFC 6749, section 2.3.1).",
+            ))
+            .build();
+        components.add_security_scheme("app", SecurityScheme::Http(app));
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.3.0",
-        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, and a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content."
+        version = "0.4.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
     ),
     modifiers(&OPERATOR)
 )]
@@ -68,10 +95,10 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.7.0",
-        description = "What apps and people ask of a project: tool calls and their approvals; sessions with the agents of its newest version, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again, and every console request that changes something comes from the platform's own origin with a JSON body."
+        version = "0.10.0",
+        description = "What apps and people ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again and refuses a bearer token, every console request that changes something comes from the platform's own origin with a JSON body, and every end user's route refuses console's cookie."
     ),
-    modifiers(&SessionCookie),
+    modifiers(&SessionCookie, &EndUsers),
     components(schemas(agents::LiveTextBody))
 )]
 struct PlatformDocument;
@@ -79,8 +106,8 @@ struct PlatformDocument;
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Work",
-    version = "0.3.0",
-    description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended."
+    version = "0.4.0",
+    description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled."
 ))]
 struct WorkDocument;
 
@@ -101,6 +128,7 @@ pub fn platform() -> OpenApiRouter<Platform> {
         .merge(deploys::platform_router())
         .merge(credentials::platform_router())
         .merge(agents::platform_router())
+        .merge(tenancy::platform_router())
 }
 
 /// The operation API, for operators: `contracts/external/operation.openapi.json`.
@@ -108,6 +136,7 @@ pub fn operation() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(OperationDocument::openapi())
         .merge(tenancy::operation_router())
         .merge(agents::operation_router())
+        .merge(metering::operation_router())
 }
 
 /// The deploy API, for builders: `contracts/external/deploy.openapi.json`.

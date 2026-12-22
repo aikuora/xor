@@ -39,11 +39,29 @@ pub struct Asked {
     pub started: Started,
 }
 
-/// An act once performed: its kind, and the revocation it made, when it revoked.
+/// An act once performed: its kind, the revocation it made, when it revoked, and the secret it
+/// gave, when it added an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Performed {
     pub kind: ActKind,
     pub revocation: Option<RevocationId>,
+    pub secret: Option<String>,
+}
+
+/// What an act's effect made: a revocation, or an app's secret.
+#[derive(Debug, Default)]
+struct Made {
+    revocation: Option<RevocationId>,
+    secret: Option<String>,
+}
+
+impl Made {
+    fn revocation(revocation: RevocationId) -> Self {
+        Self {
+            revocation: Some(revocation),
+            secret: None,
+        }
+    }
 }
 
 /// Keeps `act` for `admin`'s session and starts the sign-in it needs, at the issuer the session's
@@ -78,31 +96,36 @@ pub async fn ask<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F:
     Ok(Asked { act, key, started })
 }
 
-/// Performs the effect of the act `state` holds, as `admin`; the revocation it made, if any.
+/// Performs the effect of the act `state` holds, as `admin`; what it made.
 async fn effect(
     effects: &impl Effects,
     admin: &Admin,
     state: &ActState,
     sealed: Option<&Sealed>,
-) -> Result<Option<RevocationId>, EffectRefusal> {
+) -> Result<Made, EffectRefusal> {
     let acting = (&admin.project, admin.person());
     match (&state.act.target, sealed) {
         (Target::Version { version, hash }, _) => {
             effects.approve(acting, (version, hash)).await?;
-            Ok(None)
+            Ok(Made::default())
         }
         (Target::Connector(connector), Some(sealed)) => {
             ticketed(state, sealed)?;
             effects.enter(acting, connector, sealed).await?;
-            Ok(None)
+            Ok(Made::default())
         }
-        (Target::Connector(connector), None) => Ok(Some(effects.revoke(acting, connector).await?)),
+        (Target::Connector(connector), None) => {
+            Ok(Made::revocation(effects.revoke(acting, connector).await?))
+        }
         (Target::ModelProvider { name, kind }, _) => {
             let provider = ModelProvider {
                 name: name.clone(),
                 kind: *kind,
             };
             model_effect(effects, (acting, state), &provider, sealed).await
+        }
+        (Target::App { issuer, client_id }, _) => {
+            app_effect(effects, acting, state.act.kind, (issuer, client_id)).await
         }
     }
 }
@@ -113,13 +136,34 @@ async fn model_effect(
     (acting, state): ((&ProjectId, &PersonId), &ActState),
     provider: &ModelProvider,
     sealed: Option<&Sealed>,
-) -> Result<Option<RevocationId>, EffectRefusal> {
+) -> Result<Made, EffectRefusal> {
     let Some(sealed) = sealed else {
-        return Ok(Some(effects.revoke_model(acting, &provider.name).await?));
+        return Ok(Made::revocation(
+            effects.revoke_model(acting, &provider.name).await?,
+        ));
     };
     ticketed(state, sealed)?;
     effects.enter_model(acting, provider, sealed).await?;
-    Ok(None)
+    Ok(Made::default())
+}
+
+/// Adds the app, which is given its secret, or removes it.
+async fn app_effect(
+    effects: &impl Effects,
+    acting: (&ProjectId, &PersonId),
+    kind: ActKind,
+    app: (&str, &str),
+) -> Result<Made, EffectRefusal> {
+    if kind == ActKind::AddApp {
+        let secret = effects.add_app(acting, app).await?;
+        Ok(Made {
+            revocation: None,
+            secret: Some(secret),
+        })
+    } else {
+        effects.remove_app(acting, app).await?;
+        Ok(Made::default())
+    }
 }
 
 /// Sealed bytes are entered only by the act whose ticket they name.
@@ -149,10 +193,11 @@ pub async fn perform(
     if state.act.kind.has_ticket() != sealed.is_some() {
         return Err(PerformRefusal::Payload);
     }
-    let revocation = effect(effects, admin, &state, sealed).await?;
+    let made = effect(effects, admin, &state, sealed).await?;
     claim.perform().await?;
     Ok(Performed {
         kind: state.act.kind,
-        revocation,
+        revocation: made.revocation,
+        secret: made.secret,
     })
 }

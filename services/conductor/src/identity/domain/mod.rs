@@ -1,10 +1,17 @@
 //! Identity's rules, without I/O: what a browser's cookie holds, what a sign-in is for, how long a
-//! sign-in and a session last, how many refused sign-ins a person may leave in the record, and when
-//! an admin act may be performed and what it is about.
+//! sign-in and a session last, how many refused sign-ins a person may leave in the record, when
+//! an admin act may be performed and what it is about, and what the token exchange trades and
+//! issues.
 
 mod acts;
+mod tokens;
 
 pub use acts::{Act, ActKind, ActRefusal, ActState, Target};
+pub use tokens::{
+    ACCESS_TOKEN_TYPE, AppCredentials, GRANT_TYPE, ID_TOKEN_TYPE, OAuthError, PLATFORM_TOKEN_TYPE,
+    PlatformClaims, ProviderClaims, Standing, TokenLifetime, after_sign_out, audience, expiry,
+    first_second, revoked_token, subject_token,
+};
 
 use crate::ids::{ActId, InvitationId, ProjectId, SessionId};
 

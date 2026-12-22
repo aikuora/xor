@@ -148,3 +148,32 @@ fn an_invitation_is_a_page_of_its_projects_console() {
         "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/t0k3n"
     );
 }
+
+#[test]
+fn an_app_is_known_only_by_the_secret_it_was_given() {
+    let secret = |kept: &[u8], presented: &[u8]| AppSecret {
+        issuer: "https://accounts.acme.example".to_owned(),
+        kept: kept.to_vec(),
+        presented: presented.to_vec(),
+        added: 0,
+    };
+    assert!(secret(&[7; 32], &[7; 32]).matches());
+    let mut other = [7; 32];
+    other[31] = 8;
+    assert!(!secret(&[7; 32], &other).matches());
+    assert!(!secret(&[7; 32], &[7; 31]).matches());
+    assert!(!secret(&[], &[]).matches());
+}
+
+#[test]
+fn an_app_is_a_client_id_at_an_issuer() {
+    assert!(is_app("https://accounts.acme.example", "notes-web"));
+    for (issuer, client_id) in [
+        ("accounts.google.com", "notes-web"),
+        ("https://accounts.acme.example", ""),
+        ("https://accounts.acme.example", "notes web"),
+        ("https://accounts.acme.example", &*"n".repeat(256)),
+    ] {
+        assert!(!is_app(issuer, client_id), "{issuer} {client_id}");
+    }
+}

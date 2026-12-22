@@ -1,6 +1,6 @@
 //! Deploys' use cases: uploading a version, reading how it went and which model providers need a
-//! key, handing out its build, keeping the build's verdict, and what the newest version declares
-//! and asks a project admin to approve.
+//! key, handing out its build, keeping the component it built and its verdict, answering a version's
+//! component, and what the newest version declares and asks a project admin to approve.
 
 use crate::database::{StoreError, Work};
 use crate::governance::Newest;
@@ -11,7 +11,9 @@ use super::domain::{
     VersionState, parse, running, uses, waiting,
 };
 pub use super::ports::Listed;
-use super::ports::{Approvals, Build, DeployAccess, DeploysStore, Finished, Kept, ModelKeys};
+use super::ports::{
+    Approvals, Build, DeployAccess, DeploysStore, Finished, Finishing, Kept, ModelKeys,
+};
 
 /// How many versions the console's list of versions holds at most: the newest ones.
 pub const VERSIONS_LISTED: u32 = 100;
@@ -32,8 +34,18 @@ pub enum DeployError {
 pub enum FinishError {
     #[error("the version is not building")]
     NotBuilding,
+    #[error("the component kept for the version is not the one the build reported")]
+    OtherComponent,
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// What a build reported when its manifest was read twice alike: the manifest's text, and the
+/// SHA-256 of the component it was read from, in lowercase hexadecimal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub manifest: String,
+    pub component_sha256: String,
 }
 
 /// A version as the deploy API answers it.
@@ -126,29 +138,67 @@ pub async fn next_build(
 
 /// Keeps how `version`'s build ended: the manifest `sandbox` read, which is refused unless it
 /// follows the project format, or why the build refused it. A kept manifest is measured against
-/// what the project's admins approved for the changes that wait.
+/// what the project's admins approved for the changes that wait, and makes the version active only
+/// if the component kept for it has the SHA-256 the build reported; otherwise the version still
+/// builds, so it is handed out again.
 pub async fn finish_build(
     store: &impl DeploysStore,
     approvals: &impl Approvals,
     project: &ProjectId,
     version: &VersionId,
-    reported: Result<String, String>,
+    reported: Result<Built, String>,
 ) -> Result<(), FinishError> {
     if !store.building(project, version).await? {
         return Err(FinishError::NotBuilding);
     }
-    let finished = match reported.and_then(|text| parse(&text).map(|manifest| (text, manifest))) {
+    let read = reported.and_then(|built| parse(&built.manifest).map(|manifest| (built, manifest)));
+    let finished = match read {
         Err(reason) => Finished::Refused(reason),
-        Ok((text, manifest)) => Finished::Active {
+        Ok((built, manifest)) => Finished::Active {
             changes: waiting(&approvals.approved(project).await?, &manifest),
-            manifest: text,
+            manifest: built.manifest,
+            component_sha256: built.component_sha256,
         },
     };
-    if store.finish(project, version, &finished).await? {
+    match store.finish(project, version, &finished).await? {
+        Finishing::Kept => Ok(()),
+        Finishing::NotBuilding => Err(FinishError::NotBuilding),
+        Finishing::OtherComponent => Err(FinishError::OtherComponent),
+    }
+}
+
+/// Stores `component`, the one `version`'s build compiled, replacing any it sent before, only
+/// while the version builds.
+pub async fn keep_component(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+    version: &VersionId,
+    component: &[u8],
+) -> Result<(), FinishError> {
+    if store.keep_component(project, version, component).await? {
         Ok(())
     } else {
         Err(FinishError::NotBuilding)
     }
+}
+
+/// The component `version`'s build kept, once the version is active: the only one its runs load.
+pub async fn version_component(
+    store: &impl DeploysStore,
+    project: &ProjectId,
+    version: &VersionId,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    store.component(project, version).await
+}
+
+/// The SHA-256 of the component `version`'s build kept, in lowercase hexadecimal, if it kept one,
+/// read as part of `work`.
+pub async fn kept_component(
+    store: &impl DeploysStore,
+    work: &mut Work,
+    version: &VersionId,
+) -> Result<Option<String>, StoreError> {
+    store.component_sha256(work, version).await
 }
 
 /// The project's newest active version, and each tool's use of each endpoint it declares.
@@ -165,6 +215,25 @@ pub async fn newest_uses_in(
     work: &mut Work,
 ) -> Result<Option<Newest>, StoreError> {
     store.newest_in(work).await?.map(newest_of).transpose()
+}
+
+/// The description the builder wrote for `tool` in the project's newest active version, read as
+/// part of `work`; `None` when that version declares no such tool, or none is active.
+pub async fn newest_description_in(
+    store: &impl DeploysStore,
+    work: &mut Work,
+    tool: &str,
+) -> Result<Option<String>, StoreError> {
+    let Some(kept) = store.newest_in(work).await? else {
+        return Ok(None);
+    };
+    // A kept manifest followed the format when it was kept.
+    let manifest = parse(&kept.manifest).map_err(StoreError::Unknown)?;
+    Ok(manifest
+        .tools
+        .into_iter()
+        .find(|declared| declared.name == tool)
+        .map(|declared| declared.description))
 }
 
 /// A kept version, with each tool's use of each endpoint its manifest declares.

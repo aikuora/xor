@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use ::config::{SettingError, Settings, every_interface, invalid};
 
-use crate::identity::{Address, Console, Lifetime};
+use crate::governance::ApprovalLifetime;
+use crate::identity::{Address, Console, Lifetime, Signing, TokenKeys, TokenLifetime};
 use crate::record::ModelCallTime;
 use crate::tenancy::Issuers;
 
@@ -22,12 +23,19 @@ const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
 const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
 const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
 const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
+const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
+const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
+const APPROVAL_LIFETIME: &str = "XOR_CONDUCTOR_APPROVAL_LIFETIME";
 /// What a URL of another unit must be.
 const BASE_URL: &str = "an http or https URL";
 /// What the platform's address must be: a browser keeps `__Host-` cookies, which are `Secure`, only
 /// from https or from this machine.
 const PUBLIC: &str = "the platform's https origin, or an http one on localhost, without a path";
 const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
+const TOKEN: &str = "a duration such as 90s, 15m or 1h, positive and at most 1h";
+const APPROVAL: &str = "a duration such as 15m or 24h, positive and at most 168h";
+const TOKEN_KEYS: &str =
+    "a file of one or two lines, each an Ed25519 private key in PKCS#8, in base64";
 /// What egress's time to read a model's answer must be, the same as egress's own setting.
 const MODEL_CALL: &str = "a duration such as 90s or 10m, positive and at most 600s, egress's own";
 /// The one value that lets a project trust an `http://localhost` issuer.
@@ -58,9 +66,13 @@ pub struct ServeConfig {
     pub issuers: Issuers,
     /// How long `egress` reads a model's answer, as its operator set it there too.
     pub model_calls: ModelCallTime,
+    /// The keys platform tokens are signed with, read from their file, and how long each lasts.
+    pub signing: Signing,
+    /// How long an approval waits for its answer before it expires.
+    pub approvals: ApprovalLifetime,
 }
 
-/// Every setting but the service key, which is never shown.
+/// Every setting but the service key and the token keys, which are never shown.
 impl fmt::Debug for ServeConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -73,6 +85,8 @@ impl fmt::Debug for ServeConfig {
             .field("console_dir", &self.console_dir)
             .field("issuers", &self.issuers)
             .field("model_calls", &self.model_calls)
+            .field("token_lifetime", &self.signing.lifetime)
+            .field("approvals", &self.approvals)
             .finish_non_exhaustive()
     }
 }
@@ -81,19 +95,44 @@ impl ServeConfig {
     pub fn read(
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
+        let (platform_address, internal_address) = addresses(settings)?;
+        let database_url = database_url(settings, DATABASE_URL)?;
+        let (vault_url, vault_key) = vault(settings)?;
         Ok(Self {
-            database_url: database_url(settings, DATABASE_URL)?,
-            platform_address: settings.address(PLATFORM_ADDRESS, DEFAULT_PLATFORM_ADDRESS)?,
-            internal_address: settings.address(INTERNAL_ADDRESS, DEFAULT_INTERNAL_ADDRESS)?,
-            vault_url: base_url(settings, VAULT_URL)?,
-            vault_key: settings.secret_file(VAULT_KEY_FILE)?,
+            database_url,
+            platform_address,
+            internal_address,
+            vault_url,
+            vault_key,
             egress_url: base_url(settings, EGRESS_URL)?,
             console: console(settings)?,
             console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
             issuers: issuers(settings)?,
             model_calls: model_calls(settings)?,
+            signing: signing(settings)?,
+            approvals: approvals(settings)?,
         })
     }
+}
+
+/// Where the platform API and the internal APIs listen.
+fn addresses(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(SocketAddr, SocketAddr), SettingError> {
+    Ok((
+        settings.address(PLATFORM_ADDRESS, DEFAULT_PLATFORM_ADDRESS)?,
+        settings.address(INTERNAL_ADDRESS, DEFAULT_INTERNAL_ADDRESS)?,
+    ))
+}
+
+/// Where `vault` is reached, and the service key conductor reaches it with, read from its file.
+fn vault(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(String, String), SettingError> {
+    Ok((
+        base_url(settings, VAULT_URL)?,
+        settings.secret_file(VAULT_KEY_FILE)?,
+    ))
 }
 
 /// The URL `conductor install` connects with, as the application role.
@@ -184,6 +223,32 @@ fn model_calls(
     }
 }
 
+/// The keys platform tokens are signed with, from their file, which must hold one or two; and how
+/// long each token lasts, 15 minutes when unset.
+fn signing(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Signing, SettingError> {
+    let text = settings.secret_file(TOKEN_KEYS_FILE)?;
+    let keys = TokenKeys::read(&text).map_err(|_| invalid(TOKEN_KEYS_FILE, TOKEN_KEYS))?;
+    let lifetime = match settings.seconds(TOKEN_LIFETIME, TOKEN)? {
+        None => TokenLifetime::default(),
+        Some(seconds) => {
+            TokenLifetime::new(seconds).ok_or_else(|| invalid(TOKEN_LIFETIME, TOKEN))?
+        }
+    };
+    Ok(Signing { keys, lifetime })
+}
+
+/// How long an approval waits for its answer, 24 hours when unset.
+fn approvals(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<ApprovalLifetime, SettingError> {
+    match settings.seconds(APPROVAL_LIFETIME, APPROVAL)? {
+        None => Ok(ApprovalLifetime::default()),
+        Some(seconds) => {
+            ApprovalLifetime::new(seconds).ok_or_else(|| invalid(APPROVAL_LIFETIME, APPROVAL))
+        }
+    }
+}
+
 /// Local issuers only when the operator of a platform on one machine sets `true`.
 fn issuers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Issuers, SettingError> {
     match settings.optional(LOCAL_ISSUERS).as_deref() {
@@ -224,24 +289,35 @@ mod tests {
         })
     }
 
-    /// A file holding the service key, in a folder of this test process.
-    fn key_file() -> String {
+    /// RFC 8037's example Ed25519 key, appendix A.1, in PKCS#8 and base64: a published test
+    /// vector, which signs nothing anywhere.
+    const EXAMPLE_KEY: &str = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
+
+    /// A file named `name` holding `text`, in a folder of this test process.
+    fn file(name: &str, text: &str) -> String {
         let folder = std::env::temp_dir().join(format!("conductor-config-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("vault-key");
-        std::fs::write(&path, "conductor-key\n").unwrap();
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
         path.display().to_string()
+    }
+
+    /// A file holding the service key.
+    fn key_file() -> String {
+        file("vault-key", "conductor-key\n")
     }
 
     /// Every required setting, and `more`.
     fn complete(more: &[(&str, &str)]) -> Settings<impl Fn(&str) -> Option<String> + use<>> {
         let key = key_file();
+        let token_keys = file("token-keys", &format!("{EXAMPLE_KEY}\n"));
         let mut pairs = vec![
             (DATABASE_URL, "postgres://db/x"),
             (VAULT_URL, "http://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
             (EGRESS_URL, "http://egress:8080"),
             (PUBLIC_URL, "https://xor.acme.example"),
+            (TOKEN_KEYS_FILE, token_keys.as_str()),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -260,6 +336,74 @@ mod tests {
         assert_eq!(config.issuers, Issuers::Https);
         assert_eq!(config.egress_url, "http://egress:8080");
         assert_eq!(config.model_calls.seconds(), 600);
+        assert_eq!(config.signing.lifetime.seconds(), 900);
+        assert_eq!(config.approvals.seconds(), 86_400);
+        assert!(!format!("{config:?}").contains(EXAMPLE_KEY));
+    }
+
+    #[test]
+    fn an_approval_waits_a_positive_duration_of_at_most_a_week() {
+        for (text, seconds) in [
+            ("15m", 900),
+            ("24h", 86_400),
+            ("168h", 604_800),
+            ("", 86_400),
+        ] {
+            let config = ServeConfig::read(&complete(&[(APPROVAL_LIFETIME, text)])).unwrap();
+            assert_eq!(config.approvals.seconds(), seconds, "{text:?}");
+        }
+        for text in ["0s", "169h", "604801s", "24", "tomorrow"] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(APPROVAL_LIFETIME, text)])).unwrap_err(),
+                invalid(APPROVAL_LIFETIME, APPROVAL),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_platform_token_lasts_a_positive_duration_of_at_most_an_hour() {
+        for (text, seconds) in [("90s", 90), ("15m", 900), ("1h", 3600), ("", 900)] {
+            let config = ServeConfig::read(&complete(&[(TOKEN_LIFETIME, text)])).unwrap();
+            assert_eq!(config.signing.lifetime.seconds(), seconds, "{text:?}");
+        }
+        for text in ["0s", "3601s", "61m", "2h", "15", "soon"] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(TOKEN_LIFETIME, text)])).unwrap_err(),
+                invalid(TOKEN_LIFETIME, TOKEN),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn conductor_refuses_to_start_without_one_or_two_token_keys() {
+        let two = file("two-keys", &format!("{EXAMPLE_KEY}\n{EXAMPLE_KEY}\n"));
+        assert!(ServeConfig::read(&complete(&[(TOKEN_KEYS_FILE, &two)])).is_ok());
+        let three = file("three-keys", &[EXAMPLE_KEY; 3].join("\n"));
+        let other = file("not-pkcs8", "bm90IGEga2V5\n");
+        for refused in [three, other] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(TOKEN_KEYS_FILE, &refused)])).unwrap_err(),
+                invalid(TOKEN_KEYS_FILE, TOKEN_KEYS)
+            );
+        }
+        let key = key_file();
+        let unset = with(&[
+            (DATABASE_URL, "postgres://db/x"),
+            (VAULT_URL, "http://vault:8080"),
+            (VAULT_KEY_FILE, key.as_str()),
+            (EGRESS_URL, "http://egress:8080"),
+            (PUBLIC_URL, "https://xor.acme.example"),
+        ]);
+        assert_eq!(
+            ServeConfig::read(&unset).unwrap_err(),
+            SettingError::Missing(TOKEN_KEYS_FILE.to_owned())
+        );
+        let missing = complete(&[(TOKEN_KEYS_FILE, "/nowhere/token-keys")]);
+        assert!(ServeConfig::read(&missing).is_err());
+        let empty = file("empty-keys", "\n");
+        assert!(ServeConfig::read(&complete(&[(TOKEN_KEYS_FILE, &empty)])).is_err());
     }
 
     #[test]

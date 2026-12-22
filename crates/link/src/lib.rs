@@ -25,6 +25,9 @@ pub const DEFAULT_ANSWER_LIMIT_BYTES: usize = 1024 * 1024;
 /// How long one exchange may take, connecting included: a call still unanswered after it has
 /// failed, so whoever waits on a call sent through `link` waits no longer than this.
 pub const CALL_TIME_LIMIT: Duration = Duration::from_secs(30);
+/// The header that names one request however often it is sent, so a system that keeps it applies
+/// that request once.
+const IDEMPOTENCY_KEY: &str = "idempotency-key";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -181,6 +184,26 @@ impl Link {
         self.send(outgoing).await
     }
 
+    /// Puts `body` at `path` as `content_type`, bytes that are not JSON, such as a component as
+    /// `application/wasm`.
+    ///
+    /// # Errors
+    ///
+    /// When `path` leads elsewhere, the exchange fails or the answer is over the limit.
+    pub async fn put(
+        &self,
+        path: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Result<Answer, ClientError> {
+        let request = self
+            .http
+            .put(self.url(path)?)
+            .header(header::CONTENT_TYPE, content_type)
+            .body(body);
+        self.answer(request).await
+    }
+
     /// Posts `fields` to `path` as `application/x-www-form-urlencoded`, with `basic` as its
     /// authorization when given, as an OAuth token endpoint takes a grant.
     ///
@@ -216,6 +239,27 @@ impl Link {
     /// When the method is invalid, the path leads elsewhere, the exchange fails or the answer is
     /// over the limit.
     pub async fn send(&self, outgoing: Outgoing<'_>) -> Result<Answer, ClientError> {
+        let request = self.request(outgoing)?;
+        self.answer(request).await
+    }
+
+    /// Sends `outgoing` as `send` does, with `key` as its `Idempotency-Key`, so an external system
+    /// that keeps that header applies it once however often it is sent.
+    ///
+    /// # Errors
+    ///
+    /// As `send`, and when `key` is not a header's value.
+    pub async fn send_idempotent(
+        &self,
+        outgoing: Outgoing<'_>,
+        key: &str,
+    ) -> Result<Answer, ClientError> {
+        let request = self.request(outgoing)?.header(IDEMPOTENCY_KEY, key);
+        self.answer(request).await
+    }
+
+    /// The request `outgoing` names, refusing an invalid method or a path that leads elsewhere.
+    fn request(&self, outgoing: Outgoing<'_>) -> Result<RequestBuilder, ClientError> {
         let method = Method::from_bytes(outgoing.method.as_bytes())
             .map_err(|_| ClientError::InvalidMethod(outgoing.method.to_owned()))?;
         let mut request = self.http.request(method, self.url(outgoing.path)?);
@@ -227,7 +271,7 @@ impl Link {
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(body);
         }
-        self.answer(request).await
+        Ok(request)
     }
 
     /// Sends `request` and reads its answer, refusing it once it is over the limit.

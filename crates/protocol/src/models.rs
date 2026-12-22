@@ -9,7 +9,7 @@ use utoipa::openapi::schema::{AdditionalProperties, ObjectBuilder, OneOfBuilder,
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::ModelProvider;
+use crate::{ConnectorCallOutcome, ModelProvider};
 
 /// The largest outcome of a model call a request may carry, as JSON, in bytes.
 pub const OUTCOME_MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -295,17 +295,23 @@ impl ToSchema for ModelCallOutcome {
     }
 }
 
-/// The outcome of a recorded model call, for its project.
+/// The outcome of a recorded call, for its project: a model call's or a connector call's, exactly
+/// one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(
     json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "model_call": {"answered": answer_example()}}),
-    json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "model_call": {"failed": failure_example()}})
+    json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "model_call": {"failed": failure_example()}}),
+    json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "connector_call": {"answered": {"status": 201, "body": "{\"id\":1,\"text\":\"hello\"}"}}}),
+    json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", "connector_call": {"uncertain": {}}})
 ))]
 pub struct Outcome {
     #[schema(format = "uuid")]
     pub project_id: String,
-    pub model_call: ModelCallOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_call: Option<ModelCallOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector_call: Option<ConnectorCallOutcome>,
 }
 
 #[cfg(test)]

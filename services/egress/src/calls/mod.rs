@@ -1,6 +1,6 @@
-//! Calls: a run's call to its external system, recorded before it leaves, with its credential
-//! struck from the answer. Its public interface is what this file re-exports, the forms a
-//! credential is struck in among it.
+//! Calls: a run's call to its external system, built only from its request's facts and recorded
+//! before it leaves, with its credential struck from the answer. Its public interface is what this
+//! file re-exports, the forms a credential is struck in among it.
 
 mod adapters;
 mod application;

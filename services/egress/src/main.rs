@@ -1,9 +1,9 @@
-//! The only way out of the platform: it sends a run's call to its external system, with the
-//! connector's credential, only after `conductor` recorded the call, and strikes the credential
-//! from what it answers; it reaches the OIDC providers `conductor` signs people in with, each
-//! only at the base URL the operator configured for it; and it sends a session's model call to its
-//! provider, once `conductor` recorded it, with the key of that provider, striking the key from the
-//! answer it streams back.
+//! The only way out of the platform: it sends a run's call to its external system, built only from
+//! its request's facts, with the connector's credential, only after `conductor` recorded the call,
+//! and strikes the credential from what it answers; it reaches the OIDC providers `conductor` signs
+//! people in with, each only at the base URL the operator configured for it; and it sends a
+//! session's model call to its provider, once `conductor` recorded it, with the key of that
+//! provider, striking the key from the answer it streams back.
 
 mod api;
 mod calls;

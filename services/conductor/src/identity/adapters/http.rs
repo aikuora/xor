@@ -115,6 +115,7 @@ pub fn router() -> OpenApiRouter<Platform> {
         .routes(routes!(session_handler))
         .routes(routes!(sign_out_handler))
         .merge(super::acts::router())
+        .merge(super::tokens::router())
 }
 
 /// The issuers a person may sign in to the project's console through, without a session and

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::routing::post;
+use axum::routing::{post, put};
 use tokio::net::TcpListener;
 
 use super::*;
@@ -185,6 +185,53 @@ async fn posts_a_form_without_authorization() {
     );
 }
 
+/// A server on a free local port that answers every `POST /notes` with the idempotency key and
+/// the authorization it received, one per line.
+async fn keys() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new().route(
+        "/notes",
+        post(|headers: HeaderMap| async move {
+            let header = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("none")
+                    .to_owned()
+            };
+            format!("{}\n{}", header("idempotency-key"), header("authorization"))
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn sends_an_idempotency_key_only_when_asked_beside_the_bearer_credential() {
+    let client = Link::new(&keys().await).unwrap();
+    let outgoing = || Outgoing {
+        method: "POST",
+        path: "/notes",
+        bearer: Some("a-key"),
+        body: Some(b"{}".to_vec()),
+    };
+    let step = "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b";
+    let keyed = client.send_idempotent(outgoing(), step).await.unwrap();
+    let seen = String::from_utf8(keyed.body).unwrap();
+    assert_eq!(seen, format!("{step}\nBearer a-key"));
+    let plain = client.send(outgoing()).await.unwrap();
+    assert_eq!(String::from_utf8(plain.body).unwrap(), "none\nBearer a-key");
+    let elsewhere = Outgoing {
+        path: "//elsewhere.example/notes",
+        ..outgoing()
+    };
+    assert!(matches!(
+        client.send_idempotent(elsewhere, step).await,
+        Err(ClientError::OtherAddress(_))
+    ));
+}
+
 #[tokio::test]
 async fn posts_no_form_to_another_address_or_over_its_limit() {
     let client = Link::new("http://127.0.0.1:9").unwrap();
@@ -198,6 +245,37 @@ async fn posts_no_form_to_another_address_or_over_its_limit() {
         matches!(outcome, Err(ClientError::TooLarge(8))),
         "{outcome:?}"
     );
+}
+
+#[tokio::test]
+async fn puts_bytes_as_their_media_type_and_nowhere_else() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new().route(
+        "/component",
+        put(|headers: HeaderMap, body: axum::body::Bytes| async move {
+            let kind = headers[header::CONTENT_TYPE].to_str().unwrap().to_owned();
+            format!("{kind} {}", body.len())
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = Link::new(&format!("http://{address}")).unwrap();
+    let answer = client
+        .put("/component", "application/wasm", vec![0, 97, 115, 109, 255])
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(answer.body).unwrap(),
+        "application/wasm 5"
+    );
+    let outcome = client
+        .put(
+            "http://127.0.0.1:1/component",
+            "application/wasm",
+            Vec::new(),
+        )
+        .await;
+    assert!(matches!(outcome, Err(ClientError::OtherAddress(_))));
 }
 
 /// What a raw server writes, one step at a time.

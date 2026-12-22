@@ -1,19 +1,19 @@
 //! Components written by hand in the WebAssembly text format, each with a `run` export that
 //! behaves as one attack on a run's limits, its calls or the runs beside it: it computes forever,
 //! loops on connector calls, waits on a call that never answers, exhausts memory, asks for calls
-//! `conductor` refuses, or looks for what another run left. The time limit is a fraction of a
-//! second here, so no test waits for the production one.
+//! `conductor` refuses, replays or makes wait, or looks for what another run left. The time limit
+//! is a fraction of a second here, so no test waits for the production one.
 
 use std::future::{Future, pending, ready};
-use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Barrier, Notify};
 
-use super::super::super::domain::{Answer, Asked, Decision, RUN_MEMORY_MAX_BYTES, Request};
+use super::super::super::domain::{Answer, Asked, Decision, RUN_MEMORY_MAX_BYTES, Request, Stop};
 use super::*;
 use crate::keys::{KEY_BYTES, Key};
 
 mod kept;
+mod versions;
 
 const RUN: &str = "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22";
 /// The time limit of most runs here, in milliseconds.
@@ -77,10 +77,25 @@ fn call(address: u32, length: u32) -> String {
     )
 }
 
-/// `conductor`'s call route, which remembers each call asked and refuses `notes.admin`.
+/// `conductor`'s call route, which remembers each call asked, refuses `notes.admin`, decides the
+/// endpoints it was told to as it was told, and sends any other call.
 #[derive(Clone, Default)]
 struct Route {
     asked: Arc<Mutex<Vec<(u32, String)>>>,
+    decides: Arc<Mutex<HashMap<String, Decision>>>,
+}
+
+impl Route {
+    /// A route that decides each call to `endpoint` as `decision`.
+    fn deciding(endpoint: &str, decision: Decision) -> Self {
+        let route = Self::default();
+        route
+            .decides
+            .lock()
+            .unwrap()
+            .insert(endpoint.to_owned(), decision);
+        route
+    }
 }
 
 impl CallRoute for Route {
@@ -97,15 +112,21 @@ impl CallRoute for Route {
         if endpoint == "notes.admin" {
             return ready(Ok(Decision::Refused("not_used".to_owned())));
         }
+        if let Some(decision) = self.decides.lock().unwrap().get(&endpoint) {
+            return ready(Ok(decision.clone()));
+        }
         let (connector, name) = endpoint.split_once('.').unwrap();
         ready(Ok(Decision::Send(Request {
             project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
             run_id: run_id.to_owned(),
+            step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
             sequence: asked.sequence,
             connector: connector.to_owned(),
             endpoint: name.to_owned(),
             method: "POST".to_owned(),
             path: "/notes".to_owned(),
+            declaration: None,
+            facts: String::new(),
         })))
     }
 }
@@ -148,25 +169,40 @@ impl Egress for Gate {
     }
 }
 
+/// `conductor`'s answer of each version's component, which remembers each version it was asked for.
+#[derive(Default)]
+struct Source {
+    components: HashMap<String, Vec<u8>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl ComponentSource for Source {
+    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send {
+        self.asked.lock().unwrap().push(version.to_owned());
+        let answered = self.components.get(version).cloned();
+        ready(answered.ok_or_else(|| PortError("conductor answered 404".to_owned())))
+    }
+}
+
 /// The runtime of a project whose component's core `run` function has `body`, compiled here and
 /// never kept, its runs within `time_millis`.
-fn runtime(body: &str, time_millis: u64) -> ComponentRuntime {
+fn runtime(body: &str, time_millis: u64) -> ComponentRuntime<Source> {
     let limits = RunLimits {
         time_millis,
         memory_bytes: RUN_MEMORY_MAX_BYTES,
     };
     let key = Key::read(&[0; KEY_BYTES][..]).unwrap();
     let kept = Kept::new(PathBuf::from("unused"), key);
-    let runtime = ComponentRuntime::new(PathBuf::from("unused.wasm"), kept, limits).unwrap();
+    let runtime = ComponentRuntime::new(None, Source::default(), kept, limits).unwrap();
     let compiled = Component::new(&runtime.engine, component(body)).unwrap();
     runtime.compiled.set(compiled).unwrap();
     runtime
 }
 
-/// Runs `tool` in `runtime`, through `route` and `gate`.
-async fn run_tool(
-    runtime: &ComponentRuntime,
-    tool: &str,
+/// Runs `tool` from the component `tools` names in `runtime`, through `route` and `gate`.
+async fn run_from(
+    runtime: &ComponentRuntime<Source>,
+    (tool, tools): (&str, Tools),
     route: &Route,
     gate: &Gate,
 ) -> Result<ToolRun, PortError> {
@@ -174,6 +210,7 @@ async fn run_tool(
         run_id: RUN.to_owned(),
         tool: tool.to_owned(),
         input: "{}".to_owned(),
+        tools,
     };
     let exits = Exits {
         calls: route.clone(),
@@ -182,17 +219,48 @@ async fn run_tool(
     runtime.run(&work, exits).await
 }
 
+/// Runs `tool` from the placed component in `runtime`, through `route` and `gate`.
+async fn run_tool(
+    runtime: &ComponentRuntime<Source>,
+    tool: &str,
+    route: &Route,
+    gate: &Gate,
+) -> Result<ToolRun, PortError> {
+    run_from(runtime, (tool, Tools::Placed), route, gate).await
+}
+
 /// Runs `body` as a tool, through `gate`: what the run gave, and the calls asked of `conductor`.
 async fn run(body: &str, gate: &Gate) -> (Result<ToolRun, PortError>, Vec<(u32, String)>) {
-    let route = Route::default();
-    let ran = run_tool(&runtime(body, LIMIT_MILLIS), "curate", &route, gate).await;
+    run_through(body, &Route::default(), gate).await
+}
+
+/// Runs `body` as a tool, through `route` and `gate`: what the run gave, and the calls asked.
+async fn run_through(
+    body: &str,
+    route: &Route,
+    gate: &Gate,
+) -> (Result<ToolRun, PortError>, Vec<(u32, String)>) {
+    let ran = run_tool(&runtime(body, LIMIT_MILLIS), "curate", route, gate).await;
     let asked = route.asked.lock().unwrap().clone();
     (ran, asked)
 }
 
+/// What the tool of `run` returned; a run a call stopped returned nothing.
+fn returned(run: ToolRun) -> Result<String, String> {
+    match run.ended {
+        Ended::Returned(returned) => returned,
+        Ended::Stopped(stop) => panic!("the run stopped at a call: {stop:?}"),
+    }
+}
+
+/// The calls `asked` names, by sequence and endpoint.
+fn calls(asked: &[(u32, String)]) -> Vec<(u32, &str)> {
+    asked.iter().map(|(at, to)| (*at, to.as_str())).collect()
+}
+
 /// Starts `tool` in `runtime` as a task of its own, as a project process starts each run.
 fn start(
-    runtime: &Arc<ComponentRuntime>,
+    runtime: &Arc<ComponentRuntime<Source>>,
     tool: &str,
     gate: &Gate,
 ) -> tokio::task::JoinHandle<Result<ToolRun, PortError>> {
@@ -205,7 +273,7 @@ async fn result(
     task: tokio::task::JoinHandle<Result<ToolRun, PortError>>,
 ) -> Result<Result<String, String>, PortError> {
     let ran = tokio::time::timeout(BOUND, task).await.unwrap().unwrap();
-    ran.map(|run| run.result)
+    ran.map(returned)
 }
 
 fn time_limit() -> Result<ToolRun, PortError> {
@@ -222,13 +290,50 @@ async fn each_call_is_numbered_and_asked_and_only_a_sent_one_reaches_egress() {
     );
     let gate = Gate::default();
     let (ran, asked) = run(&body, &gate).await;
-    assert_eq!(ran.unwrap().result, Ok("{}".to_owned()));
-    let asked: Vec<(u32, &str)> = asked.iter().map(|(at, to)| (*at, to.as_str())).collect();
+    assert_eq!(returned(ran.unwrap()), Ok("{}".to_owned()));
     assert_eq!(
-        asked,
+        calls(&asked),
         [(1, "notes.list"), (2, "notes.admin"), (2, "notes.create")]
     );
     assert_eq!(*gate.sent.lock().unwrap(), [1, 2]);
+}
+
+/// A call its run made in an earlier attempt gets the answer saved for it, takes its number again
+/// and never reaches `egress`; the call after it is sent.
+#[tokio::test]
+async fn a_replayed_call_gets_its_saved_answer_without_reaching_egress() {
+    let saved = Answer {
+        status: 200,
+        body: "[]".to_owned(),
+    };
+    let route = Route::deciding("notes.list", Decision::Replay(saved));
+    let body = format!("{} {} {ANSWER}", call(130, 10), call(100, 12));
+    let gate = Gate::default();
+    let (ran, asked) = run_through(&body, &route, &gate).await;
+    assert_eq!(returned(ran.unwrap()), Ok("{}".to_owned()));
+    assert_eq!(calls(&asked), [(1, "notes.list"), (2, "notes.create")]);
+    assert_eq!(*gate.sent.lock().unwrap(), [2]);
+}
+
+/// A call that waits for its approval, one that differs from the step its run saved, and one sent
+/// before with no answer known each stop the attempt at that call: the tool goes no further and
+/// nothing reaches `egress`.
+#[tokio::test]
+async fn a_call_that_waits_diverges_or_is_uncertain_stops_the_attempt_there() {
+    let refused = |reason: &str| Decision::Refused(reason.to_owned());
+    for (decision, stop) in [
+        (Decision::Wait, Stop::Waiting),
+        (refused("diverged"), Stop::Diverged),
+        (refused("uncertain"), Stop::Uncertain),
+    ] {
+        let route = Route::deciding("notes.create", decision);
+        let body = format!("{} {} {ANSWER}", call(100, 12), call(130, 10));
+        let gate = Gate::default();
+        let (ran, asked) = run_through(&body, &route, &gate).await;
+        assert_eq!(ran.unwrap().ended, Ended::Stopped(stop));
+        assert_eq!(calls(&asked), [(1, "notes.create")], "{stop:?}");
+        assert_eq!(*gate.sent.lock().unwrap(), Vec::<u32>::new(), "{stop:?}");
+    }
 }
 
 /// Code isolation attack 8, for time: a tool that computes forever and never yields is stopped

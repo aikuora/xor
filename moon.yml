@@ -75,7 +75,11 @@ tasks:
       pnpm exec tsc --noEmit -p tsconfig.json
       pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
       pnpm exec tsc --noEmit -p services/conductor/tests/e2e/add-note/tsconfig.json
-      for example in examples/*/xor examples/*/apps/*; do pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1; done
+      for example in examples/*/xor examples/*/apps/*; do
+        # A pattern no folder matches stays as written, as when no example has an app.
+        case $example in *'*'*) continue ;; esac
+        pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1
+      done
       pnpm exec tsc --noEmit -p web/console/tsconfig.json
     deps: ['~:console-generate']
     inputs:
@@ -137,6 +141,28 @@ tasks:
       - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
     outputs: ['web/console/dist/**/*']
+
+  # The notes example's web app: its server's and its pages' tests with Vitest through Vite+, and
+  # its pages' build, which its server serves, and `local:up` with it. Both run after `typecheck`,
+  # which builds the SDK they import.
+  notes-web-test:
+    command: 'pnpm --filter notes-web --silent exec vp test run'
+    deps: ['~:typecheck']
+    inputs:
+      - 'examples/notes/apps/web/**/*'
+      - '!examples/notes/apps/web/dist/**/*'
+      - 'sdk/typescript/src/**/*'
+      - 'pnpm-lock.yaml'
+
+  notes-web-build:
+    command: 'pnpm --filter notes-web --silent exec vp build'
+    deps: ['~:typecheck']
+    inputs:
+      - 'examples/notes/apps/web/**/*'
+      - '!examples/notes/apps/web/dist/**/*'
+      - 'sdk/typescript/src/**/*'
+      - 'pnpm-lock.yaml'
+    outputs: ['examples/notes/apps/web/dist/**/*']
 
   clippy:
     command: 'sh tools/cargo.sh clippy --workspace --all-targets --locked -- -D warnings'
@@ -284,11 +310,12 @@ tasks:
       cache: false
 
   # The governed write, a deploy, and a project admin governing a deployed project in console while
-  # an app talks to its agent, end to end, each in Docker under a Compose project of its own: the
-  # platform, the notes API, the test model provider and the add_note tool, built first; the
-  # deploy's stack also deploys every example, and console's test drives Chromium through Dex with
-  # console's build and the session client the SDK builds. They run one after the other, since each
-  # builds the same tool; the deploy's and console's `xor login` use the system's keychain.
+  # an app talks to its agent and an end user acts through the notes web app, end to end, each in
+  # Docker under a Compose project of its own: the platform, the notes API, the test model provider
+  # and the add_note tool, built first; the deploy's stack also deploys every example, and
+  # console's test drives Chromium through Dex with console's build, the notes web app's pages and
+  # the SDK it builds. They run one after the other, since each builds the same tool; the deploy's
+  # and console's `xor login` use the system's keychain.
   e2e:
     script: |
       set -e
@@ -297,7 +324,7 @@ tasks:
       sh tools/cargo.sh build -p cli --locked --bin xor
       pnpm --filter @aikuora/xor --silent run build
       pnpm --filter console --silent run e2e
-    deps: ['~:console-build', '~:browsers']
+    deps: ['~:console-build', '~:notes-web-build', '~:browsers']
     inputs:
       - '@group(rust)'
       - '**/*.ts'
@@ -329,6 +356,8 @@ tasks:
       - '~:sdk-test'
       - '~:console-test'
       - '~:console-build'
+      - '~:notes-web-test'
+      - '~:notes-web-build'
       - '~:clippy'
       - '~:deny'
       - '~:filesize'

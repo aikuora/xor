@@ -15,7 +15,7 @@ use crate::http::{PlatformError, bearer, internal, platform_error, vault_status}
 use crate::ids::ProjectId;
 use crate::platform::Platform;
 
-use super::super::application::{TenancyError, create_project, issue_deploy_credential};
+use super::super::application::{TenancyError, create_project, issue_deploy_credential, operated};
 use super::super::domain::invitation_path;
 use super::providers;
 
@@ -93,6 +93,32 @@ pub fn refusal(error: &TenancyError) -> Response {
         TenancyError::Store(_) => return internal(),
     };
     platform_error(status, error.to_string())
+}
+
+/// The project `project` names, when the operator whose credential `headers` carry made it, as
+/// every operation route about a project asks; otherwise the answer refusing it.
+pub async fn operated_project(
+    platform: &Platform,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<ProjectId, Response> {
+    let refused = |error: TenancyError| match error {
+        TenancyError::Unauthorized => {
+            platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential")
+        }
+        TenancyError::Store(_) => internal(),
+        _ => platform_error(StatusCode::NOT_FOUND, "no such project of this operator"),
+    };
+    let secret = bearer(headers).unwrap_or_default();
+    let parsed = ProjectId::parse(project).map_err(|_| TenancyError::NotFound);
+    let project = match parsed {
+        Ok(project) => project,
+        Err(error) => return Err(refused(error)),
+    };
+    operated(&platform.tenancy, secret, &project)
+        .await
+        .map_err(refused)?;
+    Ok(project)
 }
 
 /// Makes a project for the operator, with the invitation of its first project admin.

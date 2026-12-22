@@ -1,20 +1,22 @@
 //! A project's compiled component, kept in the project's own folder, so a project process started
-//! after idling loads it instead of compiling. A kept file is named by the SHA-256 of the project's
-//! component and of Wasmtime's compatibility hash, and holds the HMAC-SHA256, under the project's
-//! key, of that name and the compiled bytes, then those bytes. A file is deserialized only once its
-//! tag checks, so only bytes this sandbox compiled for this project and an engine like this one,
-//! since it started, ever load; any other is removed, and the component compiled and kept again.
+//! after idling loads it instead of compiling, and without reading the component again. A kept file
+//! is named by the SHA-256 of the project's component and of Wasmtime's compatibility hash, and
+//! holds the HMAC-SHA256, under the project's key, of that name and the compiled bytes, then those
+//! bytes. A file is deserialized only once its tag checks, so only bytes this sandbox compiled for
+//! this project and an engine like this one, since it started, ever load; any other is removed, and
+//! the component compiled and kept again. The folder holds only the file kept last.
 
-use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hmac::Mac as _;
 use sha2::{Digest as _, Sha256};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
+use crate::digest::{hex, sha256};
 use crate::keys::{Key, Tagger};
 
 /// The bytes of the tag a kept file starts with.
@@ -30,12 +32,19 @@ const PARTIAL: &str = "partial";
 pub struct Kept {
     folder: PathBuf,
     key: Key,
+    /// Held while a file is kept and the others removed: two runs that compile at once would
+    /// otherwise each remove the other's file, and the folder would keep none.
+    keeping: Arc<Mutex<()>>,
 }
 
 impl Kept {
     /// The kept components of the project whose own folder is `folder`, tagged with its `key`.
-    pub const fn new(folder: PathBuf, key: Key) -> Self {
-        Self { folder, key }
+    pub fn new(folder: PathBuf, key: Key) -> Self {
+        Self {
+            folder,
+            key,
+            keeping: Arc::new(Mutex::new(())),
+        }
     }
 
     /// Removes everything in `folder`, every project's kept components, as the main process does
@@ -56,13 +65,32 @@ impl Kept {
     /// `component`, the bytes of the project's component, ready to run in `engine`: its kept file
     /// when that loads; otherwise compiled, then kept.
     pub fn load(&self, engine: &Engine, component: &[u8]) -> wasmtime::Result<Component> {
-        let name = name(engine, component);
-        if let Some(kept) = self.found(engine, &name) {
-            return Ok(kept);
+        let digest = sha256(component);
+        match self.find(engine, &digest) {
+            Some(kept) => Ok(kept),
+            None => self.compile(engine, &digest, component),
         }
+    }
+
+    /// The component whose SHA-256 is `digest`, in lowercase hexadecimal, from its kept file, when
+    /// one is kept for `engine` and loads.
+    pub fn find(&self, engine: &Engine, digest: &str) -> Option<Component> {
+        self.found(engine, &name(engine, digest)?)
+    }
+
+    /// `component` compiled for `engine`, then kept under `digest`, which the caller checked is its
+    /// SHA-256, in lowercase hexadecimal.
+    pub fn compile(
+        &self,
+        engine: &Engine,
+        digest: &str,
+        component: &[u8],
+    ) -> wasmtime::Result<Component> {
         let compiled = Component::new(engine, component)?;
-        // A component that cannot be kept still runs; the next process compiles it again.
-        let _kept = self.keep(&name, &compiled);
+        if let Some(name) = name(engine, digest) {
+            // A component that cannot be kept still runs; the next process compiles it again.
+            let _kept = self.keep(&name, &compiled);
+        }
         Ok(compiled)
     }
 
@@ -101,6 +129,7 @@ impl Kept {
     /// earlier versions do not pile up.
     fn keep(&self, name: &str, component: &Component) -> io::Result<()> {
         let compiled = component.serialize().map_err(io::Error::other)?;
+        let _keeping = self.keeping.lock().unwrap_or_else(PoisonError::into_inner);
         self.write(name, &compiled)?;
         for entry in std::fs::read_dir(&self.folder)? {
             let entry = entry?;
@@ -142,27 +171,19 @@ fn deserialize(engine: &Engine, checked: Checked<'_>) -> wasmtime::Result<Compon
     unsafe { Component::deserialize(engine, checked.0) }
 }
 
-/// The name of the kept file of `component` for `engine`: the SHA-256 of the component's bytes
-/// and that of the engine's compatibility hash, in lowercase hex, apart by `-`. Every name has
-/// the same length, so a name and the bytes after it in a tag cannot be read another way.
-fn name(engine: &Engine, component: &[u8]) -> String {
+/// The name of the kept file for `engine` of the component whose SHA-256 is `digest`: that SHA-256
+/// and the one of the engine's compatibility hash, in lowercase hex, apart by `-`; none when
+/// `digest` is not 64 lowercase hexadecimal digits. Every name has the same length, so a name and
+/// the bytes after it in a tag cannot be read another way, and none leads out of the folder.
+fn name(engine: &Engine, digest: &str) -> Option<String> {
+    if !protocol::is_sha256(digest) {
+        return None;
+    }
     let mut compatibility = Sha256Hasher::default();
     engine
         .precompile_compatibility_hash()
         .hash(&mut compatibility);
-    format!(
-        "{}-{}",
-        hex(&Sha256::digest(component)),
-        hex(&compatibility.0.finalize())
-    )
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        // Writing to a `String` cannot fail.
-        let _written = write!(hex, "{byte:02x}");
-        hex
-    })
+    Some(format!("{digest}-{}", hex(&compatibility.0.finalize())))
 }
 
 /// A `Hasher` that passes every byte it is given to SHA-256, so a `Hash` gives the same digest in

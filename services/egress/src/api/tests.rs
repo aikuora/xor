@@ -1,14 +1,18 @@
 //! egress's documents are the committed contracts, and every answer its served routes give is one
-//! they declare. A fake on 127.0.0.1 plays `conductor`, `vault` and the notes connector; the OIDC
-//! routes' fakes, a provider and `vault`, are in `outbound`, and their attacks in `attacks`.
+//! they declare. A fake on 127.0.0.1 plays `conductor`, `vault` and the notes connector, and keeps
+//! each call's outcome `conductor` was told; the attacks on a run's call are in `call_attacks`, the
+//! OIDC routes' fakes, a provider and `vault`, are in `outbound`, and their attacks in `attacks`.
 
 mod attacks;
+mod call_attacks;
 mod model_attacks;
 mod model_calls;
 mod outbound;
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
+use axum::extract::{Path, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
@@ -75,19 +79,36 @@ async fn record(Json(call): Json<Value>) -> (StatusCode, Json<Value>) {
     }
 }
 
-/// `conductor` records, `vault` gives a key and the notes API creates a note, all at one base URL.
-async fn fake() -> String {
+/// Each outcome `conductor` was told, with the entry it names.
+type Outcomes = Arc<Mutex<Vec<(i64, Value)>>>;
+
+/// `conductor` takes the outcome of a call it recorded.
+async fn outcome(
+    State(outcomes): State<Outcomes>,
+    Path(entry): Path<i64>,
+    Json(outcome): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    outcomes.lock().unwrap().push((entry, outcome));
+    (StatusCode::CREATED, Json(json!({"entry_id": entry + 1})))
+}
+
+/// `conductor` records and takes outcomes, `vault` gives a key and the notes API creates a note,
+/// all at one base URL: it, and the outcomes `conductor` took.
+async fn fake() -> (String, Outcomes) {
+    let outcomes = Outcomes::default();
     let routes = Router::new()
         .route("/internal/v1/records", post(record))
+        .route("/internal/v1/records/{entry}/outcome", post(outcome))
         .route("/v1/credentials", post(credential))
         .route(
             "/notes",
             post(|| async { (StatusCode::CREATED, "{\"id\":1}") }),
-        );
+        )
+        .with_state(Arc::clone(&outcomes));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, routes).await });
-    base
+    (base, outcomes)
 }
 
 fn ports(conductor: &str, others: &str) -> EgressPorts {
@@ -104,30 +125,69 @@ fn notes_call() -> Value {
         "request": {
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b",
             "sequence": 3,
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
-            "path": "/notes"
+            "path": "/notes",
+            "declaration": {"body": ["text"]},
+            "facts": "{\"text\":\"hello\"}"
         },
         "body": "{\"text\":\"hello\"}"
     })
 }
 
+/// A recorded call is answered once `conductor` took its answer, with the credential struck, as
+/// the call's outcome for the project its request names.
 #[tokio::test]
-async fn a_recorded_call_is_answered_as_declared() {
-    let base = fake().await;
+async fn a_recorded_call_is_answered_as_declared_once_conductor_took_its_outcome() {
+    let (base, outcomes) = fake().await;
     let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
     let answer = egress
         .call(&SEND_CALL, &[], Some(&notes_call()))
         .await
         .unwrap();
     assert_eq!(answer.status, 200);
+    assert_eq!(
+        *outcomes.lock().unwrap(),
+        [(
+            1,
+            json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "connector_call": {"answered": {"status": 201, "body": "{\"id\":1}"}}})
+        )]
+    );
+}
+
+/// A recorded call the notes API never answers is reported uncertain, so its run never sends it
+/// again, and fails.
+#[tokio::test]
+async fn a_recorded_call_that_reaches_nothing_is_reported_uncertain() {
+    let (base, outcomes) = fake().await;
+    let unreached = BTreeMap::from([("notes".to_owned(), NOWHERE.to_owned())]);
+    let ports = Ports {
+        external: Connectors::new(&unreached).unwrap(),
+        ..ports(&base, &base)
+    };
+    let egress = Served::start(call_api(ports)).await.unwrap();
+    let answer = egress
+        .call(&SEND_CALL, &[], Some(&notes_call()))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 502);
+    assert_eq!(
+        *outcomes.lock().unwrap(),
+        [(
+            1,
+            json!({"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "connector_call": {"uncertain": {}}})
+        )]
+    );
 }
 
 #[tokio::test]
 async fn a_call_is_recorded_with_its_requests_sequence() {
-    let base = fake().await;
+    let (base, _) = fake().await;
     let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
     let mut call = notes_call();
     call["request"]["sequence"] = 2.into();
@@ -137,7 +197,7 @@ async fn a_call_is_recorded_with_its_requests_sequence() {
 
 #[tokio::test]
 async fn an_unrecorded_call_is_refused_as_declared() {
-    let base = fake().await;
+    let (base, _) = fake().await;
     let egress = Served::start(call_api(ports(NOWHERE, &base)))
         .await
         .unwrap();
@@ -146,4 +206,32 @@ async fn an_unrecorded_call_is_refused_as_declared() {
         .await
         .unwrap();
     assert_eq!(answer.status, 502);
+}
+
+/// A call with the longest body the call route lets out, of `\`, which JSON writes in two bytes
+/// and the call in four, is read beside its request's facts, as long.
+#[tokio::test]
+async fn a_call_with_the_longest_body_escaped_its_longest_is_read_beside_its_facts() {
+    let (base, _) = fake().await;
+    let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
+    let pairs = (protocol::CALL_BODY_MAX_BYTES - r#"{"text":"a"}"#.len()) / 2;
+    let longest = format!(r#"{{"text":"a{}"}}"#, r"\\".repeat(pairs));
+    assert_eq!(longest.len(), protocol::CALL_BODY_MAX_BYTES);
+    let mut call = notes_call();
+    call["request"]["facts"] = longest.clone().into();
+    call["body"] = longest.into();
+    let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+    assert_eq!(answer.status, 200);
+}
+
+/// A call over its limit is refused as declared, with nothing recorded or sent.
+#[tokio::test]
+async fn a_call_over_its_limit_is_refused_as_declared() {
+    let (base, outcomes) = fake().await;
+    let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
+    let mut call = notes_call();
+    call["body"] = "a".repeat(protocol::CALL_MAX_BYTES).into();
+    let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+    assert_eq!(answer.status, 413);
+    assert_eq!(*outcomes.lock().unwrap(), []);
 }

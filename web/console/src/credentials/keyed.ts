@@ -11,6 +11,7 @@ import type { KeyTarget } from "../sealing/info.ts";
 export interface Address {
   to: string;
   params: Record<string, string>;
+  search?: Record<string, string>;
 }
 
 /** The key `target` stands for, if the project has it. */

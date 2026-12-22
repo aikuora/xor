@@ -8,7 +8,7 @@ They serve flow 2, deploying a project.
 | Example | The feature it shows |
 |---|---|
 | [starter](starter/xor) | A tool reads an external system with a credential it never sees: who the GitHub account is. `xor init` copies it when no template is named |
-| [notes](notes/README.md) | An agent that adds and lists notes: its write's text travels as a declared fact, the value an approval shows, and a terminal chat on `@aikuora/xor/client` streams its answers |
+| [notes](notes/README.md) | An agent that adds and lists notes: its write's text travels as a declared fact, the value an approval shows. Its web app signs an end user in at the project's provider, and its server trades their ID token for a platform token with the app's secret, so they talk to the agent as themselves and approve each write it asks for from the exact effect the platform shows. A project admin adds the app in console by its client id at the provider; the secret console shows them then goes in the file `NOTES_APP_SECRET_FILE` names, on the app's server |
 
 ## How it works
 
@@ -52,6 +52,8 @@ Each example writes the project format, `contracts/external/project.schema.json`
 ## Tests
 
 `moon run repo:typecheck` checks every example and its apps against the SDK of the same commit,
+`moon run repo:notes-web-test` runs the notes web app's tests, its server's against stand-ins of
+the provider and the platform,
 `moon run repo:e2e` deploys each one, as a project of its own, on the local stack
 (`cli/tests/e2e_deploy.rs`), and `moon run repo:published` fails on an example without a version of
 its own or whose range of `@aikuora/xor` neither a published version nor the SDK's next release

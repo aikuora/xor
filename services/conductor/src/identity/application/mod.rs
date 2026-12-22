@@ -1,12 +1,16 @@
 //! Identity's use cases: the issuers a person may sign in through, starting a sign-in, finding a
-//! request's project admin by the session cookie, signing out, the provider's callback, and admin
-//! acts.
+//! request's project admin by the session cookie, signing out, the provider's callback, admin
+//! acts, and the token exchange with the check of its platform tokens.
 
 mod acts;
 mod callback;
+mod tokens;
 
 pub use acts::{PerformRefusal, ask, perform};
 pub use callback::{CallbackRefusal, Landing, Returned, callback};
+pub use tokens::{
+    ActingError, Caller, EndUser, ExchangeError, Issuing, TokenPorts, end_user, exchange, revoke,
+};
 
 use crate::database::StoreError;
 use crate::ids::{PersonId, ProjectId};
@@ -133,7 +137,8 @@ pub async fn start<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, 
 }
 
 /// Keeps a sign-in for `purpose` and builds its authorization request at the provider's endpoint,
-/// which `egress` answers.
+/// which `egress` answers; a provider `egress` answers without one, believed only for its key set,
+/// is refused as one that cannot be believed.
 async fn begin<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
     ports: &Ports<'_, S, P, R, T, F>,
     console: &Console,
@@ -147,11 +152,14 @@ async fn begin<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: R
         .discover(issuer, None)
         .await
         .map_err(|_: EgressError| StartRefusal::Provider)?;
+    let authorization_endpoint = discovered
+        .authorization_endpoint
+        .ok_or(StartRefusal::Provider)?;
     let redirect_uri = console.address.callback();
     let request = Request {
         issuer,
         client_id: &client_id,
-        authorization_endpoint: &discovered.authorization_endpoint,
+        authorization_endpoint: &authorization_endpoint,
         redirect_uri: &redirect_uri,
         reauthenticate: matches!(purpose, Purpose::Reauthenticate { .. }),
     };

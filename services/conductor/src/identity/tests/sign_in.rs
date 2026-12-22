@@ -91,6 +91,20 @@ async fn a_sign_in_at_an_untrusted_issuer_or_without_a_stored_secret_is_refused_
 }
 
 #[tokio::test]
+async fn a_sign_in_through_a_provider_believed_only_for_its_key_set_is_refused_in_postgres() {
+    let platform = platformed().await;
+    platform.egress.0.lock().unwrap().keys_only = true;
+    let answer = platform.start_at(&platform.project, ISSUER, None).await;
+    assert_eq!(answer.status, 502);
+    assert_eq!(answer.cookies(), Vec::<&str>::new());
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM sign_in")
+        .fetch_one(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[tokio::test]
 async fn a_sign_in_started_from_another_origin_is_refused_in_postgres() {
     let platform = platformed().await;
     let path = "/v1/projects/{project_id}/sign-in";

@@ -20,8 +20,11 @@ wasmtime.workspace = true
 protocol.workspace = true
 
 [dev-dependencies]
-# The tests hold runs at a barrier or a semaphore to see them in flight at once.
-tokio = { workspace = true, features = ["sync"] }
+# A fake `conductor`, which sees what a build sends it.
+axum.workspace = true
+# The tests hold runs at a barrier or a semaphore to see them in flight at once, and serve the fake
+# `conductor` on a local port.
+tokio = { workspace = true, features = ["net", "sync"] }
 utoipa.workspace = true
 # The build's tests write their attacking components in the WebAssembly text format.
 wasmtime = { workspace = true, features = ["wat"] }

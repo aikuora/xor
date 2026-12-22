@@ -7,31 +7,21 @@ project:
   description: 'The governed chain on this machine, in Docker, isolated per worktree.'
 
 tasks:
-  # Builds console and the tool, then builds and starts the platform, which serves console, the
-  # end-to-end fixture, Dex and the test model provider, and prints how to sign in and to start the
-  # notes example's chat.
+  # Builds console, the notes web app's pages and the fixture's tool, then builds and starts the
+  # platform, which serves console, the end-to-end fixture, Dex and the test model provider, and
+  # prints how to sign in; the notes web app starts once `run.sh app-secret` gave it its secret.
   up:
     command: 'sh run.sh up'
-    deps: ['repo:console-build']
+    deps: ['repo:console-build', 'repo:notes-web-build']
     options:
       cache: false
       runInCI: false
       outputStyle: 'stream'
 
-  # The host ports of the platform listener, Dex, the notes API, PostgreSQL and the test model
-  # provider's control port.
+  # The host ports of the platform listener, Dex, the notes web app, the notes API, PostgreSQL and
+  # the test model provider's control port.
   ports:
     command: 'sh run.sh ports'
-    options:
-      cache: false
-      runInCI: false
-      outputStyle: 'stream'
-
-  # Builds a project and places its component where sandbox runs that project's tools, since
-  # sandbox does not keep the component a deploy builds:
-  # `moon run local:tool -- <project id> <folder from the repository's root>`.
-  tool:
-    command: 'sh run.sh tool'
     options:
       cache: false
       runInCI: false

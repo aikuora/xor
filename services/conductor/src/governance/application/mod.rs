@@ -1,21 +1,25 @@
-//! Governance's use cases: deciding a tool call from its Grant, approving its exact effect,
-//! approving a version's changes, and revoking a Grant.
+//! Governance's use cases: deciding a tool call from its Grant, approving a version's changes,
+//! revoking a Grant, and, in `approvals`, opening, showing, answering and expiring the approval of a
+//! step's exact effect.
 
+mod approvals;
 mod changes;
 mod revocations;
 
+pub use approvals::{
+    AnswerError, Opened, Opening, ShowError, ShownApproval, answer, approval_answer,
+    cancel_approvals, expire_due, open_approval, projects_with_approvals, refuse, show_approval,
+};
 pub use changes::{
-    ChangesRefusal, GrantView, approve_changes, approved, called, grants, tools_through, writes,
+    Called, ChangesRefusal, GrantView, approve_changes, approved, called, grants, tools_through,
 };
 pub use revocations::{RevokeRefusal, revocation, revoke};
 
-use serde_json::Value;
-
 use crate::database::StoreError;
-use crate::ids::{ApprovalId, ProjectId, RunId};
+use crate::ids::ProjectId;
 
-use super::domain::{Grant, ToolName};
-use super::ports::{ApprovalRecorder, GovernanceStore, RunQueue, Versions};
+use super::domain::{Decided, ToolName};
+use super::ports::{GovernanceStore, Versions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecideError {
@@ -25,32 +29,25 @@ pub enum DecideError {
     Store(#[from] StoreError),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ApproveError {
-    #[error("no such approval")]
-    NotFound,
-    #[error("the approval was already answered")]
-    AlreadyAnswered,
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
 /// The Grants that decide whether `tool` may be called, and whether it waits for approval: one
 /// that applies for each endpoint the newest version says the tool uses, with exactly the values
-/// it declares. A project with no version, which only a fixture has, uses what its Grants allow.
-/// A tool with no Grant, or with any use no Grant allows, is not called.
+/// it declares, and that version. A project with no version, which only a fixture has, uses what
+/// its Grants allow. A tool with no Grant, or with any use no Grant allows, is not called.
 pub async fn decide(
     store: &impl GovernanceStore,
     versions: &impl Versions,
     project: &ProjectId,
     tool: &ToolName,
-) -> Result<Vec<Grant>, DecideError> {
+) -> Result<Decided, DecideError> {
     let kept = store.grants(project, tool).await?;
     if kept.is_empty() {
         return Err(DecideError::NoGrant);
     }
     let Some(newest) = versions.newest(project).await? else {
-        return Ok(kept.into_iter().map(|each| each.grant).collect());
+        return Ok(Decided {
+            grants: kept.into_iter().map(|each| each.grant).collect(),
+            version: None,
+        });
     };
     let used: Vec<_> = newest
         .uses
@@ -60,53 +57,17 @@ pub async fn decide(
     if used.is_empty() {
         return Err(DecideError::NoGrant);
     }
-    used.into_iter()
+    let grants = used
+        .into_iter()
         .map(|each| {
             kept.iter()
                 .find(|grant| grant.values.as_ref() == Some(each))
                 .map(|grant| grant.grant.clone())
                 .ok_or(DecideError::NoGrant)
         })
-        .collect()
-}
-
-/// Opens the approval of `effect`, the exact tool and input `run` would run with.
-pub async fn open_approval(
-    store: &impl GovernanceStore,
-    project: &ProjectId,
-    run: &RunId,
-    effect: &Value,
-) -> Result<ApprovalId, StoreError> {
-    store.open_approval(project, run, effect).await
-}
-
-/// The approval opened for `run`, if one was.
-pub async fn approval_of_run(
-    store: &impl GovernanceStore,
-    project: &ProjectId,
-    run: &RunId,
-) -> Result<Option<ApprovalId>, StoreError> {
-    store.approval_of_run(project, run).await
-}
-
-/// Approves a pending approval, records it, and queues its run. If queueing fails after the
-/// approval, the run stays waiting and nothing is handed out or sent.
-pub async fn approve(
-    store: &impl GovernanceStore,
-    recorder: &impl ApprovalRecorder,
-    queue: &impl RunQueue,
-    project: &ProjectId,
-    approval: &ApprovalId,
-) -> Result<(), ApproveError> {
-    let (run, state) = store
-        .approval(project, approval)
-        .await?
-        .ok_or(ApproveError::NotFound)?;
-    state.approve().map_err(|_| ApproveError::AlreadyAnswered)?;
-    if !store.mark_approved(project, approval).await? {
-        return Err(ApproveError::AlreadyAnswered);
-    }
-    recorder.record_approval(project, &run).await?;
-    queue.queue(project, &run).await?;
-    Ok(())
+        .collect::<Result<_, _>>()?;
+    Ok(Decided {
+        grants,
+        version: Some(newest.version),
+    })
 }

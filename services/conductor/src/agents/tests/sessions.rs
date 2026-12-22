@@ -1,9 +1,13 @@
 //! Sessions and their messages through the platform API: opened only with an agent of the newest
-//! version, each message kept once by its id, and the events read after a sequence.
+//! version, each message kept once by its id, the events read after a sequence, each session its
+//! person's alone, and each refusal recorded with the token's person.
 
 use serde_json::json;
 
-use super::{agents_platform, new_id, says};
+use crate::identity::tests::Call;
+use crate::identity::tests::exchange::END_USER;
+
+use super::{EVENTS, agents_platform, new_id, says};
 
 #[tokio::test]
 async fn a_session_opens_only_with_an_agent_of_the_newest_version_in_postgres() {
@@ -81,4 +85,152 @@ async fn events_are_read_after_a_sequence_within_their_limits_in_postgres() {
         .map(|event| event["seq"].as_i64().unwrap())
         .collect();
     assert_eq!(seqs, [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_session_is_read_continued_and_followed_only_by_the_person_who_opened_it_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    agents.say(&session, "Mine.").await;
+    let platformed = &agents.platformed;
+    let someone = platformed.end_user("someone-else").await;
+    assert_eq!(agents.read_as(&someone, &session).await.status, 404);
+    let id = new_id(platformed).await;
+    let sent = agents
+        .message_as(&someone, &session, (&id, "Theirs."))
+        .await;
+    assert_eq!(sent.status, 404);
+    let events = Call::new("GET", EVENTS, &[agents.project(), &session]).with_token(&someone);
+    assert_eq!(platformed.send(events).await.status, 404);
+    let stream = "/v1/projects/{project_id}/sessions/{session_id}/stream";
+    let call = Call::new("GET", stream, &[agents.project(), &session]).with_token(&someone);
+    assert_eq!(platformed.send(call).await.status, 404);
+    let theirs = agents.open_as(&someone, "assistant").await;
+    assert_eq!(theirs.status, 201);
+    let theirs = theirs.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(agents.read_as(&someone, &theirs).await.status, 200);
+    assert_eq!(
+        agents.read_as(&agents.token().await, &theirs).await.status,
+        404
+    );
+    assert_eq!(agents.kinds(&session).await, ["message"]);
+    let people: (String, String) = sqlx::query_as(
+        "SELECT session.person_id::text, person.id::text FROM session
+         JOIN person ON person.project_id = session.project_id AND person.subject = $2
+         WHERE session.id = $1::uuid",
+    )
+    .bind(&session)
+    .bind(crate::identity::tests::exchange::END_USER)
+    .fetch_one(&platformed.database.admin)
+    .await
+    .unwrap();
+    assert_eq!(people.0, people.1);
+}
+
+/// Action record attack 6, in part: each refusal of a session's route is recorded with the
+/// token's person and why, up to five an hour, past which the refused request gets the same answer
+/// and leaves no entry.
+#[tokio::test]
+async fn each_refusal_of_a_sessions_route_is_recorded_with_its_person_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    let platformed = &agents.platformed;
+    let someone = platformed.end_user("someone-else").await;
+    assert_eq!(agents.read_as(&someone, &session).await.status, 404);
+    let events = Call::new("GET", EVENTS, &[agents.project(), &session]).with_token(&someone);
+    assert_eq!(platformed.send(events).await.status, 404);
+    let stream = "/v1/projects/{project_id}/sessions/{session_id}/stream";
+    let call = Call::new("GET", stream, &[agents.project(), &session]).with_token(&someone);
+    assert_eq!(platformed.send(call).await.status, 404);
+    assert_eq!(agents.open_as(&someone, "nobody").await.status, 404);
+    let id = new_id(platformed).await;
+    let sent = agents
+        .message_as(&someone, &session, (&id, "Theirs."))
+        .await;
+    assert_eq!(sent.status, 404);
+    assert_eq!(agents.read_as(&someone, "nope").await.status, 404);
+    let page = agents.events_page(&session, "?limit=0").await;
+    assert_eq!(page.status, 400);
+    let first = new_id(platformed).await;
+    assert_eq!(agents.message(&session, &first, "Go.").await.status, 202);
+    let other = new_id(platformed).await;
+    assert_eq!(agents.message(&session, &other, "More.").await.status, 409);
+    let recorded: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT person_id::text, outcome FROM record_entry WHERE kind = 'session.refused'
+         ORDER BY id",
+    )
+    .fetch_all(&platformed.database.admin)
+    .await
+    .unwrap();
+    let them = Some(platformed.person_id("someone-else").await);
+    let me = Some(
+        platformed
+            .person_id(crate::identity::tests::exchange::END_USER)
+            .await,
+    );
+    let entry = |person: &Option<String>, reason: &str| (person.clone(), Some(reason.to_owned()));
+    assert_eq!(
+        recorded,
+        [
+            entry(&them, "not_found"),
+            entry(&them, "not_found"),
+            entry(&them, "not_found"),
+            entry(&them, "no_agent"),
+            entry(&them, "not_found"),
+            entry(&me, "invalid"),
+            entry(&me, "busy"),
+        ]
+    );
+}
+
+/// An opening or a message whose body is not one such request is refused, and recorded with the
+/// token's person as `invalid`, as the session's other refusals are.
+#[tokio::test]
+async fn a_body_that_is_not_one_such_request_is_recorded_with_its_person_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    let token = agents.token().await;
+    let platformed = &agents.platformed;
+    let opening = "/v1/projects/{project_id}/sessions";
+    let messages = "/v1/projects/{project_id}/sessions/{session_id}/messages";
+    let sent = [
+        (opening, "{"),
+        (opening, r#"{"agent": 1}"#),
+        (messages, "{"),
+        (
+            messages,
+            r#"{"id": "4f8c2a1e-6b3d-4e5f-8a7b-9c0d1e2f3a4b"}"#,
+        ),
+    ];
+    for (path, body) in sent {
+        let call = Call {
+            content_type: Some("application/json"),
+            body: Some(body.to_owned()),
+            ..Call::new("POST", path, &[agents.project(), &session])
+        };
+        let answer = platformed.send(call.with_token(&token)).await;
+        assert_eq!(answer.status, 400, "{path} {body}");
+    }
+    let recorded: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT person_id::text, outcome FROM record_entry WHERE kind = 'session.refused'",
+    )
+    .fetch_all(&platformed.database.admin)
+    .await
+    .unwrap();
+    let me = Some(platformed.person_id(END_USER).await);
+    assert_eq!(recorded, vec![(me, Some("invalid".to_owned())); 4]);
+    assert_eq!(agents.read(&session).await["last_seq"], 0);
+}
+
+#[tokio::test]
+async fn a_session_made_before_sessions_had_people_is_no_ones_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    agents
+        .admin_sql("UPDATE session SET person_id = NULL")
+        .await;
+    assert_eq!(
+        agents.read_as(&agents.token().await, &session).await.status,
+        404
+    );
 }

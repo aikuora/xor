@@ -85,10 +85,16 @@ async fn without_a_build_it_does_nothing() {
 }
 
 #[tokio::test]
-async fn a_manifest_read_alike_twice_is_reported() {
+async fn a_manifest_read_alike_twice_is_reported_with_the_component_it_was_read_from() {
     let manifest = "{\"format\":1}".to_owned();
     let ports = ports("x", [Ok(manifest.clone()), Ok(manifest.clone())]);
-    assert_eq!(reported(&ports).await, Outcome::Manifest(manifest));
+    assert_eq!(
+        reported(&ports).await,
+        Outcome::Manifest {
+            manifest,
+            component: b"x".to_vec()
+        }
+    );
 }
 
 #[tokio::test]

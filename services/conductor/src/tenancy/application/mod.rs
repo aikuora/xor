@@ -1,11 +1,13 @@
 //! Tenancy's use cases: making the first operator, making a project, giving a builder an hour to
-//! deploy it and checking that credential, storing each provider's client secret once, and the
-//! project's admins.
+//! deploy it and checking that credential, storing each provider's client secret once, the
+//! project's admins, and the apps it trusts.
 
 mod admins;
+mod apps;
 mod providers;
 
 pub use admins::{is_project_admin, open_invitation, redeem, trusted_issuers};
+pub use apps::{add_app, app_added, apps, authenticated_app, remove_app};
 pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
 use crate::database::StoreError;

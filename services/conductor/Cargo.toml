@@ -15,13 +15,14 @@ config.workspace = true
 # The `Stream` an agent session's event stream is written from, in that route's adapter alone.
 futures-util.workspace = true
 garde.workspace = true
+jsonwebtoken.workspace = true
 # The named adapters of `vault` and `egress`, each reached only at the base URL the operator
 # configures.
 link.workspace = true
 openidconnect.workspace = true
 schemars.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
 protocol.workspace = true

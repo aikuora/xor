@@ -1,6 +1,6 @@
-// The session client's types and requests, generated from the platform API that conductor writes
-// from its own code, so the two cannot differ; only the session routes an app uses, and the
-// schemas they read and write, including the live text a stream carries.
+// The client's types and requests, generated from the platform API that conductor writes from its
+// own code, so the two cannot differ; only the token, tool-call, approval and session routes an app
+// uses, and the schemas they read and write, including the live text a stream carries.
 import { defineConfig } from "orval";
 
 const MUTATORS = "src/client/fetch.ts";
@@ -12,14 +12,37 @@ export default defineConfig({
       // The sealed credential's format, published beside the platform API, which refers to it.
       parserOptions: { externalRefs: { allow: ["../external/sealed.schema.json"] } },
       filters: {
-        operationIds: ["openSession", "sendMessage", "streamSession"],
+        operationIds: [
+          "exchangeToken",
+          "revokeToken",
+          "requestToolCall",
+          "readToolCall",
+          "readApproval",
+          "answerApproval",
+          "openSession",
+          "sendMessage",
+          "streamSession",
+        ],
         schemas: [
+          "TokenRequest",
+          "IssuedToken",
+          "RevokeRequest",
+          "TokenError",
+          "ToolCallRequest",
+          "ToolCallAccepted",
+          "ToolCall",
+          "Approval",
+          "AnswerRequest",
           "SessionRequest",
           "SessionCreated",
           "MessageRequest",
           "MessageAccepted",
           "SessionEvent",
           "SessionEventKind",
+          "InterfaceTree",
+          "TreeNode",
+          "TreeTravel",
+          "TreeAction",
           "ToolFailure",
           "LiveText",
           "Error",

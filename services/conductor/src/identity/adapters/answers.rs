@@ -2,7 +2,7 @@
 //! with, the cookies it sets, the project admin a request's session cookie names, and the answer
 //! of a sign-in that cannot start.
 
-use axum::http::header::SET_COOKIE;
+use axum::http::header::{AUTHORIZATION, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 
@@ -60,11 +60,13 @@ pub fn started(cookie: &Cookie, status: StatusCode, body: impl IntoResponse) -> 
         .into_response()
 }
 
-/// The project admin whose session cookie a request to `project`'s console carries.
+/// The project admin whose session cookie a request to `project`'s console carries, and no
+/// `Authorization` with it, so a token an app holds never acts in `console`.
 ///
 /// # Errors
 ///
-/// 401 without a session of that project, 403 when its person is not a project admin there.
+/// 401 without a session of that project or with `Authorization`, 403 when its person is not a
+/// project admin there.
 pub async fn project_admin(
     platform: &Platform,
     headers: &HeaderMap,
@@ -76,6 +78,9 @@ pub async fn project_admin(
             SessionRefusal::Missing.to_string(),
         )
     };
+    if headers.contains_key(AUTHORIZATION) {
+        return Err(missing());
+    }
     let project = ProjectId::parse(project).map_err(|_| missing())?;
     let held = cookie(headers, SESSION_COOKIE).and_then(Cookie::parse);
     admin(&platform.identity, &platform.tenancy, &project, held)
@@ -134,15 +139,20 @@ impl FromRequestParts<Platform> for ProjectAdmin {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, platform: &Platform) -> Result<Self, Response> {
-        let params = RawPathParams::from_request_parts(parts, platform)
-            .await
-            .map_err(IntoResponse::into_response)?;
-        let project = params
-            .iter()
-            .find_map(|(name, value)| (name == "project_id").then(|| value.to_owned()))
-            .unwrap_or_default();
+        let project = path_project(parts, platform).await?;
         project_admin(platform, &parts.headers, &project)
             .await
             .map(Self)
     }
+}
+
+/// The project a request's path names as `project_id`, empty when it names none.
+pub async fn path_project(parts: &mut Parts, platform: &Platform) -> Result<String, Response> {
+    let params = RawPathParams::from_request_parts(parts, platform)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    Ok(params
+        .iter()
+        .find_map(|(name, value)| (name == "project_id").then(|| value.to_owned()))
+        .unwrap_or_default())
 }

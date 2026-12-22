@@ -2,15 +2,19 @@
 # Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it;
 # and the test model provider, which every model call of the kinds `anthropic` and `openai` reaches
 # unless XOR_EGRESS_MODEL_PROVIDERS is given, empty for each kind's official address.
-# A browser must reach the platform listener and Dex at addresses fixed in Dex's configuration (its
-# issuer and the sign-in callback), so `deploy/local/run.sh` takes those two host ports once per
-# Compose project, keeps them in XOR_SECRETS_DIR beside Dex's configuration, which it writes, and
-# passes them here; Docker still picks every other host port. Compose reads every path from the
-# first file's folder, the repository's root.
+# And the notes example's web app, which an end user signs in to at Dex and talks to the agent
+# through. A browser must reach the platform listener, Dex and the app at addresses fixed in Dex's
+# configuration (its issuer, the console's sign-in callback and the app's), so
+# `deploy/local/run.sh` takes those three host ports once per Compose project, keeps them in
+# XOR_SECRETS_DIR beside Dex's configuration, which it writes, and passes them here; Docker still
+# picks every other host port. Compose reads every path from the first file's folder, the
+# repository's root.
 
 services:
-  # Its static client is the platform's, and its two users sign in with the password each Compose
-  # project gets; it keeps nothing across restarts.
+  # Its static clients are the platform's, the test app's and the notes app's, the last two
+  # confidential and the notes app's with its redirect address on the app's port; its two users
+  # sign in with the password each Compose project gets, also through the password grant; it keeps
+  # nothing across restarts.
   dex:
     image: ghcr.io/dexidp/dex:v2.46.1
     # Dex itself, without the image's entrypoint, which would read the configuration as a template.
@@ -29,7 +33,11 @@ services:
   # answering what a test scripts, or from the last message; it accepts any key. Only its control
   # port is published, for a test to script, release and read what the model was asked.
   model:
-    build: { context: ., target: model }
+    build:
+      context: .
+      target: model
+      args:
+        XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
     ports:
       - "127.0.0.1::8081"
     healthcheck:
@@ -60,3 +68,45 @@ services:
       XOR_EGRESS_MODEL_PROVIDERS: '${XOR_EGRESS_MODEL_PROVIDERS-{"anthropic": "http://model:8080", "openai": "http://model:8080/v1"}}'
       XOR_EGRESS_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
     depends_on: [dex, model]
+
+  # The notes example's web app, run as its server runs anywhere, by Node from the built pages, the
+  # SDK of this commit and the installed packages, read-only, with nothing else of the repository.
+  # It starts once `run.sh app-secret` gave it its project and the secret the project admin was
+  # shown when they added it in console, so it is in a profile of its own.
+  app:
+    image: node:26.15.0-trixie-slim
+    profiles: [app]
+    command: ["node", "/repo/examples/notes/apps/web/server/main.ts"]
+    user: node
+    environment:
+      NOTES_ADDRESS: http://localhost:${XOR_APP_PORT:-}
+      # The platform and Dex at their names on the Compose network; the browser reaches Dex at its
+      # issuer on this machine, which Dex answers by path either way.
+      NOTES_PLATFORM: http://conductor:8080
+      NOTES_PROJECT: ${XOR_APP_PROJECT:-}
+      NOTES_ISSUER: http://localhost:${XOR_DEX_PORT:-}/dex
+      NOTES_ISSUER_BASE: http://dex:5556
+      NOTES_PROVIDER: Dex
+      NOTES_CLIENT_ID: notes-web
+      NOTES_CLIENT_SECRET_FILE: /run/secrets/notes-web-client-secret
+      NOTES_APP_SECRET_FILE: /run/secrets/notes-web-app-secret
+    secrets: [notes-web-client-secret, notes-web-app-secret]
+    volumes:
+      - ./examples/notes/apps/web:/repo/examples/notes/apps/web:ro
+      - ./sdk/typescript:/repo/sdk/typescript:ro
+      - ./node_modules:/repo/node_modules:ro
+    ports:
+      - "127.0.0.1:${XOR_APP_PORT:-}:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      retries: 60
+    depends_on: [conductor, dex]
+
+# The notes app's secret at Dex, and the one the project admin was shown, which the app reads at
+# each exchange, so `run.sh app-secret` giving it a new one takes effect at once.
+secrets:
+  notes-web-client-secret:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which writes Dex's configuration}/notes-web-secret
+  notes-web-app-secret:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which writes Dex's configuration}/app-secret

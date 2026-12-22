@@ -1,13 +1,17 @@
 //! What the record and runs ask of sessions, as part of their own work: the record reads the model
-//! step a turn asks, holding the session's row, and queues the turn once its model call has an
-//! outcome; runs tell the session a run of its ended, which queues a turn waiting for it.
+//! step a turn asks, holding the session's row, and the person the session belongs to, and queues
+//! the turn once its model call has an outcome; runs tell the session that a call of a run of its
+//! waits for an approval, which its client is shown, and that the run ended, which queues a turn
+//! waiting for it.
 
-use crate::database::{StoreError, Work};
-use crate::ids::{AgentSessionId, ProjectId};
+use crate::database::{StoreError, Work, unknown};
+use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId};
 use crate::record::{Pending as RecordPending, SessionStep, Turns};
 use crate::runs::{Pending as RunsPending, Sessions};
+use crate::trees::InterfaceTree;
 
-use super::postgres::queued;
+use super::super::domain::{Event, ToolStep, origin};
+use super::postgres::{insert_event, queued};
 
 /// Sessions' turns, written only through the work the record or runs hand over.
 pub struct SessionTurns;
@@ -28,6 +32,19 @@ async fn current(
             .and_then(SessionStep::model)
             .map(|step| (step, agent))
     }))
+}
+
+/// The person who started `session`, if one did.
+async fn person(work: &mut Work, session: &AgentSessionId) -> Result<Option<PersonId>, StoreError> {
+    let person: Option<Option<String>> =
+        sqlx::query_scalar("SELECT person_id::text FROM session WHERE id = $1::uuid")
+            .bind(session.as_str())
+            .fetch_optional(work.connection())
+            .await?;
+    person
+        .flatten()
+        .map(|person| PersonId::parse(&person).map_err(|error| unknown(&error.0)))
+        .transpose()
 }
 
 /// A turn not held, let go until its model call's outcome came, queued again at once. Its row is
@@ -87,6 +104,49 @@ async fn run_ended(
     Ok(())
 }
 
+/// Keeps, as the session's next event, that the call of `sequence` of the run the tool step `step`
+/// started waits for `approval`, shown in `tree`, holding the session's row; each such call is saved once, so each
+/// event is kept once, and its origin names the call.
+async fn run_waits(
+    work: &mut Work,
+    (project, session): (&ProjectId, &AgentSessionId),
+    step: &str,
+    (sequence, approval, tree): (u32, &ApprovalId, &InterfaceTree),
+) -> Result<(), StoreError> {
+    let Some(tool) = ToolStep::parse(step) else {
+        return Ok(());
+    };
+    let last: Option<i64> =
+        sqlx::query_scalar("SELECT last_seq FROM session WHERE id = $1::uuid FOR UPDATE")
+            .bind(session.as_str())
+            .fetch_optional(work.connection())
+            .await?;
+    let Some(last) = last else {
+        return Ok(());
+    };
+    let event = Event::ToolWaiting {
+        tool_call_id: step.to_owned(),
+        approval_id: approval.to_string(),
+        tree: tree.clone(),
+    };
+    let origin = format!("{}/{sequence}", origin(&tool, event.kind()));
+    let turn = i32::try_from(tool.turn).map_err(|_| unknown(step))?;
+    let kept = (turn, origin.as_str());
+    insert_event(
+        work.connection(),
+        (project, session),
+        kept,
+        (last + 1, &event),
+    )
+    .await?;
+    sqlx::query("UPDATE session SET last_seq = $2 WHERE id = $1::uuid")
+        .bind(session.as_str())
+        .bind(last + 1)
+        .execute(work.connection())
+        .await?;
+    Ok(())
+}
+
 impl Turns for SessionTurns {
     fn current_model_step<'a>(
         &'a self,
@@ -95,6 +155,15 @@ impl Turns for SessionTurns {
         session: &'a AgentSessionId,
     ) -> RecordPending<'a, Option<(SessionStep, String)>> {
         Box::pin(current(work, session))
+    }
+
+    fn person<'a>(
+        &'a self,
+        work: &'a mut Work,
+        _project: &'a ProjectId,
+        session: &'a AgentSessionId,
+    ) -> RecordPending<'a, Option<PersonId>> {
+        Box::pin(person(work, session))
     }
 
     fn requeue<'a>(
@@ -115,5 +184,15 @@ impl Sessions for SessionTurns {
         (session, step): (&'a AgentSessionId, &'a str),
     ) -> RunsPending<'a, ()> {
         Box::pin(run_ended(work, session, step))
+    }
+
+    fn run_waits<'a>(
+        &'a self,
+        work: &'a mut Work,
+        project: &'a ProjectId,
+        (session, step): (&'a AgentSessionId, &'a str),
+        waits: (u32, &'a ApprovalId, &'a InterfaceTree),
+    ) -> RunsPending<'a, ()> {
+        Box::pin(run_waits(work, (project, session), step, waits))
     }
 }

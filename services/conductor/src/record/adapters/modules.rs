@@ -7,13 +7,16 @@ use protocol::{ModelProvider, Usage};
 use crate::credentials::{model_key_standing, standing as credential_standing};
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_agent};
-use crate::governance::{Endpoint, Standing, ToolName, called, writes};
-use crate::ids::{ProjectId, RunId};
-use crate::metering::{PgMetering, meter_model_tokens};
+use crate::governance::{ApprovalState, Called, Standing, ToolName, approval_answer, called};
+use crate::ids::{ApprovalId, PersonId, ProjectId, RunId, StepId};
+use crate::metering::{Execution, PgMetering, meter_compute, meter_execution, meter_model_tokens};
 use crate::platform::Platform;
-use crate::runs::{PgRuns, RunCall, call_of, running_tool};
+use crate::runs::{
+    PgRuns, RunCall, Step, StepState, call_of, mark_step, person_in, person_of, running_tool,
+    step_of,
+};
 
-use super::super::ports::{Agents, Allowance, Meter, RunCheck};
+use super::super::ports::{Agents, Allowance, Meter, Metered, RunCheck};
 
 impl RunCheck for PgRuns {
     async fn running_tool(
@@ -31,6 +34,39 @@ impl RunCheck for PgRuns {
     ) -> Result<Option<RunCall>, StoreError> {
         call_of(self, project, run).await
     }
+
+    async fn person(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> Result<Option<PersonId>, StoreError> {
+        person_of(self, project, run).await
+    }
+
+    async fn person_in(
+        &self,
+        work: &mut Work,
+        run: &RunId,
+    ) -> Result<Option<PersonId>, StoreError> {
+        person_in(self, work, run).await
+    }
+
+    async fn step(
+        &self,
+        work: &mut Work,
+        (run, step): (&RunId, &StepId),
+    ) -> Result<Option<Step>, StoreError> {
+        step_of(self, work, run, step).await
+    }
+
+    async fn mark(
+        &self,
+        work: &mut Work,
+        step: &StepId,
+        moved: (StepState, StepState),
+    ) -> Result<bool, StoreError> {
+        mark_step(self, work, step, moved).await
+    }
 }
 
 impl Allowance for Platform {
@@ -39,13 +75,9 @@ impl Allowance for Platform {
         work: &mut Work,
         tool: &ToolName,
         named: (&str, &str),
-    ) -> Result<Option<(Endpoint, Standing)>, StoreError> {
+    ) -> Result<Option<Called>, StoreError> {
         let stores = (&self.governance, &self.deploys);
         called(stores, work, tool, named).await
-    }
-
-    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
-        writes(&self.governance, work, tool).await
     }
 
     async fn credential(&self, work: &mut Work, connector: &str) -> Result<Standing, StoreError> {
@@ -58,6 +90,18 @@ impl Allowance for Platform {
         provider: &ModelProvider,
     ) -> Result<Standing, StoreError> {
         model_key_standing(&self.credentials, work, provider).await
+    }
+
+    async fn approved(
+        &self,
+        work: &mut Work,
+        approval: &ApprovalId,
+    ) -> Result<Option<(PersonId, u32, String)>, StoreError> {
+        let kept = approval_answer(&self.governance, work, approval).await?;
+        Ok(kept
+            .filter(|kept| kept.state == ApprovalState::Approved)
+            .and_then(|kept| kept.answered)
+            .map(|answered| (answered.person, answered.version, answered.node)))
     }
 }
 
@@ -82,8 +126,29 @@ impl Meter for PgMetering {
         &self,
         work: &mut Work,
         project: &ProjectId,
-        entry: (i64, &Usage),
+        metered: Metered<'_>,
+        usage: &Usage,
     ) -> Result<(), StoreError> {
-        meter_model_tokens(self, work, project, entry).await
+        meter_model_tokens(self, work, project, metered, usage).await
+    }
+
+    async fn execution(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        metered: Metered<'_>,
+        executed: Execution,
+    ) -> Result<(), StoreError> {
+        meter_execution(self, work, project, metered, executed).await
+    }
+
+    async fn compute(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        metered: Metered<'_>,
+        run_micros: u64,
+    ) -> Result<(), StoreError> {
+        meter_compute(self, work, project, metered, run_micros).await
     }
 }

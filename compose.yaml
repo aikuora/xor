@@ -4,7 +4,15 @@
 # after the worktree, so two worktrees never collide. Only the platform listener and PostgreSQL are
 # published, on 127.0.0.1 only: Docker picks PostgreSQL's host port, and the platform listener's
 # too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. The service
-# keys come from files `deploy/local/run.sh` makes once per Compose project, in XOR_SECRETS_DIR.
+# keys and the keys of platform tokens come from files `deploy/local/run.sh` makes once per Compose
+# project, in XOR_SECRETS_DIR.
+
+# Every unit's image builds from the repository's Dockerfile, its cargo target cache named after the
+# worktree, which `deploy/local/run.sh` passes as XOR_CARGO_TARGET.
+x-build: &build
+  context: .
+  args:
+    XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
 
 services:
   postgres:
@@ -23,7 +31,7 @@ services:
       retries: 60
 
   conductor-migrate:
-    build: { context: ., target: conductor }
+    build: { <<: *build, target: conductor }
     command: ["migrate"]
     environment:
       XOR_CONDUCTOR_MIGRATION_DATABASE_URL: postgres://xor_migrator:xor_migrator@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
@@ -33,7 +41,7 @@ services:
 
   # Makes the operator's credential at first start and prints it, the only time it is shown.
   conductor-install:
-    build: { context: ., target: conductor }
+    build: { <<: *build, target: conductor }
     command: ["install"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
@@ -42,7 +50,7 @@ services:
     restart: "no"
 
   conductor:
-    build: { context: ., target: conductor }
+    build: { <<: *build, target: conductor }
     command: ["serve"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
@@ -52,8 +60,10 @@ services:
       XOR_CONDUCTOR_EGRESS_URL: http://egress:8080
       # The platform's origin as a browser reaches it: https, or http on this machine.
       XOR_CONDUCTOR_PUBLIC_URL: ${XOR_CONDUCTOR_PUBLIC_URL:-http://localhost:8080}
-    # Its key to vault, which stores each OIDC client secret it passes on sealed.
-    secrets: [conductor-key]
+      XOR_CONDUCTOR_TOKEN_KEYS_FILE: /run/secrets/token-keys
+    # Its key to vault, which stores each OIDC client secret it passes on sealed, and the keys it
+    # signs platform tokens with, which no other unit holds.
+    secrets: [conductor-key, token-keys]
     depends_on:
       conductor-install: { condition: service_completed_successfully }
       vault: { condition: service_started }
@@ -92,7 +102,7 @@ services:
     restart: "no"
 
   vault-migrate:
-    build: { context: ., target: vault }
+    build: { <<: *build, target: vault }
     command: ["migrate"]
     environment:
       XOR_VAULT_MIGRATION_DATABASE_URL: postgres://xor_vault_migrator:xor_vault_migrator@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
@@ -101,7 +111,7 @@ services:
     restart: "no"
 
   vault:
-    build: { context: ., target: vault }
+    build: { <<: *build, target: vault }
     command: ["serve"]
     environment:
       XOR_VAULT_DATABASE_URL: postgres://xor_vault:xor_vault@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
@@ -119,7 +129,7 @@ services:
       openbao-init: { condition: service_completed_successfully }
 
   egress:
-    build: { context: ., target: egress }
+    build: { <<: *build, target: egress }
     environment:
       XOR_EGRESS_CONDUCTOR_URL: http://conductor:8081
       XOR_EGRESS_VAULT_URL: http://vault:8080
@@ -131,13 +141,12 @@ services:
     depends_on: [conductor, vault]
 
   sandbox:
-    build: { context: ., target: sandbox }
+    build: { <<: *build, target: sandbox }
     # An init process reaps the processes a killed build leaves to PID 1.
     init: true
     environment:
       XOR_SANDBOX_CONDUCTOR_URL: http://conductor:8081
       XOR_SANDBOX_EGRESS_URL: http://egress:8080
-      XOR_SANDBOX_TOOLS: /tools
     depends_on: [conductor, egress]
 
 # Each caller's service key, which vault knows it by. Compose mounts them read-only at
@@ -147,6 +156,8 @@ secrets:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/conductor-key
   egress-key:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/egress-key
+  token-keys:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the token keys}/token-keys
 
 volumes:
   openbao-data:

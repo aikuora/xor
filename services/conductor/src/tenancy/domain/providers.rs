@@ -76,7 +76,8 @@ fn is_local(issuer: &str) -> bool {
             .is_some_and(|number| number > 0)
 }
 
-fn is_client_id(client_id: &str) -> bool {
+/// A client id: 1 to 255 printable characters without whitespace.
+pub fn is_client_id(client_id: &str) -> bool {
     !client_id.is_empty() && client_id.chars().count() <= CLIENT_ID_MAX_CHARS && plain(client_id)
 }
 

@@ -3,9 +3,12 @@
 //! deploy asks a project admin to approve, what approving writes, revoking a Grant, and what the
 //! record keeps of each. Each attack the security zones name has its own test, named as the attack.
 
+mod approvals;
+
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::{
     ADMIN, CHANGES, CONNECTORS, GRANTS, MODEL_PROVIDERS, REVOCATION, REVOKE_GRANT, VERSIONS,
     governed, notes,
@@ -349,9 +352,10 @@ async fn deployed_texts_come_back_as_data_in_postgres() {
 async fn after_a_grant_is_revoked_no_call_it_covered_is_recorded_and_waiting_and_queued_runs_fail_in_postgres()
  {
     let (platform, session) = governed().await;
+    // Each made before the next, as `sandbox` takes the oldest queued run first.
     let running = platform.running_run().await;
+    let (waiting, approval) = platform.waiting_run().await;
     let queued = platform.queued_run().await;
-    let (waiting, _) = platform.waiting_run().await;
     let grant = only_grant(&platform, &session).await;
     let revoked = platform.revoke_grant(&session, &grant).await;
     assert_eq!(revoked.status, 200);
@@ -361,6 +365,13 @@ async fn after_a_grant_is_revoked_no_call_it_covered_is_recorded_and_waiting_and
         assert_eq!(state, "failed");
         assert!(output.unwrap().contains("Grant"), "{run}");
     }
+    let cancelled: String = sqlx::query_scalar("SELECT state FROM approval WHERE id = $1::uuid")
+        .bind(&approval)
+        .fetch_one(&platform.database.admin)
+        .await
+        .unwrap();
+    assert_eq!(cancelled, "cancelled");
+    assert_eq!(platform.approve_run(&approval).await.status, 409);
     assert_eq!(platform.record(&running).await.status, 409);
     assert!(platform.hand_out().await.is_none());
     assert_eq!(platform.entries("external_call").await.len(), 0);
@@ -369,7 +380,8 @@ async fn after_a_grant_is_revoked_no_call_it_covered_is_recorded_and_waiting_and
 }
 
 #[tokio::test]
-async fn a_new_call_after_its_grants_revocation_gets_a_404_no_run_and_no_entry_in_postgres() {
+async fn a_new_call_after_its_grants_revocation_gets_a_404_no_run_and_only_its_refusal_recorded_in_postgres()
+ {
     let (platform, session) = governed().await;
     let grant = only_grant(&platform, &session).await;
     assert_eq!(platform.revoke_grant(&session, &grant).await.status, 200);
@@ -379,7 +391,12 @@ async fn a_new_call_after_its_grants_revocation_gets_a_404_no_run_and_no_entry_i
     );
     assert_eq!(platform.tool_call("add_note").await.status, 404);
     assert_eq!(platform.rows("run").await, runs);
-    assert_eq!(platform.rows("record_entry").await, entries);
+    assert_eq!(platform.rows("record_entry").await, entries + 1);
+    let person = Some(platform.person_id(END_USER).await);
+    assert_eq!(
+        platform.entries("tool_call.refused").await,
+        vec![(None, person, None)]
+    );
 }
 
 #[tokio::test]
