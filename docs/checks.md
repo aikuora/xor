@@ -14,7 +14,7 @@ what its row says.
 | `clippy` | any Clippy lint of `Cargo.toml` and `clippy.toml`: unsafe code, `unwrap`, a function over 60 lines, nesting over 4, more than 5 parameters, a lint silenced without a reason, a tracing macro outside the `telemetry` crate, a direct TCP connection, printing to the terminal |
 | `deny` | a dependency with a license outside the list, from an unknown source, with an advisory, or a banned crate used outside its wrappers |
 | `filesize` | a code file over 400 lines without its tests |
-| `reasons` | a suppression of a check without its reason |
+| `reasons` | a suppression of a check without its reason, or a lint silenced where it may not be: a tracing macro outside `telemetry`, a direct TCP connection outside `egress`, `link` and `vault-key-provider`, printing outside `cli` and `checks`, and unsafe code anywhere but `services/sandbox/src/runs/adapters/kept.rs` |
 | `lint-config` | lint configuration below the root, or a crate that does not inherit the workspace's lints |
 | `complexity` | a function with a cyclomatic complexity over 10 (lizard) |
 | `duplication` | a duplicated block over 50 tokens (jscpd) |

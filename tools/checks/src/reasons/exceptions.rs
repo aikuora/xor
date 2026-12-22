@@ -1,15 +1,16 @@
-//! The lints that keep telemetry, connections and printing inside their crates may be silenced
-//! only inside those crates; anywhere else a reason is not enough.
+//! The lints that keep telemetry, connections, printing and unsafe code where they belong may be
+//! silenced only in the crates or the files named for them; anywhere else a reason is not enough.
 
 use crate::violation::Violation;
 
 pub const RULE: &str = "exception-outside-its-crate";
 
 /// Each guarded lint, the names that silence it (the lint and the Clippy groups it belongs to),
-/// and the folder names of the crates allowed to silence it: the telemetry crate filters what
-/// traces carry, egress and the named adapters open connections, and the command lines print to
-/// their user.
-const GUARDED: [(&str, &[&str], &[&str]); 4] = [
+/// and where it may be silenced: the folder names of crates, or the paths of files from the root.
+/// The telemetry crate filters what traces carry, egress and the named adapters open connections,
+/// the command lines print to their user, and sandbox's adapter of kept compiled components, the
+/// file that checks their tags, deserializes them through Wasmtime's one `unsafe` call.
+const GUARDED: [(&str, &[&str], &[&str]); 5] = [
     (
         "clippy::disallowed_macros",
         &["clippy::disallowed_macros", "clippy::style", "clippy::all"],
@@ -30,11 +31,18 @@ const GUARDED: [(&str, &[&str], &[&str]); 4] = [
         &["clippy::print_stderr", "clippy::restriction"],
         &["cli", "checks"],
     ),
+    (
+        "unsafe_code",
+        &["unsafe_code"],
+        &["services/sandbox/src/runs/adapters/kept.rs"],
+    ),
 ];
 
 /// The guarded lints a lint attribute at `line` of `path`, in the crate at `crate_folder`,
-/// silences outside their crates. A crate is known by the name of its own folder, the one that
-/// holds its `Cargo.toml`, so a module named like an allowed crate inside another crate is not it.
+/// silences outside where they may be. A crate is known by the name of its own folder, the one
+/// that holds its `Cargo.toml`, so a module named like an allowed crate inside another crate is
+/// not it; a file by its whole path from the root, so a file named like an allowed one elsewhere
+/// is not it.
 pub fn judge(
     path: &str,
     crate_folder: Option<&str>,
@@ -45,16 +53,18 @@ pub fn judge(
     let names = lint_names(attribute);
     GUARDED
         .iter()
-        .filter(|(_, silencers, crates)| {
+        .filter(|(_, silencers, places)| {
             names.iter().any(|name| silencers.contains(name))
-                && !crate_name.is_some_and(|name| crates.contains(&name))
+                && !places
+                    .iter()
+                    .any(|place| *place == path || crate_name == Some(*place))
         })
-        .map(|(lint, _, crates)| {
+        .map(|(lint, _, places)| {
             Violation::new(
                 path,
                 line,
                 RULE,
-                format!("`{lint}` may be silenced only in {}", crates.join(", ")),
+                format!("`{lint}` may be silenced only in {}", places.join(", ")),
             )
         })
         .collect()
@@ -80,6 +90,8 @@ mod tests {
 
     const TRACING: &str = concat!("#[", "expect(clippy::disallowed_macros, reason = \"r\")]");
     const PRINTING: &str = concat!("#[", "expect(clippy::print_stdout, reason = \"r\")]");
+    const UNSAFE: &str = concat!("#[", "expect(unsafe_code, reason = \"r\")]");
+    const SANDBOX: Option<&str> = Some("services/sandbox");
 
     #[test]
     fn an_attribute_without_a_guarded_lint_passes_anywhere() {
@@ -200,5 +212,25 @@ mod tests {
     #[test]
     fn a_file_outside_any_crate_may_silence_no_guarded_lint() {
         assert_eq!(judge("build.rs", None, 1, PRINTING).len(), 1);
+    }
+
+    #[test]
+    fn unsafe_code_silenced_in_the_kept_components_adapter_passes() {
+        let path = "services/sandbox/src/runs/adapters/kept.rs";
+        assert_eq!(judge(path, SANDBOX, 1, UNSAFE).len(), 0);
+    }
+
+    #[test]
+    fn unsafe_code_silenced_in_another_file_of_sandbox_fails() {
+        let path = "services/sandbox/src/runs/adapters/component.rs";
+        let violations = judge(path, SANDBOX, 5, UNSAFE);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].line, 5);
+    }
+
+    #[test]
+    fn a_file_named_like_the_kept_components_adapter_in_another_crate_is_not_it() {
+        let path = "services/conductor/src/runs/adapters/kept.rs";
+        assert_eq!(judge(path, Some("services/conductor"), 1, UNSAFE).len(), 1);
     }
 }

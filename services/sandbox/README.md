@@ -152,12 +152,43 @@ Implements the host side of the [tool interface](../../contracts/external/tool.w
 [work](../../contracts/internal/work.openapi.json) API, its call route included, and `egress`'s `POST /v1/calls` of the
 [signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
+## Data
+
+`runs` keeps each project's compiled component as a file of the project's own folder, every folder
+in `XOR_SANDBOX_COMPILED`. [How it works](#how-it-works) says how `sandbox` empties
+`XOR_SANDBOX_COMPILED` at start and how a kept file is named, tagged, checked and replaced.
+
+```mermaid
+erDiagram
+  COMPILED_FOLDER ||--o{ PROJECT_FOLDER : "holds, one per project"
+  PROJECT_FOLDER ||--o{ KEPT_COMPONENT : "keeps"
+```
+
+- **compiled folder:** `XOR_SANDBOX_COMPILED`, one per `sandbox`; nothing in it outlives a start
+  of `sandbox`, since the start empties it.
+- **project folder:** `<project>/`, named by the project's id, made when the project's process
+  first keeps its component.
+- **kept component:** `<name>`, its 32-byte tag, then the bytes Wasmtime serialized; after each
+  keep the only file of its folder, the one for the project's current component and engine.
+
 ## Sensitive zones
 
 Code isolation, whose attack list is `security/code-isolation.md` in the system's direction
 repository. A build and a run each have limits on time and memory. A kept compiled component runs
 as native code once deserialized, so only a file whose tag the project's key checks is ever
-deserialized.
+deserialized. The attack that replaces or alters a project's kept compiled component, so a run
+loads native code `sandbox` did not compile, has its tests in
+`src/runs/adapters/component/tests/kept.rs`: an altered body or tag
+(`a_kept_file_with_one_byte_changed_in_its_body_or_its_tag_is_removed_and_compiled_again`),
+another project's file (`another_projects_kept_file_under_this_projects_name_is_not_loaded`), one
+kept for the project's earlier component
+(`a_file_kept_for_the_projects_earlier_component_is_not_loaded_under_its_new_ones_name`, and
+`a_changed_project_component_gets_a_new_name_and_its_own_compile`), one kept before `sandbox`
+restarted (`a_file_kept_before_a_restart_under_another_main_key_is_not_loaded`), and the emptying
+itself (`everything_kept_before_a_start_is_gone_once_the_folder_is_emptied` and
+`a_start_whose_folder_cannot_be_emptied_fails`), not that the start calls it; the key's path has
+`the_key_reaches_a_project_process_only_on_its_standard_input` in
+`src/supervisor/adapters/processes.rs`. A tag that fails is not recorded yet.
 
 ## Use cases
 

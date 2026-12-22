@@ -1,0 +1,3 @@
+[workspace]
+members = ["services/sandbox"]
+resolver = "3"

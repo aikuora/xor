@@ -1,5 +1,5 @@
 //! Suppressions the first fixtures did not plant: a skipped ban tree, an advisory osv-scanner
-//! ignores, and a guarded lint silenced outside the crate allowed to silence it.
+//! ignores, and guarded lints silenced outside the crate or the file allowed to silence them.
 
 #[expect(
     dead_code,
@@ -50,6 +50,20 @@ fn fails_on_printing_allowed_outside_a_command_line() -> Result<()> {
             path: Some("crates/sample/src/lib.rs"),
             line: None,
             mentions: Some("clippy::print_stdout"),
+        },
+    )
+}
+
+#[test]
+fn fails_on_unsafe_code_allowed_outside_the_kept_components_adapter() -> Result<()> {
+    assert_fails(
+        "reasons",
+        "fail-unsafe-code-outside-its-file",
+        &Expected {
+            rule: "exception-outside-its-crate",
+            path: Some("services/sandbox/src/lib.rs"),
+            line: Some(4),
+            mentions: Some("unsafe_code"),
         },
     )
 }
