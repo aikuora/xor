@@ -44,8 +44,9 @@ A project's tools are one component, `<project>.wasm` in the folder `XOR_SANDBOX
 compiled component is kept in `<project>/` of the folder `XOR_SANDBOX_COMPILED`, which the image sets
 to `/var/lib/xor/compiled`. Builds compile with Node (`XOR_SANDBOX_NODE`), the script
 `XOR_SANDBOX_COMPILER` and the tool interface `XOR_SANDBOX_WIT`, which the image sets. It refuses
-to start when any setting is missing or invalid: a bound that is not a whole number, no run, or a
-budget below one run's 256 MiB.
+to start when any setting is missing or invalid: a bound that is not a whole number, no run, a
+budget below one run's 256 MiB, or a compiled folder that is the tools folder, holds it or lies in
+it, since every start empties it.
 
 ```mermaid
 flowchart LR

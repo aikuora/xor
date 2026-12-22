@@ -58,7 +58,7 @@ impl Config {
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
             tools: existing(settings, TOOLS, Kind::Folder)?,
-            compiled: existing(settings, COMPILED, Kind::Folder)?,
+            compiled: compiled(settings)?,
             poll: poll(settings)?,
             parallelism: parallelism(settings)?,
         })
@@ -125,6 +125,20 @@ fn existing(
         .ok_or_else(|| invalid(name, expected))
 }
 
+/// The compiled folder, which every start empties, so it may neither be the tools folder nor hold
+/// it or lie inside it: a start would delete the projects' components.
+fn compiled(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<PathBuf, SettingError> {
+    let compiled = existing(settings, COMPILED, Kind::Folder)?;
+    let tools = existing(settings, TOOLS, Kind::Folder)?;
+    let (Ok(inner), Ok(outer)) = (compiled.canonicalize(), tools.canonicalize()) else {
+        return Err(invalid(COMPILED, "a folder that exists"));
+    };
+    if inner.starts_with(&outer) || outer.starts_with(&inner) {
+        return Err(invalid(COMPILED, "a folder apart from the tools folder"));
+    }
+    Ok(compiled)
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Folder,
@@ -138,13 +152,14 @@ mod tests {
     use super::*;
 
     fn read(extra: &[(&str, &str)], skipped: Option<&str>) -> Result<Config, SettingError> {
-        let folder = env!("CARGO_MANIFEST_DIR");
+        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/compiler");
+        let compiled = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         let mut pairs: BTreeMap<String, String> = [
             (CONDUCTOR_URL, "http://conductor:8081"),
             (EGRESS_URL, "http://egress:8080"),
-            (TOOLS, folder),
-            (COMPILED, folder),
+            (TOOLS, tools),
+            (COMPILED, compiled),
             (NODE, file),
             (COMPILER, file),
             (WIT, file),
@@ -233,5 +248,15 @@ mod tests {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         assert!(read(&[(COMPILED, file)], None).is_err());
         assert!(read(&[(WIT, "/no/such/file.wit")], None).is_err());
+    }
+
+    #[test]
+    fn a_compiled_folder_that_is_holds_or_lies_in_the_tools_folder_is_refused() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let inside = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        for (tools, compiled) in [(inside, inside), (inside, root), (root, inside)] {
+            let read = read(&[(TOOLS, tools), (COMPILED, compiled)], None);
+            assert!(read.is_err(), "{tools} and {compiled}");
+        }
     }
 }
