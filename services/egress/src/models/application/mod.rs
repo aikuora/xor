@@ -2,10 +2,11 @@
 //! only once `conductor` recorded it, with the key `vault` opens for that provider's name and kind.
 //! The answer is told line by line as it arrives, the key struck from each, on a task of its own
 //! that nobody going away stops; its outcome is posted to `conductor` before its last line, so
-//! whoever reads the answer to its end finds the outcome recorded.
+//! whoever reads the answer to its end finds the outcome recorded, and posted again while
+//! `conductor` cannot be reached, as when it restarts, within the call's limit.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::{ModelCallOutcome, ModelCallRecord, OUTCOME_MAX_BYTES, Outcome, Recorded};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -17,6 +18,11 @@ use super::ports::{Asking, Keys, Listener, PortError, Providers, Records};
 
 /// The longest a provider's answer may take, from asking it, unless the operator shortens it.
 pub const ANSWER_TIME: Duration = Duration::from_secs(600);
+
+/// The first wait before an outcome `conductor` could not take is posted again; each next one is
+/// twice as long, up to `LONGEST_WAIT`.
+const FIRST_WAIT: Duration = Duration::from_millis(100);
+const LONGEST_WAIT: Duration = Duration::from_secs(2);
 
 /// Why a model call was not sent; nothing left egress.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -112,6 +118,7 @@ async fn answer<R: Records, K: Keys, P: Providers>(
     sender: UnboundedSender<ModelLine>,
     answer_time: Duration,
 ) {
+    let until = Instant::now() + answer_time;
     let (mut last, outcome) = match ports.keys.key(&asked.project_id, &asked.provider).await {
         Ok(key) => {
             let heard = Heard {
@@ -143,14 +150,26 @@ async fn answer<R: Records, K: Keys, P: Providers>(
         project_id: asked.project_id,
         model_call: outcome,
     });
-    // An outcome that is not recorded is marked uncertain by `conductor` once it is older than
-    // this call's limit, so the last line is told either way.
-    let _ = ports.records.outcome(entry, &outcome).await;
+    post(&ports.records, entry, &outcome, until).await;
     last.push(match outcome.model_call {
         ModelCallOutcome::Answered(_) => ModelLine::End(Recorded { entry_id: entry }),
         ModelCallOutcome::Failed(failed) => ModelLine::Failed(failed),
     });
     send(&sender, last);
+}
+
+/// Posts `outcome`, and again while `conductor` cannot be reached, until `until`, the call's
+/// limit. An outcome still not recorded is marked uncertain by `conductor` once the call is older
+/// than its own limit, which is longer, so the last line is told either way.
+async fn post(records: &impl Records, entry: i64, outcome: &Outcome, until: Instant) {
+    let mut wait = FIRST_WAIT;
+    while let Err(PortError::Unavailable(_)) = records.outcome(entry, outcome).await {
+        if Instant::now() + wait >= until {
+            return;
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(LONGEST_WAIT);
+    }
 }
 
 /// What a key `vault` did not give tells: refused, the key is not the provider's; unreachable,

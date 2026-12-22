@@ -31,6 +31,8 @@ struct FakeRecords {
     refuses: bool,
     outcomes: Arc<Mutex<Vec<Outcome>>>,
     posted: Arc<Notify>,
+    /// How many of the next outcomes find `conductor` away, as while it restarts.
+    away: Arc<Mutex<usize>>,
 }
 
 impl Records for FakeRecords {
@@ -49,6 +51,11 @@ impl Records for FakeRecords {
         outcome: &Outcome,
     ) -> impl Future<Output = Result<(), PortError>> {
         self.log.push(format!("outcome {entry}"));
+        let mut away = self.away.lock().unwrap();
+        if *away > 0 {
+            *away -= 1;
+            return ready(Err(PortError::Unavailable("connection refused".to_owned())));
+        }
         self.outcomes.lock().unwrap().push(outcome.clone());
         self.posted.notify_one();
         ready(Ok(()))
@@ -114,6 +121,7 @@ struct Setup {
     log: Log,
     outcomes: Arc<Mutex<Vec<Outcome>>>,
     posted: Arc<Notify>,
+    away: Arc<Mutex<usize>>,
     call: CallModel<FakeRecords, FakeKeys, FakeProviders>,
 }
 
@@ -121,12 +129,14 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
     let log = Log::default();
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let posted = Arc::new(Notify::new());
+    let away = Arc::new(Mutex::new(0));
     let call = CallModel::new(Ports {
         records: FakeRecords {
             log: log.clone(),
             refuses,
             outcomes: Arc::clone(&outcomes),
             posted: Arc::clone(&posted),
+            away: Arc::clone(&away),
         },
         keys: FakeKeys {
             log: log.clone(),
@@ -143,6 +153,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
         log,
         outcomes,
         posted,
+        away,
         call,
     }
 }
@@ -207,6 +218,44 @@ async fn a_call_is_recorded_before_it_leaves_and_its_outcome_before_its_end_line
         (answer.text.as_str(), answer.choices.len()),
         ("I add it.", 1)
     );
+}
+
+#[tokio::test]
+async fn an_outcome_conductor_is_away_for_is_posted_again_until_it_is_recorded() {
+    let said = vec![Said::Text("Hello.".to_owned())];
+    let setup = setup(false, true, (said, Ok(ended())));
+    *setup.away.lock().unwrap() = 3;
+    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    assert_eq!(
+        lines.last(),
+        Some(&ModelLine::End(Recorded { entry_id: 42 }))
+    );
+    let posts = setup.log.events();
+    assert_eq!(
+        posts.iter().filter(|event| *event == "outcome 42").count(),
+        4
+    );
+    assert_eq!(setup.outcomes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_outcome_conductor_stays_away_for_is_given_up_at_the_calls_limit_and_the_end_line_told()
+{
+    let said = vec![Said::Text("Hello.".to_owned())];
+    let mut setup = setup(false, true, (said, Ok(ended())));
+    setup.call = setup.call.with_answer_time(Duration::from_millis(500));
+    *setup.away.lock().unwrap() = usize::MAX;
+    let lines = tokio::time::timeout(
+        Duration::from_secs(5),
+        all(setup.call.run(asked("anthropic")).await.unwrap()),
+    )
+    .await
+    .expect("the call ended within its limit");
+    assert_eq!(
+        lines.last(),
+        Some(&ModelLine::End(Recorded { entry_id: 42 }))
+    );
+    assert!(setup.outcomes.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

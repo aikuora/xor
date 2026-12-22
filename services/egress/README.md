@@ -125,7 +125,9 @@ stream. The model's reasoning is never told. Every form of the key (raw, JSON-es
 percent-encoded, form-encoded and base64, also inside a longer encoded text) is struck from each
 line and from the outcome, even split across pieces: at most the longest form less one byte, and
 never over 64 KiB, waits for what follows it. The outcome, the answer or its failure, is posted to
-`conductor` before the last line, `end` or `failed`. A failure is one of 11 codes:
+`conductor` before the last line, `end` or `failed`, and posted again while `conductor` cannot be
+reached, as while it restarts, after 0.1 seconds and then twice as long each time, up to 2
+seconds, until the call's limit. A failure is one of 11 codes:
 `key_refused`, `not_permitted`, `no_balance`, `rate_limited` (with the seconds the provider's
 `Retry-After` asked for), `model_not_found`, `input_too_long`, `reasoning_refused`,
 `provider_refused`, `provider_unavailable`, `answer_too_large` and `answer_too_slow`; each is read
