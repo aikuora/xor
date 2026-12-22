@@ -127,13 +127,14 @@ sequence and never a second turn, while a new message during a turn is refused w
 answer outside the contract, or over 1 MiB, an `UnexpectedAnswer`. `stream(session, after?, {
 signal }?)` is an async iterator over the session's stream from after the event `after`: each live
 piece of text (`type: "text"`, with the session step whose attempt wrote it) and each durable event
-(`type: "event"`, `{seq, turn, at, event}`). When the connection drops or the platform ends it, it
-connects again after 1 second (`reconnectMs`), doubling up to 30 seconds while it fails, with
-`Last-Event-ID` set to the last event it gave, and never gives an event at or before that one
-again; a refusal on reconnecting other than 408 or 429, such as a session gone, ends it. Pieces
-are not stored, so a reconnection may miss some; the durable `answer` holds the whole
-text. When an `attempt_dropped` event names a session step, the app drops the pieces it showed for
-that step. Leaving the loop, or aborting `signal`, closes the connection.
+(`type: "event"`, `{seq, turn, at, event}`), each checked to be of a kind the platform API names
+with every field that kind requires; any other is left out. When the connection drops or the
+platform ends it, it connects again after 1 second (`reconnectMs`), doubling up to 30 seconds
+while it fails, with `Last-Event-ID` set to the last event it gave, and never gives an event at
+or before that one again; a refusal on reconnecting other than 408 or 429, such as a session
+gone, ends it. Pieces are not stored, so a reconnection may miss some; the durable `answer` holds
+the whole text. When an `attempt_dropped` event names a session step, the app drops the pieces it
+showed for that step. Leaving the loop, or aborting `signal`, closes the connection.
 
 The types of the project format and of the tool interface are generated from
 `contracts/external/project.schema.json` (json-schema-to-typescript) and `tool.wit` (jco), and the
@@ -155,7 +156,8 @@ one name, an agent offering a tool the project does not list), dispatch (input c
 tool does not list, a call's failure), the environment check, a real build of the fixture projects
 in `test/fixtures`, and the session client against a stand-in platform (opening, a message sent
 again with its id, pieces then the whole answer, a reconnection after `Last-Event-ID` with no event
-repeated or missed, `TurnUnderWay` on 409, `attempt_dropped`, a refused or aborted stream, and no
-Node-only API in its code). `moon run repo:typecheck` checks that calls to an endpoint a tool does
-not list, and references to a provider, model or tool by name or to the wrong kind of declaration,
-fail to type-check.
+repeated or missed, `TurnUnderWay` on 409, `attempt_dropped`, each kind of durable event whole, one
+of an unknown kind or missing a field left out, an answer without its id or sequence, a refused or
+aborted stream, and no Node-only API in its code). `moon run repo:typecheck` checks that calls to
+an endpoint a tool does not list, and references to a provider, model or tool by name or to the
+wrong kind of declaration, fail to type-check.

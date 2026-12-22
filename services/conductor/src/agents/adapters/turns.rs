@@ -30,17 +30,21 @@ async fn current(
     }))
 }
 
-/// A turn not held, let go until its model call's outcome came, queued again at once.
+/// A turn not held, let go until its model call's outcome came, queued again at once. Its row is
+/// locked even while it is held, so a holder letting it go to wait for this outcome does so only
+/// after this commits, and then reads the outcome; one that let it go first is queued here.
 async fn requeue(work: &mut Work, session: &AgentSessionId) -> Result<(), StoreError> {
-    let changed = sqlx::query(
-        "UPDATE session SET lease_until = '-infinity'
-         WHERE id = $1::uuid AND state = 'working' AND NOT held",
+    let held: Option<bool> = sqlx::query_scalar(
+        "SELECT held FROM session WHERE id = $1::uuid AND state = 'working' FOR UPDATE",
     )
     .bind(session.as_str())
-    .execute(work.connection())
-    .await?
-    .rows_affected();
-    if changed > 0 {
+    .fetch_optional(work.connection())
+    .await?;
+    if held == Some(false) {
+        sqlx::query("UPDATE session SET lease_until = '-infinity' WHERE id = $1::uuid")
+            .bind(session.as_str())
+            .execute(work.connection())
+            .await?;
         queued(work.connection()).await?;
     }
     Ok(())

@@ -3,6 +3,7 @@
 
 import type { LiveText, SessionEvent } from "../generated/platform.ts";
 import { UnexpectedAnswer } from "./errors.ts";
+import { isFields, sessionEvent } from "./events.ts";
 
 /**
  * What a session's stream carries: a live piece of an answer's text, never stored, or a durable
@@ -13,11 +14,10 @@ export type Streamed =
   | { readonly type: "text"; readonly piece: LiveText }
   | { readonly type: "event"; readonly event: SessionEvent };
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-/** What one frame's data says: a durable event when it has a sequence, else a live piece. */
+/**
+ * What one frame's data says: a durable event when it has a sequence, else a live piece; nothing
+ * when it is neither in full.
+ */
 function frame(data: string): Streamed | undefined {
   let read: unknown;
   try {
@@ -25,22 +25,24 @@ function frame(data: string): Streamed | undefined {
   } catch {
     throw new UnexpectedAnswer("the stream sent a frame that is not JSON");
   }
-  if (!isObject(read)) {
+  if (!isFields(read)) {
     throw new UnexpectedAnswer("the stream sent a frame that is not an object");
   }
-  if (typeof read.seq === "number" && isObject(read.event) && typeof read.event.type === "string") {
-    return { type: "event", event: read as unknown as SessionEvent };
+  if (Object.hasOwn(read, "seq")) {
+    const event = sessionEvent(read);
+    return event === undefined ? undefined : { type: "event", event };
   }
-  if (typeof read.session_step === "string" && typeof read.text === "string") {
-    return { type: "text", piece: { session_step: read.session_step, text: read.text } };
+  const { session_step, text } = read;
+  if (typeof session_step === "string" && typeof text === "string") {
+    return { type: "text", piece: { session_step, text } };
   }
   return undefined;
 }
 
 /**
  * The frames of a stream that starts after the event `after`, read: a durable event at or before
- * the last one given is never given again, and a frame of a kind this client does not know is
- * left out.
+ * the last one given is never given again, and a frame of a kind this client does not know, or
+ * missing a field its kind requires, is left out.
  */
 export async function* streamed(
   frames: AsyncIterable<string>,

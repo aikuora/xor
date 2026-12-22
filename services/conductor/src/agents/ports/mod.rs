@@ -176,6 +176,9 @@ pub trait TurnStore: Sync {
         seconds: u32,
     ) -> impl Future<Output = Result<(), TurnError>> + Send;
 
+    /// Queues again at once the turn let go under `held`'s lease, unless it was taken up since.
+    fn queue_again(&self, held: &Held) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     /// Ends the turn `turn` with `event`, its last, and lets the session go idle.
     fn end(
         &self,

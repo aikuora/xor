@@ -90,9 +90,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             Next::Stop(stop) => Settled::Done(Answered::Stops(stop)),
             Next::Lost => return Err(TurnError::Lost),
             Next::Wait => {
-                self.store
-                    .await_outcome(turn.held, self.models.outcome_seconds())
-                    .await?;
+                self.await_outcome(turn, number).await?;
                 Settled::Done(Answered::Waits)
             }
             Next::Lose(attempt) => {
@@ -109,6 +107,22 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
                 dropped,
             } => Settled::Ask((attempt, after_seconds, dropped)),
         })
+    }
+
+    /// Lets the turn go until the outcome of the `number`-th answer's attempt under way comes. An
+    /// outcome recorded after the record was read, while the turn was still held, queued nothing,
+    /// so the record is read again once the turn is let go, and the turn is queued again at once
+    /// when its outcome is there.
+    async fn await_outcome(&self, turn: &Turn<'_>, number: u32) -> Result<(), TurnError> {
+        let held = turn.held;
+        self.store
+            .await_outcome(held, self.models.outcome_seconds())
+            .await?;
+        let (attempts, _) = self.attempts(turn, number).await?;
+        if !matches!(next(&attempts, &Seen::default()), Next::Wait) {
+            self.store.queue_again(held).await?;
+        }
+        Ok(())
     }
 
     /// The `Retry-After` an attempt's failure named, once it was asked; why the turn stops once

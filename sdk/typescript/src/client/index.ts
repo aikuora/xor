@@ -5,6 +5,7 @@
 
 import { openSession, sendMessage, streamSession } from "../generated/platform.ts";
 import { UnexpectedAnswer, refused } from "./errors.ts";
+import { isCount, isFields } from "./events.ts";
 import { streamed } from "./stream.ts";
 import type { Streamed } from "./stream.ts";
 
@@ -81,10 +82,11 @@ export function client(options: ClientOptions): Client {
     if (answer.status !== 201) {
       throw refused(answer.status, answer.data);
     }
-    if (typeof answer.data.id !== "string" || !UUID.test(answer.data.id)) {
+    const data: unknown = answer.data;
+    if (!isFields(data) || typeof data.id !== "string" || !UUID.test(data.id)) {
       throw new UnexpectedAnswer("the platform answered a session without its id");
     }
-    return answer.data.id;
+    return data.id;
   };
   const send = async (session: string, text: string, id?: string): Promise<Sent> => {
     const message = { id: uuid(id ?? crypto.randomUUID(), "a message's id"), text };
@@ -93,10 +95,11 @@ export function client(options: ClientOptions): Client {
     if (answer.status !== 202) {
       throw refused(answer.status, answer.data);
     }
-    if (!Number.isSafeInteger(answer.data.seq)) {
+    const data: unknown = answer.data;
+    if (!isFields(data) || !isCount(data.seq)) {
       throw new UnexpectedAnswer("the platform answered a message without its sequence");
     }
-    return { id: message.id, seq: answer.data.seq };
+    return { id: message.id, seq: data.seq };
   };
   async function* stream(
     session: string,

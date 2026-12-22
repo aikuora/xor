@@ -12,7 +12,7 @@ use crate::ids::{AgentSessionId, ProjectId};
 
 use super::super::domain::{Event, LEASE_SECONDS, ModelStep, ToolStep};
 use super::super::ports::{Held, TurnError, TurnState, TurnStore};
-use super::postgres::{PgAgents, insert_event};
+use super::postgres::{PgAgents, insert_event, queued};
 
 /// Whose writes a lease fences: its session's, while it is the lease held.
 macro_rules! fenced {
@@ -295,6 +295,23 @@ impl TurnStore for PgAgents {
         );
         self.written(held, fence(sql, held).bind(f64::from(seconds)))
             .await
+    }
+
+    async fn queue_again(&self, held: &Held) -> Result<(), StoreError> {
+        let sql = "UPDATE session SET lease_until = '-infinity'
+             WHERE project_id = $1::uuid AND id = $2::uuid AND lease = $3 AND NOT held
+               AND state = 'working'";
+        let mut transaction = in_project(&self.pool, &held.project).await?;
+        if fence(sql, held)
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected()
+            > 0
+        {
+            queued(&mut transaction).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn end(&self, held: &Held, turn: u32, event: &Event) -> Result<(), TurnError> {

@@ -2,90 +2,29 @@
 // do: opening, sending by id, the stream's pieces and durable events, and its reconnection.
 
 import { readdirSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, test } from "vite-plus/test";
 
-import { PlatformError, TurnUnderWay, client } from "../src/client/index.ts";
-import type { Client, Streamed } from "../src/client/index.ts";
+import { PlatformError, TurnUnderWay, UnexpectedAnswer, client } from "../src/client/index.ts";
+import {
+  SESSION,
+  SESSIONS,
+  STREAM,
+  closePlatforms,
+  connect,
+  first,
+  json,
+  kept,
+  piece,
+  platform,
+  shown,
+  streaming,
+} from "./platform.ts";
 
-const PROJECT = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
-const SESSION = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
-const SESSIONS = `/v1/projects/${PROJECT}/sessions`;
-const STREAM = `${SESSIONS}/${SESSION}/stream`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-type Handler = (request: IncomingMessage, response: ServerResponse, body: string) => void;
-
-const servers: { close(): void; closeAllConnections(): void }[] = [];
-
-afterEach(() => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    server.close();
-  }
-});
-
-/** A stand-in platform on a free port, answering each request with `handler`. */
-async function platform(handler: Handler): Promise<string> {
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk: Buffer) => (body += chunk.toString()));
-    request.on("end", () => handler(request, response, body));
-  });
-  servers.push(server);
-  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
-  const { port } = server.address() as AddressInfo;
-  return `http://127.0.0.1:${port}`;
-}
-
-function json(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { "content-type": "application/json" });
-  response.end(JSON.stringify(body));
-}
-
-function connect(address: string): Client {
-  return client({ platform: address, project: PROJECT, reconnectMs: 0 });
-}
-
-/** A durable event's frame, as the stream writes it. */
-function kept(seq: number, event: Record<string, unknown>): string {
-  const data = JSON.stringify({ seq, turn: 1, at: "2026-12-21T10:00:00Z", event });
-  return `id: ${seq}\ndata: ${data}\n\n`;
-}
-
-/** A live piece's frame, as the stream writes it. */
-function piece(step: string, text: string): string {
-  return `event: text\ndata: ${JSON.stringify({ session_step: step, text })}\n\n`;
-}
-
-function streaming(response: ServerResponse): void {
-  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-}
-
-/** The first `count` things the stream gives, after which the client leaves it. */
-async function first(stream: AsyncIterable<Streamed>, count: number): Promise<Streamed[]> {
-  const read: Streamed[] = [];
-  for await (const each of stream) {
-    read.push(each);
-    if (read.length === count) {
-      break;
-    }
-  }
-  return read;
-}
-
-/** What a stream gave, short: `text <step> <text>` or `<seq> <type>`. */
-function shown(read: Streamed[]): string[] {
-  return read.map((each) =>
-    each.type === "text"
-      ? `text ${each.piece.session_step} ${each.piece.text}`
-      : `${each.event.seq} ${each.event.event.type}`,
-  );
-}
+afterEach(closePlatforms);
 
 describe("sessions.open", () => {
   test("opens a session with an agent and answers its id", async () => {
@@ -266,6 +205,21 @@ describe("stream", () => {
     const session = connect("http://127.0.0.1:1");
     await expect(first(session.stream(SESSION, -1), 1)).rejects.toBeInstanceOf(TypeError);
     await expect(first(session.stream("../x"), 1)).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe("sessions.open and send", () => {
+  test("an answer without the id or sequence the contract names is an UnexpectedAnswer", async () => {
+    const address = await platform((request, response) =>
+      json(
+        response,
+        request.url === SESSIONS ? 201 : 202,
+        request.url === SESSIONS ? null : { seq: 0 },
+      ),
+    );
+    const session = connect(address);
+    await expect(session.sessions.open("assistant")).rejects.toBeInstanceOf(UnexpectedAnswer);
+    await expect(session.send(SESSION, "hi")).rejects.toBeInstanceOf(UnexpectedAnswer);
   });
 });
 

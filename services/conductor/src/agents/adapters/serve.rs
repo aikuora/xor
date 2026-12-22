@@ -26,12 +26,7 @@ const TURNS_AT_ONCE: usize = 64;
 pub async fn serve_turns(platform: Platform, pool: PgPool) {
     let platform = Arc::new(platform);
     let room = Arc::new(Semaphore::new(TURNS_AT_ONCE));
-    let mut listener = PgListener::connect_with(&pool).await.ok();
-    if let Some(listener) = listener.as_mut()
-        && listener.listen(TURNS_CHANNEL).await.is_err()
-    {
-        return;
-    }
+    let mut listener = listening(&pool).await;
     loop {
         look(&platform, &room).await;
         let pause = tokio::time::sleep(Duration::from_secs(RENEW_SECONDS));
@@ -45,6 +40,14 @@ pub async fn serve_turns(platform: Platform, pool: PgPool) {
             None => pause.await,
         }
     }
+}
+
+/// A connection that hears each turn queued, or none when it cannot connect or listen: the
+/// replica then only looks every few seconds, and still takes every turn up.
+async fn listening(pool: &PgPool) -> Option<PgListener> {
+    let mut listener = PgListener::connect_with(pool).await.ok()?;
+    listener.listen(TURNS_CHANNEL).await.ok()?;
+    Some(listener)
 }
 
 /// Takes up every queued or abandoned turn there is room for.

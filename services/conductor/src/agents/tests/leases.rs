@@ -1,14 +1,16 @@
 //! Turns under leases: two replicas never take the same turn, a replica that lost its lease writes
 //! nothing more, a turn abandoned too often ends, and a turn goes on from where it stopped without
-//! asking the model again for an answer the record has.
+//! asking the model again for an answer the record has, even one recorded as it let go to wait.
 
-use serde_json::json;
+use protocol::ModelProvider;
+use serde_json::{Value, json};
 
-use super::super::application::{Taken, take_up};
-use super::super::domain::{Event, ModelStep, Stop};
-use super::super::ports::{TurnError, TurnStore};
+use super::super::application::{Loop, Taken, take_up};
+use super::super::domain::{AgentSpec, Event, KeptAttempt, ModelStep, Stop, ToolStep};
+use super::super::ports::{Deployed, KeyState, Keys, Steps, ToolRun, Tools, TurnError, TurnStore};
 use super::{Agents, Reply, agents_platform, says};
-use crate::ids::ProjectId;
+use crate::database::StoreError;
+use crate::ids::{AgentSessionId, ProjectId};
 
 /// Twice as many looks as the platform's pool holds connections.
 const CONNECTIONS_LOOKED_ON: usize = 20;
@@ -173,4 +175,99 @@ async fn an_answer_that_broke_is_waited_for_then_marked_uncertain_and_asked_agai
         .model_entries("model_call.uncertain")
         .await;
     assert_eq!(uncertain.len(), 1);
+}
+
+/// The platform, except that `egress` posts the held model call's outcome just after the turn read
+/// the record and before it let go to wait, while it is still held.
+struct OutcomeAfterRead<'a>(&'a Agents);
+
+impl Deployed for OutcomeAfterRead<'_> {
+    async fn agent(
+        &self,
+        project: &ProjectId,
+        name: &str,
+    ) -> Result<Option<AgentSpec>, StoreError> {
+        self.0.platform.agent(project, name).await
+    }
+}
+
+impl Keys for OutcomeAfterRead<'_> {
+    async fn model_key(
+        &self,
+        project: &ProjectId,
+        provider: &ModelProvider,
+    ) -> Result<KeyState, StoreError> {
+        self.0.platform.model_key(project, provider).await
+    }
+}
+
+impl Steps for OutcomeAfterRead<'_> {
+    async fn attempts(
+        &self,
+        project: &ProjectId,
+        session: &AgentSessionId,
+        turn: u32,
+    ) -> Result<Vec<(ModelStep, KeptAttempt)>, StoreError> {
+        let read = self.0.platform.attempts(project, session, turn).await?;
+        let held = self.0.models.script.lock().unwrap().held.is_some();
+        if held {
+            self.0.answer_held("Recorded late.").await;
+        }
+        Ok(read)
+    }
+
+    async fn lose(
+        &self,
+        project: &ProjectId,
+        session: &AgentSessionId,
+        step: &ModelStep,
+    ) -> Result<bool, StoreError> {
+        self.0.platform.lose(project, session, step).await
+    }
+}
+
+impl Tools for OutcomeAfterRead<'_> {
+    async fn request(
+        &self,
+        project: &ProjectId,
+        call: (&str, &Value),
+        step: (&AgentSessionId, &ToolStep),
+    ) -> Result<Option<ToolRun>, StoreError> {
+        self.0.platform.request(project, call, step).await
+    }
+}
+
+#[tokio::test]
+async fn an_outcome_recorded_before_the_turn_let_go_to_wait_for_it_leaves_the_turn_due_at_once_in_postgres()
+ {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    agents.say(&session, "Hi.").await;
+    agents.script([Reply::Hold { pieces: Vec::new() }]);
+    let held = agents.claim().await.unwrap();
+    let racing = Loop {
+        store: &agents.platform.agents,
+        platform: &OutcomeAfterRead(&agents),
+        models: &agents.platform.models,
+        clock: &agents.clock,
+    };
+    let taken = take_up(&racing, &held).await;
+    assert!(matches!(taken, Ok(Taken::Waits)), "{taken:?}");
+    let again = agents.claim().await;
+    assert!(
+        again.is_some(),
+        "a turn whose outcome is recorded waits until egress's limit"
+    );
+    let taken = take_up(&agents.turns(), &again.unwrap()).await;
+    assert!(
+        matches!(taken, Ok(Taken::Ended(Stop::Answered))),
+        "{taken:?}"
+    );
+    assert_eq!(
+        agents.asked().len(),
+        1,
+        "the recorded answer was asked again"
+    );
+    let events = agents.events(&session).await;
+    assert_eq!(events[1]["event"]["text"], "Recorded late.");
 }

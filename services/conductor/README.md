@@ -168,10 +168,10 @@ public interface; the `layers` check keeps it so.
   holds the provider's calls shared, as a connector's. Its outcome is recorded once, as a
   `model_call.answered` entry, its text, chosen tools and replay kept as content and its finish on
   the entry, with its usage metered in the same transaction, or a `model_call.failed` entry naming
-  its code; the session's turn is queued again in that transaction too, and a second outcome is
-  refused and changes nothing. Sessions' turns come through the `Turns` port, which agents'
-  `SessionTurns` serves, reading the turn's model step while it holds the session's row. A model
-  key's revocation counts the model calls
+  its code; the session's turn is queued again in that transaction too, its row locked even while
+  a replica holds the turn, and a second outcome is refused and changes nothing. Sessions' turns
+  come through the `Turns` port, which agents' `SessionTurns` serves, reading the turn's model
+  step while it holds the session's row. A model key's revocation counts the model calls
   recorded through its name and kind before the revocation's entry: each has its outcome, or, once
   recorded longer ago than `egress` may still take on it (its time to read an answer,
   `XOR_CONDUCTOR_MODEL_CALL_TIME`, 600 seconds by default, and three of `link`'s call time
@@ -313,14 +313,17 @@ public interface; the `layers` check keeps it so.
   with `FOR UPDATE SKIP LOCKED` under a 30-second lease it renews every 10 seconds, and every write
   names that lease, so a replica that lost it writes nothing more; a turn taken up a fourth time
   after its lease ran out ends `turn_too_long`. It listens for queued turns on `xor_turns` and looks
-  every 10 seconds, at most 64 turns at once. A turn fixes the tools it offers when first taken up,
-  then asks the model through `egress` as the session step `t<turn>/a<answer>/<attempt>`: an
-  attempt the record answered is read and never asked again; one recorded without an outcome is
-  waited for, the turn let go until its outcome queues it or `egress` may no longer post one, when
-  it is marked uncertain and the next attempt asks again, after `attempt_dropped` when its text was
-  shown; `provider_unavailable` and `rate_limited` before any text are asked again up to 3 times,
-  after 1, 2 and 4 seconds or the provider's `Retry-After` up to 30; `input_too_long` once more with
-  the oldest half of the earlier turns dropped; anything else ends the turn. Its text goes live, in
+  every 10 seconds, at most 64 turns at once; a replica that cannot listen only looks. A turn
+  fixes the tools it offers when first taken up, then asks the model through `egress` as the
+  session step `t<turn>/a<answer>/<attempt>`: an attempt the record answered is read and never
+  asked again; one recorded without an outcome is waited for, the turn let go until its outcome
+  queues it or `egress` may no longer post one, and queued again at once when the record, read
+  again once it is let go, has an outcome that came while it was held; one `egress` may no longer
+  post is marked uncertain and the next attempt asks again, after `attempt_dropped` when its text
+  was shown; `provider_unavailable` and `rate_limited` before any text are asked again up to 3
+  times, after 1, 2 and 4 seconds or the provider's `Retry-After` up to 30; `input_too_long` once
+  more with the oldest half of the earlier turns dropped; anything else ends the turn. Its text
+  goes live, in
   pieces of at most 4 KiB, with `NOTIFY` on `xor_session_pieces`, naming the project, session and
   session step. The tools one answer chooses run one after another, each as the session step
   `t<turn>/a<answer>/c<choice>`, through governance's Grant and approval as any tool call, since
@@ -414,18 +417,10 @@ exchange of a sign-in's code, which `egress` makes with the client secret it ope
 
 ## Data
 
+A project, its versions, and the people who govern it with what they enter:
+
 ```mermaid
 erDiagram
-  VERSION ||--o{ TOOL_GRANT : "approved"
-  PERSON ||--o{ TOOL_GRANT : "approves, revokes"
-  PERSON ||--o{ CONNECTOR_CREDENTIAL : "enters, revokes"
-  PROJECT ||--o{ CONNECTOR_CREDENTIAL : "holds, one live per connector"
-  PERSON ||--o{ RECORD_ENTRY : "acts"
-  TOOL_GRANT ||--o{ RUN : "allows"
-  RUN ||--o| APPROVAL : "waits on"
-  RUN ||--o{ RECORD_ENTRY : "leaves"
-  RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
-  RECORD_ENTRY ||--o{ USAGE : "meters"
   OPERATOR_CREDENTIAL ||--o{ PROJECT : "makes"
   PROJECT ||--|{ TRUSTED_PROVIDER : "trusts"
   PROJECT ||--o{ INVITATION : "invites"
@@ -436,6 +431,55 @@ erDiagram
   PROJECT ||--o{ SIGN_IN : "starts"
   PERSON ||--o{ CONSOLE_SESSION : "signs in"
   CONSOLE_SESSION ||--o{ ACT : "asks"
+  PERSON ||--o{ CONNECTOR_CREDENTIAL : "enters, revokes"
+  PROJECT ||--o{ CONNECTOR_CREDENTIAL : "holds, one live per purpose and name"
+```
+
+- **operator_credential:** the hash of the operator's credential; no project can read it.
+- **project, trusted_provider, invitation, deploy_credential:** a project; each OIDC issuer it
+  trusts with the platform's client id there, the ticket issued to seal its client secret and
+  whether `vault` stores that secret (a provider trusted before client ids were kept has none);
+  the hash of its first project admin's invitation; and the hash of each deploy credential with
+  when it expires. `xor_conductor` may update only a provider's ticket and stored mark.
+- **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
+  manifest its build read with that text's `sha256()`, or the refusal, and the changes that waited
+  when it was kept.
+- **project_admin:** the issuer and subject of the person an invitation named a project admin.
+  `xor_conductor` may only read and add rows.
+- **person:** a person a project knows, by issuer and subject together, so one subject at two
+  providers is two people; kept only once they are a project admin.
+- **sign_in:** a sign-in under way: the hash of its cookie's random value, the provider, its state,
+  nonce and PKCE verifier, what it is for (`redeem`, `sign_in` or `reauthenticate`) with the
+  invitation, or the session and act, it is for, its expiry 10 minutes on, and when it was used.
+- **console_session:** the hash of its cookie's random value, its person, the provider's ID and
+  access tokens, and its expiry; deleted at sign-out.
+- **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
+  approves, the connector whose credential it enters or revokes, or the model provider's name and
+  kind whose key it enters or revokes), its ticket when it enters a
+  credential, when it was asked, the `auth_time` of the sign-in made for it, and when it was
+  performed.
+- **connector_credential:** a connector's credential or a model provider's key, never its bytes:
+  its purpose (`connector` or `model`), the connector's or provider's name, a model key's kind
+  (`anthropic` or `openai`), who entered it and when (no one for the walking skeleton's fixture),
+  and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
+  purpose and name. `xor_conductor` may add
+  one, and only mark one revoked or deleted.
+
+What runs, what is recorded and metered, and the agents' sessions:
+
+```mermaid
+erDiagram
+  VERSION ||--o{ TOOL_GRANT : "approved"
+  PERSON ||--o{ TOOL_GRANT : "approves, revokes"
+  PERSON ||--o{ RECORD_ENTRY : "acts"
+  TOOL_GRANT ||--o{ RUN : "allows"
+  RUN ||--o| APPROVAL : "waits on"
+  RUN ||--o{ RECORD_ENTRY : "leaves"
+  RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
+  RECORD_ENTRY ||--o{ USAGE : "meters"
+  SESSION ||--o{ SESSION_EVENT : "keeps"
+  SESSION |o--o{ RUN : "starts, one per session step"
+  SESSION |o--o{ RECORD_ENTRY : "records its model calls"
 ```
 
 - **tool_grant:** a Grant: its id, a tool of a project, its endpoint, `read` or `write`, and,
@@ -443,12 +487,6 @@ erDiagram
   and the endpoint's facts, who approved it and when; once revoked, who revoked it and when. A
   revoked Grant is kept, and at most one Grant not revoked names a tool's endpoint.
   `xor_conductor` may add Grants, replace an approved one's values, and mark one revoked.
-- **connector_credential:** a connector's credential or a model provider's key, never its bytes:
-  its purpose (`connector` or `model`), the connector's or provider's name, a model key's kind
-  (`anthropic` or `openai`), who entered it and when (no one for the walking skeleton's fixture),
-  and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
-  purpose and name. `xor_conductor` may add
-  one, and only mark one revoked or deleted.
 - **run:** a tool call: its tool, its input, its state, its output, its start-up time in
   `sandbox`, and the agent session and session step that started it, if one did, unique per
   session; the endpoint columns of earlier runs stay, and new runs leave them empty.
@@ -464,33 +502,6 @@ erDiagram
 - **usage:** what an answered model call consumed: its outcome entry, meter, kind and quantity,
   above zero, unique per entry, meter and kind, kept apart from the record, whose retention may
   delete its entries. `xor_conductor` may only read and add rows.
-
-- **operator_credential:** the hash of the operator's credential; no project can read it.
-- **project, trusted_provider, invitation, deploy_credential:** a project; each OIDC issuer it
-  trusts with the platform's client id there, the ticket issued to seal its client secret and
-  whether `vault` stores that secret (a provider trusted before client ids were kept has none);
-  the hash of its first project admin's invitation; and the hash of each deploy credential with
-  when it expires. `xor_conductor` may update only a provider's ticket and stored mark.
-
-- **project_admin:** the issuer and subject of the person an invitation named a project admin.
-  `xor_conductor` may only read and add rows.
-- **person:** a person a project knows, by issuer and subject together, so one subject at two
-  providers is two people; kept only once they are a project admin.
-- **sign_in:** a sign-in under way: the hash of its cookie's random value, the provider, its state,
-  nonce and PKCE verifier, what it is for (`redeem`, `sign_in` or `reauthenticate`) with the
-  invitation, or the session and act, it is for, its expiry 10 minutes on, and when it was used.
-- **console_session:** the hash of its cookie's random value, its person, the provider's ID and
-  access tokens, and its expiry; deleted at sign-out.
-- **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
-  approves, the connector whose credential it enters or revokes, or the model provider's name and
-  kind whose key it enters or revokes), its ticket when it enters a
-  credential, when it was asked, the `auth_time` of the sign-in made for it, and when it was
-  performed.
-
-- **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
-  manifest its build read with that text's `sha256()`, or the refusal, and the changes that waited
-  when it was kept.
-
 - **session, session_event:** a session's agent, state (`idle`, `working`, `waiting`), latest
   sequence and latest turn: its number, the tools it offers, the model step it asks and whether
   its text was shown, the step whose run ended, its lease, whether it is held and until when, how
@@ -532,7 +543,19 @@ of a version no longer the newest is refused. The agent loop's attacks have test
 they defend in `src/agents/tests/attacks.rs`: neither the model nor a tool answers an approval, a
 tool result telling the model to write still leaves the write waiting for approval, each stop of a
 turn names its reason, a turn taken up again meters each answer once, and a model call the record
-refuses leaves an entry with its session. Rejection and expiry, the hash chain and its seal are
+refuses leaves an entry with its session. Metering, whose list is `security/metering.md`: a model
+call's tokens are counted once, as the kinds the provider reported, only for its own project, and
+match the record with no difference, by
+`usage_is_unique_per_entry_meter_and_kind_and_matches_the_record_in_postgres`,
+`each_providers_usage_is_metered_as_the_kinds_it_reported_in_postgres`,
+`a_second_outcome_of_a_model_call_is_refused_and_changes_no_usage_in_postgres`,
+`usage_is_counted_only_for_the_project_whose_call_it_was_in_postgres` and
+`an_uncertain_model_call_is_metered_with_no_tokens_and_a_late_outcome_is_refused_in_postgres` in
+`src/record/tests/model_calls.rs`, and, across a turn taken up again and for each stop of a turn,
+by `a_turn_taken_up_again_meters_each_answer_once_in_postgres`,
+`each_stop_of_a_turn_names_its_reason_in_postgres` and
+`each_stop_of_a_turn_before_the_model_is_asked_names_its_reason_in_postgres` in
+`src/agents/tests/attacks.rs`. Rejection and expiry, the hash chain and its seal are
 not built yet, and the platform API still takes tool calls and approvals without a session.
 
 ## Use cases
