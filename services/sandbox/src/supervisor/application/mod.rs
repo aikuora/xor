@@ -17,7 +17,7 @@ pub async fn supervise<I: WorkIndex, W: Workers>(
     let running = ports.workers.running();
     let chosen = to_start(&with_work, &running);
     for project in &chosen {
-        ports.workers.start(project)?;
+        ports.workers.start(project).await?;
     }
     Ok(chosen.len())
 }
@@ -51,10 +51,10 @@ mod tests {
             self.alive.clone()
         }
 
-        fn start(&mut self, project: &str) -> Result<(), PortError> {
+        fn start(&mut self, project: &str) -> impl Future<Output = Result<(), PortError>> + Send {
             self.alive.insert(project.to_owned());
             self.started.push(project.to_owned());
-            Ok(())
+            ready(Ok(()))
         }
     }
 

@@ -1,17 +1,28 @@
 //! Components written by hand in the WebAssembly text format, each with a `run` export that
-//! behaves as one attack on a run's limits or calls: it computes forever, loops on connector calls,
-//! waits on a call that never answers, exhausts memory, or asks for calls `conductor` refuses. The
-//! time limit is a fraction of a second here, so no test waits for the production one.
+//! behaves as one attack on a run's limits, its calls or the runs beside it: it computes forever,
+//! loops on connector calls, waits on a call that never answers, exhausts memory, asks for calls
+//! `conductor` refuses, or looks for what another run left. The time limit is a fraction of a
+//! second here, so no test waits for the production one.
 
 use std::future::{Future, pending, ready};
 use std::sync::{Arc, Mutex};
 
+use tokio::sync::{Barrier, Notify};
+
 use super::super::super::domain::{Answer, Asked, Decision, RUN_MEMORY_MAX_BYTES, Request};
 use super::*;
+use crate::keys::{KEY_BYTES, Key};
+
+mod kept;
 
 const RUN: &str = "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22";
-/// The time limit of every run here, in milliseconds.
+/// The time limit of most runs here, in milliseconds.
 const LIMIT_MILLIS: u64 = 200;
+/// The time limit of a run that computes beside others, long enough that they end well before it
+/// is stopped.
+const BESIDE_LIMIT_MILLIS: u64 = 1_000;
+/// The longest a test waits for a run to reach a point it signals.
+const BOUND: Duration = Duration::from_secs(10);
 
 /// A component of the `project` world whose core `run` function has `body`. The connector's `call`
 /// is imported as `$call`; memory holds `notes.create` at 100 (12 bytes), `{}` at 120 (2 bytes),
@@ -99,19 +110,35 @@ impl CallRoute for Route {
     }
 }
 
-/// `egress`, which remembers the sequence of each call sent, and answers it after letting other
-/// tasks run, or never.
+/// `egress`, which remembers the sequence of each call sent, tells the test of it, and answers it
+/// after letting other tasks run, as `held` says.
 #[derive(Clone, Default)]
 struct Gate {
     sent: Arc<Mutex<Vec<u32>>>,
-    silent: bool,
+    called: Arc<Notify>,
+    held: Held,
+}
+
+/// How long `Gate` holds a call's answer.
+#[derive(Clone, Default)]
+enum Held {
+    #[default]
+    No,
+    Forever,
+    /// Until as many calls as the barrier counts are held together.
+    Together(Arc<Barrier>),
 }
 
 impl Egress for Gate {
     async fn send(&self, request: &Request, _: String) -> Result<Answer, String> {
         self.sent.lock().unwrap().push(request.sequence);
-        if self.silent {
-            pending::<()>().await;
+        self.called.notify_one();
+        match &self.held {
+            Held::No => {}
+            Held::Forever => pending::<()>().await,
+            Held::Together(barrier) => {
+                barrier.wait().await;
+            }
         }
         tokio::task::yield_now().await;
         Ok(Answer {
@@ -121,28 +148,64 @@ impl Egress for Gate {
     }
 }
 
-/// Runs `body` as a tool, through `gate`: what the run gave, and the calls asked of `conductor`.
-async fn run(body: &str, gate: &Gate) -> (Result<ToolRun, PortError>, Vec<(u32, String)>) {
+/// The runtime of a project whose component's core `run` function has `body`, compiled here and
+/// never kept, its runs within `time_millis`.
+fn runtime(body: &str, time_millis: u64) -> ComponentRuntime {
     let limits = RunLimits {
-        time_millis: LIMIT_MILLIS,
+        time_millis,
         memory_bytes: RUN_MEMORY_MAX_BYTES,
     };
-    let runtime = ComponentRuntime::new(PathBuf::from("unused.wasm"), limits).unwrap();
+    let key = Key::read(&[0; KEY_BYTES][..]).unwrap();
+    let kept = Kept::new(PathBuf::from("unused"), key);
+    let runtime = ComponentRuntime::new(PathBuf::from("unused.wasm"), kept, limits).unwrap();
     let compiled = Component::new(&runtime.engine, component(body)).unwrap();
-    *runtime.compiled.lock().unwrap() = Some(compiled);
+    runtime.compiled.set(compiled).unwrap();
+    runtime
+}
+
+/// Runs `tool` in `runtime`, through `route` and `gate`.
+async fn run_tool(
+    runtime: &ComponentRuntime,
+    tool: &str,
+    route: &Route,
+    gate: &Gate,
+) -> Result<ToolRun, PortError> {
     let work = Work {
         run_id: RUN.to_owned(),
-        tool: "curate".to_owned(),
+        tool: tool.to_owned(),
         input: "{}".to_owned(),
     };
-    let route = Route::default();
     let exits = Exits {
         calls: route.clone(),
         egress: gate.clone(),
     };
-    let ran = runtime.run(&work, exits).await;
+    runtime.run(&work, exits).await
+}
+
+/// Runs `body` as a tool, through `gate`: what the run gave, and the calls asked of `conductor`.
+async fn run(body: &str, gate: &Gate) -> (Result<ToolRun, PortError>, Vec<(u32, String)>) {
+    let route = Route::default();
+    let ran = run_tool(&runtime(body, LIMIT_MILLIS), "curate", &route, gate).await;
     let asked = route.asked.lock().unwrap().clone();
     (ran, asked)
+}
+
+/// Starts `tool` in `runtime` as a task of its own, as a project process starts each run.
+fn start(
+    runtime: &Arc<ComponentRuntime>,
+    tool: &str,
+    gate: &Gate,
+) -> tokio::task::JoinHandle<Result<ToolRun, PortError>> {
+    let (runtime, tool, gate) = (Arc::clone(runtime), tool.to_owned(), gate.clone());
+    tokio::spawn(async move { run_tool(&runtime, &tool, &Route::default(), &gate).await })
+}
+
+/// What the tool of the run started as `task` returned, or why the run stopped.
+async fn result(
+    task: tokio::task::JoinHandle<Result<ToolRun, PortError>>,
+) -> Result<Result<String, String>, PortError> {
+    let ran = tokio::time::timeout(BOUND, task).await.unwrap().unwrap();
+    ran.map(|run| run.result)
 }
 
 fn time_limit() -> Result<ToolRun, PortError> {
@@ -200,7 +263,7 @@ async fn a_tool_that_loops_on_connector_calls_is_stopped_at_its_wall_time() {
 #[tokio::test]
 async fn a_tool_waiting_on_a_call_that_never_answers_is_stopped_at_its_wall_time() {
     let gate = Gate {
-        silent: true,
+        held: Held::Forever,
         ..Gate::default()
     };
     let (ran, asked) = run(&format!("{} {ANSWER}", call(130, 10)), &gate).await;
@@ -229,4 +292,68 @@ async fn a_tool_that_traps_fails_with_no_more_than_that() {
         ran,
         Err(PortError("the tool stopped with an error".to_owned()))
     );
+}
+
+/// By the length of the tool's name, its pointer and length being the core function's first two
+/// parameters: `spin` (4) makes one call and then computes forever, `allocate` (8) grows its memory
+/// past the limit, and any other answers.
+fn by_tool() -> String {
+    format!(
+        "(if (i32.eq (local.get 1) (i32.const 4)) (then {} (loop $forever (br $forever)))) \
+         (if (i32.eq (local.get 1) (i32.const 8)) (then \
+           (loop $grow (br_if $grow (i32.ne (memory.grow (i32.const 256)) (i32.const -1)))) \
+           unreachable)) \
+         {ANSWER}",
+        call(130, 10)
+    )
+}
+
+/// Code isolation attack 8, beside other runs: in one project's runtime, on one thread, a run that
+/// computes forever and one that exhausts its memory are each stopped at their own limit, while a
+/// run started beside them answers before the one that computes is stopped.
+#[tokio::test]
+async fn a_run_stopped_at_its_limits_never_stops_or_slows_the_runs_beside_it() {
+    let runtime = Arc::new(runtime(&by_tool(), BESIDE_LIMIT_MILLIS));
+    let gate = Gate::default();
+    let spinning = start(&runtime, "spin", &gate);
+    let computing = tokio::time::timeout(BOUND, gate.called.notified()).await;
+    assert!(computing.is_ok(), "the spinning run never made its call");
+    let allocating = start(&runtime, "allocate", &gate);
+    let answering = start(&runtime, "answer", &gate);
+    assert_eq!(result(answering).await, Ok(Ok("{}".to_owned())));
+    assert!(
+        !spinning.is_finished(),
+        "the run beside it answered only once the spinning one was stopped"
+    );
+    assert_eq!(
+        result(allocating).await,
+        Err(PortError(MEMORY_LIMIT_REACHED.to_owned()))
+    );
+    assert_eq!(
+        result(spinning).await,
+        Err(PortError(TIME_LIMIT_REACHED.to_owned()))
+    );
+}
+
+/// Code isolation attacks 4 and 6, in part, for runs of one project: each run fails if it finds a
+/// mark in its memory, then leaves one and holds its call until the run beside it has left its
+/// own, so both hold their marks at once; a later run starts clean too.
+#[tokio::test]
+async fn no_run_sees_what_a_run_beside_it_or_before_it_left_in_its_memory() {
+    let body = format!(
+        "(if (i32.load8_u (i32.const 300)) (then unreachable)) \
+         (i32.store8 (i32.const 300) (i32.const 1)) {} {ANSWER}",
+        call(130, 10)
+    );
+    let runtime = Arc::new(runtime(&body, LIMIT_MILLIS));
+    let gate = Gate {
+        held: Held::Together(Arc::new(Barrier::new(2))),
+        ..Gate::default()
+    };
+    let first = start(&runtime, "curate", &gate);
+    let second = start(&runtime, "curate", &gate);
+    assert_eq!(result(first).await, Ok(Ok("{}".to_owned())));
+    assert_eq!(result(second).await, Ok(Ok("{}".to_owned())));
+    let later = start(&runtime, "curate", &Gate::default());
+    assert_eq!(result(later).await, Ok(Ok("{}".to_owned())));
 }

@@ -6,8 +6,9 @@
 // with the calls recorded in the order both happened, since every list is the same request.
 // Together they span the model step's outcome to the call reaching the external system, the
 // tool's own code up to its call included, which the platform does not add, so the sum is an upper
-// bound of what it adds. Run on demand with XOR_E2E_MEASURE=1, twice in a row: the first time
-// `sandbox` may start the project's process and load its tools, as after 30 seconds without work.
+// bound of what it adds. Run on demand with XOR_E2E_MEASURE=1, twice in a row: the first time once
+// `sandbox`'s process of the project idled out, so it starts again and loads the project's kept
+// compiled component, and the second at once after.
 import { expect } from "vite-plus/test";
 
 import { AGENT } from "./agents.ts";
@@ -50,8 +51,9 @@ export interface Latency {
   toRecorded: Spread;
   /** From the call recorded to the notes API receiving it: opening the key and sending. */
   toSent: Spread;
-  /** Of the run made to its call recorded, `sandbox`'s own start of the tool: compiling it or
-   * taking it from its cache, and instantiating it. */
+  /** Of the run made to its call recorded, `sandbox`'s own start of the tool: loading it from
+   * its kept compiled component or compiling it, or taking it from its cache, and instantiating
+   * it. */
   startup: Spread;
 }
 

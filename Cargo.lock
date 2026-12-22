@@ -3684,10 +3684,12 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "config",
+ "hmac 0.13.0",
  "link",
  "protocol",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "utoipa",

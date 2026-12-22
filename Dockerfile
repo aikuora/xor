@@ -71,14 +71,17 @@ RUN pnpm install --frozen-lockfile --prod --filter compiler
 COPY services/sandbox/compiler/compile.mjs services/sandbox/compiler/
 
 # The user has a home only for the Wasmtime cache of ComponentizeJS's own engine, which the code it
-# compiles cannot reach.
+# compiles cannot reach, and a folder for the projects' kept compiled components, which lives as
+# long as the container, since the key that tags them is drawn anew at each start.
 FROM node:26.15.0-trixie-slim AS sandbox
-RUN useradd --system --uid 10001 --create-home xor
+RUN useradd --system --uid 10001 --create-home xor \
+    && install --directory --owner xor --mode 0700 /var/lib/xor/compiled
 COPY --from=compiler /src /opt/xor
 COPY contracts/external/tool.wit /opt/xor/tool.wit
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
 ENV XOR_SANDBOX_NODE=/usr/local/bin/node \
     XOR_SANDBOX_COMPILER=/opt/xor/services/sandbox/compiler/compile.mjs \
-    XOR_SANDBOX_WIT=/opt/xor/tool.wit
+    XOR_SANDBOX_WIT=/opt/xor/tool.wit \
+    XOR_SANDBOX_COMPILED=/var/lib/xor/compiled
 USER xor
 ENTRYPOINT ["sandbox"]

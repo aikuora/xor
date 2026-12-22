@@ -8,16 +8,20 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+hmac.workspace = true
 link.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 config.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "process", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "process", "sync", "time"] }
 wasmtime.workspace = true
 protocol.workspace = true
 
 [dev-dependencies]
+# The tests hold runs at a barrier or a semaphore to see them in flight at once.
+tokio = { workspace = true, features = ["sync"] }
 utoipa.workspace = true
 # The build's tests write their attacking components in the WebAssembly text format.
 wasmtime = { workspace = true, features = ["wat"] }

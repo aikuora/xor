@@ -1,19 +1,23 @@
-//! A project's tools as one WebAssembly component in Wasmtime: compiled once and cached, each run
-//! in a fresh store with no WASI, so a tool reaches no clock, randomness, file, network or
-//! environment, only the calls `conductor` lets its run make. Each run is cut at its limits: its
-//! wall time by a timeout around the whole run, connector calls included, beside an epoch deadline
-//! that stops code that never yields, and its memory by the store's limiter.
+//! A project's tools as one WebAssembly component in Wasmtime: loaded once per process, from the
+//! project's kept compiled component or compiled and kept, and cached; each run in a fresh store
+//! and instance of its own with no WASI, so a tool reaches no clock, randomness,
+//! file, network, environment or other run, only the calls `conductor` lets its run make. Runs go
+//! at once, each cut at its own limits: its wall time by a timeout around the whole run, connector
+//! calls included, beside an epoch deadline that stops code that never yields, and its memory by
+//! its store's limiter. A run that computes yields at each tick of the epoch, so it never holds a
+//! thread the runs beside it need.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tokio::sync::OnceCell;
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store, Trap, UpdateDeadline};
 
 use super::super::domain::{MEMORY_LIMIT_REACHED, RunLimits, TIME_LIMIT_REACHED, ToolRun, Work};
 use super::super::ports::{CallRoute, Egress, Exits, PortError, ToolRuntime};
 use super::host::{Project, RunHost};
+use super::kept::Kept;
 use super::limits::Bounded;
 
 /// How often the engine's epoch advances, which is how finely the clock cuts a run that computes.
@@ -22,14 +26,15 @@ const TICK: Duration = Duration::from_millis(10);
 pub struct ComponentRuntime {
     engine: Engine,
     file: PathBuf,
+    kept: Kept,
     limits: RunLimits,
-    compiled: Mutex<Option<Component>>,
+    compiled: OnceCell<Component>,
 }
 
 impl ComponentRuntime {
-    /// The runtime of the project whose component is `file`, each run within `limits`. A thread
-    /// advances the engine's epoch until the engine is gone.
-    pub fn new(file: PathBuf, limits: RunLimits) -> Result<Self, wasmtime::Error> {
+    /// The runtime of the project whose component is `file`, compiled once and kept in `kept`,
+    /// each run within `limits`. A thread advances the engine's epoch until the engine is gone.
+    pub fn new(file: PathBuf, kept: Kept, limits: RunLimits) -> Result<Self, wasmtime::Error> {
         let mut config = Config::new();
         config.epoch_interruption(true);
         let engine = Engine::new(&config)?;
@@ -44,24 +49,30 @@ impl ComponentRuntime {
         Ok(Self {
             engine,
             file,
+            kept,
             limits,
-            compiled: Mutex::new(None),
+            compiled: OnceCell::new(),
         })
     }
 
-    /// The project's component, compiled on its first run and taken from the cache after.
-    fn component(&self) -> Result<Component, PortError> {
-        let mut compiled = self
-            .compiled
-            .lock()
-            .map_err(|_| PortError("poisoned".to_owned()))?;
-        if let Some(component) = compiled.as_ref() {
-            return Ok(component.clone());
-        }
-        let component = Component::from_file(&self.engine, &self.file)
-            .map_err(|_| PortError("the project's tools could not be loaded".to_owned()))?;
-        *compiled = Some(component.clone());
-        Ok(component)
+    /// The project's component, loaded on its first run, from its kept file or compiled, on a
+    /// blocking thread while the runs beside it wait without holding theirs; taken from the cache
+    /// after.
+    async fn component(&self) -> Result<Component, PortError> {
+        let (engine, file, kept) = (self.engine.clone(), self.file.clone(), self.kept.clone());
+        let load = || async move {
+            let loaded = tokio::task::spawn_blocking(move || {
+                let bytes = std::fs::read(&file)?;
+                kept.load(&engine, &bytes)
+            });
+            match loaded.await {
+                Ok(Ok(component)) => Ok(component),
+                _ => Err(PortError(
+                    "the project's tools could not be loaded".to_owned(),
+                )),
+            }
+        };
+        self.compiled.get_or_try_init(load).await.cloned()
     }
 
     fn time_limit(&self) -> Duration {
@@ -83,11 +94,12 @@ impl ComponentRuntime {
         let mut store = Store::new(&self.engine, host);
         store.limiter(|host| &mut host.limits);
         let deadline = Instant::now() + self.time_limit();
-        // Checked at each tick of the epoch, until the clock passes the deadline.
+        // Checked at each tick of the epoch, until the clock passes the deadline; each tick yields
+        // to tokio's scheduler, which a future that wakes itself would not reach.
         store.set_epoch_deadline(1);
         store.epoch_deadline_callback(move |_| {
             Ok(if Instant::now() < deadline {
-                UpdateDeadline::Continue(1)
+                UpdateDeadline::YieldCustom(1, Box::pin(tokio::task::yield_now()))
             } else {
                 UpdateDeadline::Interrupt
             })
@@ -103,7 +115,7 @@ impl ToolRuntime for ComponentRuntime {
         exits: Exits<C, E>,
     ) -> Result<ToolRun, PortError> {
         let asked = Instant::now();
-        let component = self.component()?;
+        let component = self.component().await?;
         let mut linker = Linker::new(&self.engine);
         Project::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host)
             .map_err(|_| PortError("the project's tools could not be linked".to_owned()))?;

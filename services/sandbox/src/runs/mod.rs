@@ -1,6 +1,7 @@
-//! Runs: a run handed out by `conductor`, its tool run in a fresh component instance within its
-//! time and memory limits, each call it makes asked of `conductor` before it leaves, and its result
-//! reported back. Its public interface is what this file re-exports.
+//! Runs: the runs `conductor` hands out, as many at once as the process's bounds admit, each tool
+//! run in a fresh instance of its own of the project's component, kept compiled under the project's
+//! key, within its time and memory limits, each call it makes asked of `conductor` before it
+//! leaves, and each result reported as it ends. Its public interface is what this file re-exports.
 
 mod adapters;
 mod application;
@@ -10,6 +11,7 @@ mod ports;
 pub use adapters::component::ComponentRuntime;
 pub use adapters::conductor::{ConductorCalls, ConductorWork};
 pub use adapters::egress::EgressGate;
-pub use application::{Ports, run_work};
-pub use domain::RUN_LIMITS;
+pub use adapters::kept::Kept;
+pub use application::{Ports, Running};
+pub use domain::{NoRunFits, Parallelism, RUN_LIMITS};
 pub use ports::Exits;

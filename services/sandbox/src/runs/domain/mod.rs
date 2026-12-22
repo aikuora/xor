@@ -1,5 +1,8 @@
 //! A run's work, its limits, each call it asks to make, and how it ended.
 
+mod admission;
+
+pub use admission::{Admission, NoRunFits, Parallelism};
 /// The request for one of the run's calls, as `conductor` issued it; it travels unchanged.
 pub use protocol::Request;
 use serde_json::{Map, Value};

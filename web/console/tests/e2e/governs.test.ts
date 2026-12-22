@@ -47,6 +47,9 @@ const MODEL_CALL_TIME = "45s";
 const PROVIDER = "anthropic";
 /** How long a page may take to reach a state, a round trip through Dex included. */
 const STEP_MS = 30_000;
+/** How long `sandbox`'s process of the project may take to exit once its work ends: past its 30
+ * seconds idle with a poll to spare. */
+const IDLED_WITHIN = 90_000;
 const EXAMPLE = join(ROOT, "examples", "notes", "xor");
 const SCRATCH = join(ROOT, "target", "e2e", "console");
 /** An ID token or an access token, as Dex signs them: a JSON Web Token. */
@@ -566,11 +569,14 @@ describe("console", () => {
     "measures the time the platform adds per tool call, 50 at once",
     async () => {
       if (failed !== undefined) throw new Error(`an earlier step failed: ${failed}`);
-      // The first 50 may meet the project's tools not yet loaded in `sandbox`; the next 50 follow
-      // at once, as a project in use meets them.
-      const first = await measured(agentSide().agents);
-      const again = await measured(agentSide().agents);
-      const latency = JSON.stringify({ first, again });
+      // The first 50 meet `sandbox` starting the project's process again after it idled out, so
+      // it loads the project's kept compiled component; the next 50 follow at once, as a project
+      // in use meets them.
+      const { agents: run } = agentSide();
+      await run.stack.idled(run.api.project, IDLED_WITHIN);
+      const cold = await measured(run);
+      const warm = await measured(run);
+      const latency = JSON.stringify({ cold, warm });
       await writeFile(join(SCRATCH, "latency.json"), `${latency}\n`);
       console.log(latency);
     },
