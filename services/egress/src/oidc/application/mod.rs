@@ -1,7 +1,8 @@
-//! Answering `conductor` about a trusted provider, and exchanging a code with it: each provider is
-//! reached only at its configured base URL, and its key set there or at its configured origin,
-//! believed only once its discovery document passes the checks, and asked again only as the
-//! cache's rules say. A provider believed only for its key set exchanges no code.
+//! Answering `conductor` about a trusted provider, and exchanging a code with it, with the client
+//! assertion `conductor` signed or the project's client secret: each provider is reached only at
+//! its configured base URL, and its key set there or at its configured origin, believed only once
+//! its discovery document passes the checks, and asked again only as the cache's rules say. A
+//! provider believed only for its key set exchanges no code.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +11,8 @@ use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
 use super::domain::{
-    Cache, DiscoveryError, Exchange, Grant, Known, Provider, Providers, Step, check, token,
+    Cache, ClientSecret, DiscoveryError, Exchange, Grant, Known, Provider, Providers, Step, check,
+    token,
 };
 use super::ports::{Clock, PortError, ProviderSites, SecretStore};
 
@@ -83,8 +85,9 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
         self.known(self.entry(issuer)?, kid).await
     }
 
-    /// The provider's token response to `exchange`'s code, posted with the project's client secret
-    /// from `vault`, once its request checks, at `now`, as one `conductor` signed for it.
+    /// The provider's token response to `exchange`'s code, once its request checks, at `now`, as
+    /// one `conductor` signed for it: posted with the client assertion `conductor` signed, when it
+    /// gave one, or else with the project's client secret from `vault`.
     ///
     /// # Errors
     ///
@@ -103,16 +106,12 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
         let entry = self.entry(&exchange.issuer)?;
         let known = self.known(entry, None).await?;
         let sign_in = known.endpoints.sign_in.ok_or(OidcError::KeysOnly)?;
-        let secret = self
-            .ports
-            .secrets
-            .client_secret(&exchange.request)
-            .await
-            .map_err(|error| match error {
-                PortError::Refused => OidcError::NoSecret,
-                PortError::Unavailable => OidcError::Unavailable,
-            })?;
-        let grant = Grant::new(exchange, &secret, sign_in.auth);
+        let (grant, secret) = if let Some(assertion) = &exchange.client_assertion {
+            (Grant::asserted(exchange, assertion), None)
+        } else {
+            let secret = self.secret(&exchange.request).await?;
+            (Grant::new(exchange, &secret, sign_in.auth), Some(secret))
+        };
         let response = self
             .ports
             .sites
@@ -122,7 +121,22 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
                 PortError::Refused => OidcError::Refused,
                 PortError::Unavailable => OidcError::Unavailable,
             })?;
-        token(response, &secret).ok_or(OidcError::Unavailable)
+        match secret {
+            Some(secret) => token(response, &secret).ok_or(OidcError::Unavailable),
+            None => Ok(response),
+        }
+    }
+
+    /// The project's client secret for the provider `request` names, from `vault`.
+    async fn secret(&self, request: &str) -> Result<ClientSecret, OidcError> {
+        self.ports
+            .secrets
+            .client_secret(request)
+            .await
+            .map_err(|error| match error {
+                PortError::Refused => OidcError::NoSecret,
+                PortError::Unavailable => OidcError::Unavailable,
+            })
     }
 
     fn entry(&self, issuer: &str) -> Result<&Entry, OidcError> {

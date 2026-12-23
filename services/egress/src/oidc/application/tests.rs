@@ -29,6 +29,9 @@ impl Clock for FakeClock {
     }
 }
 
+/// A grant's form fields, with whether it came with a Basic pair.
+type Posted = (Vec<(&'static str, String)>, bool);
+
 /// A provider that counts what it is asked, names `issuer` in its document, and answers the token
 /// endpoint with `token`.
 struct FakeSites {
@@ -36,6 +39,8 @@ struct FakeSites {
     token: Result<Value, PortError>,
     discoveries: AtomicUsize,
     fetches: AtomicUsize,
+    /// Each grant posted.
+    posted: std::sync::Mutex<Vec<Posted>>,
 }
 
 impl FakeSites {
@@ -45,6 +50,7 @@ impl FakeSites {
             token,
             discoveries: AtomicUsize::new(0),
             fetches: AtomicUsize::new(0),
+            posted: std::sync::Mutex::default(),
         }
     }
 }
@@ -81,7 +87,8 @@ impl ProviderSites for FakeSites {
         grant: &Grant,
     ) -> impl Future<Output = Result<Map<String, Value>, PortError>> + Send {
         assert_eq!(path, "/token");
-        assert!(grant.basic.is_some());
+        let posted = (grant.fields.clone(), grant.basic.is_some());
+        self.posted.lock().unwrap().push(posted);
         ready(self.token.clone().map(|response| match response {
             Value::Object(response) => response,
             _ => unreachable!(),
@@ -129,6 +136,7 @@ fn exchange(issuer: &str) -> Exchange {
         verifier: "v".repeat(43),
         redirect_uri: "https://xor.example/callback".to_owned(),
         request: oidc_request("0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", issuer),
+        client_assertion: None,
     }
 }
 
@@ -207,6 +215,32 @@ async fn a_code_is_exchanged_for_the_providers_token_response() {
         .await
         .unwrap();
     assert_eq!(Value::Object(answered), response);
+    let posted = oidc.ports.sites.posted.lock().unwrap().clone();
+    assert!(posted.iter().all(|(_, basic)| *basic));
+}
+
+/// A client assertion is sent in place of the client secret, which `vault` is never asked for,
+/// and the provider's answer is given as it is.
+#[tokio::test]
+async fn a_code_with_a_client_assertion_is_exchanged_without_asking_vault() {
+    let response = json!({"id_token": "t", "token_type": "Bearer"});
+    let oidc = oidc(
+        answering(Ok(response.clone())),
+        FakeVault(None),
+        FakeClock::default(),
+    );
+    let asked = Exchange {
+        client_assertion: Some("the.assertion.jwt".to_owned()),
+        ..exchange(ISSUER)
+    };
+    let answered = oidc.exchange(&asked, protocol::unix_now()).await.unwrap();
+    assert_eq!(Value::Object(answered), response);
+    let posted = oidc.ports.sites.posted.lock().unwrap().clone();
+    let [(fields, false)] = posted.as_slice() else {
+        panic!("one grant without a Basic pair, not {}", posted.len());
+    };
+    let named = |name: &str| fields.iter().any(|(field, _)| *field == name);
+    assert!(named("client_assertion") && !named("client_secret"));
 }
 
 /// Signed requests: an exchange whose request is not one `conductor` signed for a code exchange,

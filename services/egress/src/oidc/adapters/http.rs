@@ -81,8 +81,9 @@ fn within(text: &str, most: usize) -> bool {
     (1..=most).contains(&text.chars().count())
 }
 
-/// A trusted provider's key set, and its authorization endpoint when a project admin may sign in
-/// through it, read at its configured base URL, or its key set at its configured origin.
+/// A trusted provider's key set, and its authorization and token endpoints when a project admin
+/// may sign in through it, read at its configured base URL, or its key set at its configured
+/// origin.
 #[utoipa::path(
     post,
     path = "/v1/oidc/provider",
@@ -90,7 +91,7 @@ fn within(text: &str, most: usize) -> bool {
     request_body = OidcProviderRequest,
     security(("conductor" = [])),
     responses(
-        (status = 200, description = "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.", body = OidcProvider),
+        (status = 200, description = "The provider's key set, and its authorization and token endpoints for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.", body = OidcProvider),
         (status = 400, description = "Not one request of the contract.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
@@ -116,7 +117,12 @@ async fn provider_handler(
     }
     match oidc.provider(&asked.issuer, asked.kid.as_deref()).await {
         Ok(known) => Json(OidcProvider {
-            authorization_endpoint: known.endpoints.sign_in.map(|sign_in| sign_in.authorization),
+            authorization_endpoint: (known.endpoints.sign_in.as_ref())
+                .map(|sign_in| sign_in.authorization.clone()),
+            token_endpoint: known
+                .endpoints
+                .sign_in
+                .map(|sign_in| sign_in.token_endpoint),
             key_set: known.keys.into_document(),
         })
         .into_response(),
@@ -124,8 +130,9 @@ async fn provider_handler(
     }
 }
 
-/// Exchanges an authorization code at the provider's token endpoint, with the project's client
-/// secret from `vault`, and answers the provider's token response.
+/// Exchanges an authorization code at the provider's token endpoint, with the client assertion
+/// `conductor` signed when it gives one, or else with the project's client secret from `vault`, and
+/// answers the provider's token response.
 #[utoipa::path(
     post,
     path = "/v1/oidc/token",
@@ -133,7 +140,7 @@ async fn provider_handler(
     request_body = OidcTokenRequest,
     security(("conductor" = [])),
     responses(
-        (status = 200, description = "The provider's token response.", body = OidcToken),
+        (status = 200, description = "The provider's token response. With a client assertion, the grant carries `client_id`, `client_assertion_type` and the assertion, no client secret and no `Authorization`, and nothing is asked of vault.", body = OidcToken),
         (status = 400, description = "Not one request of the contract.", body = Error),
         (status = 403, description = "The key of another of egress's pairs, never conductor's to egress; or a request that is not one conductor signed for this code exchange, with a key egress knows, within its time, naming its project and issuer. Nothing is asked of vault or the provider.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
@@ -160,6 +167,7 @@ async fn token_handler(
         verifier: asked.verifier,
         redirect_uri: asked.redirect_uri,
         request: asked.request,
+        client_assertion: asked.client_assertion,
     };
     if !exchange.is_valid() {
         return invalid();

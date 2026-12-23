@@ -93,6 +93,7 @@ impl Providers for EgressApi {
             verifier: exchange.verifier.to_owned(),
             redirect_uri: exchange.redirect_uri.to_owned(),
             request,
+            client_assertion: None,
         };
         let answer = self
             .client

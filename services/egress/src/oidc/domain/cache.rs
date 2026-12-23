@@ -135,6 +135,7 @@ mod tests {
                 sign_in: Some(SignIn {
                     authorization: "https://accounts.example/authorize".to_owned(),
                     token: "/token".to_owned(),
+                    token_endpoint: "https://accounts.example/token".to_owned(),
                     auth: ClientAuth::Basic,
                 }),
                 keys: "/keys".to_owned(),

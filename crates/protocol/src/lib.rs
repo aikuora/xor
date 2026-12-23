@@ -39,8 +39,9 @@ pub use models::{
     ModelCallOutcome, ModelCallRecord, ModelFailure, OUTCOME_MAX_BYTES, Outcome, Usage,
 };
 pub use oidc::{
-    CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
-    OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS, VERIFIER_MIN_CHARS,
+    CLIENT_ASSERTION_MAX_CHARS, CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider,
+    OidcProviderRequest, OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS,
+    VERIFIER_MIN_CHARS,
 };
 pub use requests::{
     CallClaims, ModelClaims, OidcClaims, REQUEST_ALGORITHM, REQUEST_LEEWAY_SECONDS,
@@ -345,6 +346,7 @@ mod tests {
             ("code", CODE_MAX_CHARS),
             ("verifier", VERIFIER_MAX_CHARS),
             ("redirect_uri", REDIRECT_URI_MAX_CHARS),
+            ("client_assertion", CLIENT_ASSERTION_MAX_CHARS),
         ] {
             assert_eq!(limit(OidcTokenRequest::schema(), field), as_u64(chars));
         }

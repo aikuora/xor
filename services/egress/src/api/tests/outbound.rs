@@ -334,6 +334,7 @@ async fn a_provider_is_answered_as_declared_from_its_configured_base() {
     assert_eq!(answer.status, 200);
     let provider: Value = answer.json().unwrap();
     assert_eq!(provider["authorization_endpoint"], format!("{ISSUER}/auth"));
+    assert_eq!(provider["token_endpoint"], format!("{ISSUER}/token"));
     assert_eq!(provider["key_set"]["keys"][0]["kid"], "one");
     assert_eq!(
         paths(&fake),
@@ -445,6 +446,37 @@ async fn a_code_is_exchanged_with_the_secret_in_the_form_when_basic_is_not_liste
     let fields = form(&posted.body);
     assert_eq!(fields["client_id"], CLIENT);
     assert_eq!(fields["client_secret"], SECRET);
+}
+
+/// A client assertion goes in the form in place of the client secret, with no `Authorization`,
+/// and `vault`, which nothing reaches here, is never asked.
+#[tokio::test]
+async fn a_code_is_exchanged_with_a_client_assertion_as_declared_without_vault() {
+    let (base, fake) = provider(document(ISSUER), ok()).await;
+    let egress = egress(&[(ISSUER, &base)], NOWHERE, &FakeClock::default()).await;
+    let mut asked = exchange(NO_SECRET);
+    asked["client_assertion"] = "the.client.assertion".into();
+    let answer = egress.call(&TOKEN, &[], Some(&asked)).await.unwrap();
+    assert_eq!(answer.status, 200);
+    assert_eq!(
+        answer.json::<Value>().unwrap()["response"],
+        token_response()
+    );
+    let posted = fake.seen().pop().unwrap();
+    assert_eq!(posted.path, "/dex/token");
+    assert_eq!(posted.authorization, None);
+    let fields = form(&posted.body);
+    assert_eq!(fields["client_id"], CLIENT);
+    assert_eq!(
+        fields["client_assertion_type"],
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+    );
+    assert_eq!(fields["client_assertion"], "the.client.assertion");
+    assert_eq!(fields["code_verifier"], asked["verifier"]);
+    assert!(!fields.contains_key("client_secret"));
+    asked["client_assertion"] = "a".repeat(4097).into();
+    let long = egress.call(&TOKEN, &[], Some(&asked)).await.unwrap();
+    assert_eq!(long.status, 400);
 }
 
 #[tokio::test]

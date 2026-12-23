@@ -58,6 +58,9 @@ pub struct SignIn {
     pub authorization: String,
     /// The token endpoint's path below the configured base URL.
     pub token: String,
+    /// The token endpoint as the document names it, at the issuer's origin, which a client
+    /// assertion names as its audience.
+    pub token_endpoint: String,
     pub auth: ClientAuth,
 }
 
@@ -123,6 +126,7 @@ fn signed_in<'a>(
         sign_in: Some(SignIn {
             authorization: authorization.text.clone(),
             token: provider.path_of(token),
+            token_endpoint: token.text.clone(),
             auth: ClientAuth::chosen(discovery.token_endpoint_auth_methods_supported.as_deref()),
         }),
         keys: provider.path_of(keys),
@@ -167,6 +171,7 @@ mod tests {
                 sign_in: Some(SignIn {
                     authorization: "https://accounts.example:443/tenant/authorize".to_owned(),
                     token: "/tenant/token".to_owned(),
+                    token_endpoint: "https://accounts.example:443/tenant/token".to_owned(),
                     auth: ClientAuth::Basic,
                 }),
                 keys: "/tenant/keys".to_owned(),
