@@ -8,6 +8,7 @@ use serde_json::json;
 use super::super::adapters::addresses::{Reach, address, providers};
 use super::super::domain::{ClientSecret, Discovery, KeySet, Moment};
 use super::*;
+use crate::testing::{checkers, oidc_request};
 
 const ISSUER: &str = "https://accounts.example";
 const SECRET: &str = "the-client-secret";
@@ -95,7 +96,6 @@ impl SecretStore for FakeVault {
     fn client_secret(
         &self,
         _: &str,
-        _: &str,
     ) -> impl Future<Output = Result<ClientSecret, PortError>> + Send {
         ready(
             self.0
@@ -112,6 +112,7 @@ fn oidc(
 ) -> Oidc<FakeSites, FakeVault, FakeClock> {
     let bases = BTreeMap::from([(ISSUER.to_owned(), Reach::Base("http://idp:5556".to_owned()))]);
     let ports = Ports {
+        requests: checkers(),
         sites,
         secrets: vault,
         clock,
@@ -127,6 +128,7 @@ fn exchange(issuer: &str) -> Exchange {
         code: "the-code".to_owned(),
         verifier: "v".repeat(43),
         redirect_uri: "https://xor.example/callback".to_owned(),
+        request: oidc_request("0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01", issuer),
     }
 }
 
@@ -185,7 +187,9 @@ async fn an_issuer_not_configured_is_refused() {
         OidcError::NotConfigured
     );
     assert_eq!(
-        oidc.exchange(&exchange(other)).await.unwrap_err(),
+        oidc.exchange(&exchange(other), protocol::unix_now())
+            .await
+            .unwrap_err(),
         OidcError::NotConfigured
     );
 }
@@ -198,8 +202,44 @@ async fn a_code_is_exchanged_for_the_providers_token_response() {
         FakeVault(Some(SECRET)),
         FakeClock::default(),
     );
-    let answered = oidc.exchange(&exchange(ISSUER)).await.unwrap();
+    let answered = oidc
+        .exchange(&exchange(ISSUER), protocol::unix_now())
+        .await
+        .unwrap();
     assert_eq!(Value::Object(answered), response);
+}
+
+/// Signed requests: an exchange whose request is not one `conductor` signed for a code exchange,
+/// within its time, or names another project or issuer, asks neither `vault` nor the provider.
+#[tokio::test]
+async fn an_exchange_its_signed_request_does_not_name_asks_nothing() {
+    let oidc = oidc(
+        answering(Ok(json!({"id_token": "t"}))),
+        FakeVault(Some(SECRET)),
+        FakeClock::default(),
+    );
+    let mut refused = Vec::new();
+    for request in [
+        oidc_request("6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55", ISSUER),
+        oidc_request(
+            "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "https://other.example",
+        ),
+        protocol::SIGNED_REQUEST_EXAMPLE.to_owned(),
+        String::new(),
+    ] {
+        let mut asked = exchange(ISSUER);
+        asked.request = request;
+        refused.push((asked, protocol::unix_now()));
+    }
+    refused.push((exchange(ISSUER), protocol::unix_now() + 151));
+    for (asked, now) in refused {
+        assert_eq!(
+            oidc.exchange(&asked, now).await.unwrap_err(),
+            OidcError::NotSigned
+        );
+    }
+    assert_eq!(oidc.ports.sites.discoveries.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -224,6 +264,11 @@ async fn each_failure_of_an_exchange_is_its_own_error() {
         ),
     ] {
         let oidc = oidc(sites, vault, FakeClock::default());
-        assert_eq!(oidc.exchange(&exchange(ISSUER)).await.unwrap_err(), error);
+        assert_eq!(
+            oidc.exchange(&exchange(ISSUER), protocol::unix_now())
+                .await
+                .unwrap_err(),
+            error
+        );
     }
 }

@@ -22,6 +22,7 @@ use tokio::net::TcpListener;
 use super::{RECORD_KEY, SEND_CALL, VAULT_KEY, local};
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
+use crate::testing::signed_call;
 
 /// The notes connector's credential, with characters every encoding writes differently.
 const KEY: &str = "s3cr3t/key+with space&more="; // betterleaks:allow -- this test's made-up key
@@ -52,17 +53,23 @@ struct Seen {
 type Shared = Arc<Mutex<Seen>>;
 
 impl Seen {
-    /// Whether nothing was recorded, opened or received.
+    /// Whether no credential was opened and nothing was received.
     fn untouched(&self) -> bool {
-        self.recorded.is_empty() && self.opened.is_empty() && self.received.is_empty()
+        self.opened.is_empty() && self.received.is_empty()
     }
 }
 
-/// `conductor` records every call and takes every outcome; `vault` gives `KEY` to egress's key.
+/// `conductor` records every call as the approved one, `APPROVED` to the notes API's `/notes`,
+/// whatever its body, so only egress's own check stands between a body and the notes API, and
+/// takes every outcome; `vault` gives `KEY` to egress's key.
 fn platform(seen: &Shared) -> Router {
     let record = |State(seen): State<Shared>, Json(call): Json<Value>| async move {
         seen.lock().unwrap().recorded.push(call);
-        (StatusCode::CREATED, Json(json!({"entry_id": 7})))
+        let recorded = json!({"method": "POST", "path": "/notes", "facts": APPROVED});
+        (
+            StatusCode::CREATED,
+            Json(json!({"entry_id": 7, "call": recorded})),
+        )
     };
     let outcome = |State(seen): State<Shared>,
                    Path(entry): Path<i64>,
@@ -145,6 +152,7 @@ async fn egress() -> (EgressPorts, Shared, String) {
     let notes = serve(notes(&seen)).await;
     let connectors = BTreeMap::from([("notes".to_owned(), notes.clone())]);
     let ports = Ports {
+        requests: crate::testing::checkers(),
         recorder: ConductorRecorder::new(local(&platform).with_key(RECORD_KEY)),
         credentials: VaultCredentials::new(local(&platform), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
@@ -152,9 +160,8 @@ async fn egress() -> (EgressPorts, Shared, String) {
     (ports, seen, notes)
 }
 
-/// The call of a tool whose body is `body`, its request naming `APPROVED` as its facts with the
-/// endpoint's declaration of `count` and `text` in the body.
-fn call(body: &str) -> Value {
+/// The call of a tool whose body is `body`, its request written as its claims.
+fn named_call(body: &str) -> Value {
     json!({
         "request": {
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
@@ -164,16 +171,19 @@ fn call(body: &str) -> Value {
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
-            "path": "/notes",
-            "declaration": {"body": ["count", "text"]},
-            "facts": APPROVED
+            "path": "/notes"
         },
         "body": body
     })
 }
 
-/// Sends each of `calls` to egress, and checks it is refused with nothing recorded, no credential
-/// opened and nothing received by the notes API.
+/// The call of a tool whose body is `body`, with the request `conductor` signed for it.
+fn call(body: &str) -> Value {
+    signed_call(&named_call(body))
+}
+
+/// Sends each of `calls` to egress, and checks it is refused with no credential opened and nothing
+/// received by the notes API.
 async fn each_sends_nothing(calls: impl IntoIterator<Item = Value>) {
     let (ports, seen, _) = egress().await;
     let served = Served::start(call_api(ports)).await.unwrap();
@@ -186,7 +196,7 @@ async fn each_sends_nothing(calls: impl IntoIterator<Item = Value>) {
 }
 
 /// External calls attack 1, on egress's side: a fact other than the approved one, or the approved
-/// one written another way, sends nothing.
+/// one written another way, sends nothing, even once `conductor` recorded the approved one.
 #[tokio::test]
 async fn a_fact_other_than_the_approved_one_or_written_another_way_sends_nothing() {
     let bodies = [
@@ -211,13 +221,9 @@ async fn the_approved_fact_beside_another_value_elsewhere_sends_nothing() {
         r#"{"count":180,"text":"hello","te.xt":"other"}"#,
         r#"{"count":180,"text":"hello","text[]":"other"}"#,
         r#"{"count":180,"text":"hello","note":{"text":"other"}}"#,
+        r#"{"Text":"other","count":180,"text":"hello"}"#,
     ];
-    let mut undeclared = call(r#"{"Text":"other","count":180,"text":"hello"}"#);
-    undeclared["request"]
-        .as_object_mut()
-        .unwrap()
-        .remove("declaration");
-    each_sends_nothing(bodies.map(call).into_iter().chain([undeclared])).await;
+    each_sends_nothing(bodies.map(call)).await;
 }
 
 /// External calls attack 5, on egress's side: a header the tool tries to set is a field of its
@@ -295,7 +301,10 @@ async fn the_headers_egress_controls_are_written_by_egress_whatever_its_caller_s
         assert!(!received.headers.contains_key(name), "{name}");
     }
     assert_eq!(seen.recorded.len(), 1);
-    assert_eq!(seen.recorded[0]["body"], APPROVED);
+    assert_eq!(
+        seen.recorded[0]["body"],
+        r#"{ "text": "hello", "count": 180 }"#
+    );
 }
 
 /// Credentials attack 11, in part, for egress's answer: the credential the notes API echoes back,

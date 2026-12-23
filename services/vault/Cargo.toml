@@ -15,7 +15,7 @@ hpke.workspace = true
 # The named adapter of the key service: OpenBao is reached only at the base URL the operator
 # configures, over TLS trusting only the installation's authority; and vault's own TLS listener.
 link = { workspace = true, features = ["tls", "serve"] }
-protocol.workspace = true
+protocol = { workspace = true, features = ["signing"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +26,7 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 
 [dev-dependencies]
+protocol = { workspace = true, features = ["testing"] }
 schema = { path = "../../tools/schema" }
 testcontainers.workspace = true
 

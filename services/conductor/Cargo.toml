@@ -30,7 +30,7 @@ sha2.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sqlx = { workspace = true, features = ["macros"] }
 thiserror.workspace = true
-protocol.workspace = true
+protocol = { workspace = true, features = ["signing"] }
 tokio = { workspace = true, features = ["net", "sync", "time"] }
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -39,6 +39,7 @@ utoipa-axum.workspace = true
 # The tests' OIDC provider makes its RSA key at each run, so no private key is committed; it is
 # the version `openidconnect` signs and verifies with.
 rsa = { version = "0.9.10", features = ["getrandom"] }
+protocol = { workspace = true, features = ["testing"] }
 schema = { path = "../../tools/schema" }
 testcontainers.workspace = true
 # Sends a request to conductor's router with the headers a browser sends, cookies among them.

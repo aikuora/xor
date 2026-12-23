@@ -1,24 +1,17 @@
 //! The wire types of the credential contract: a project's public key, which `conductor` reads to
-//! hand to whoever seals, what `egress` asks `vault` for, naming the purpose, and the credential
+//! hand to whoever seals, what `egress` asks `vault` for, a signed request, and the credential
 //! `vault` answers.
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use utoipa::openapi::schema::{
-    AdditionalProperties, ObjectBuilder, OneOfBuilder, Schema, SchemaFormat, Type,
-};
-use utoipa::openapi::{Ref, RefOr};
-use utoipa::{PartialSchema, ToSchema};
+use utoipa::ToSchema;
 
-use crate::{ProviderKind, Request, one_of, request_example};
+use crate::requests::{MODEL_REQUEST_EXAMPLE, OIDC_REQUEST_EXAMPLE};
+use crate::{ProviderKind, SIGNED_REQUEST_EXAMPLE, signed_request};
 
 /// The longest issuer a request for an OIDC client secret may name.
 pub const ISSUER_MAX_CHARS: usize = 255;
 /// The longest name a declared model provider may have.
 pub const PROVIDER_NAME_MAX_CHARS: usize = 64;
-
-/// The project every example of a project's own credential names.
-const PROJECT_EXAMPLE: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 
 /// A model provider a project declares: its name, unique in the project, and the API it speaks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -30,100 +23,19 @@ pub struct ModelProvider {
     pub kind: ProviderKind,
 }
 
-/// What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, a
-/// project's OIDC client secret for a code exchange with one of its providers, or the key of one
-/// of its declared model providers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "purpose", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum CredentialRequest {
-    /// The credential of `request.connector` in `request.project_id`, for that one call.
-    Connector { request: Request },
-    /// The client secret of the project's provider `issuer`.
-    OidcClient { project_id: String, issuer: String },
-    /// The key of the project's model provider `provider.name`, only if it was sealed for
-    /// `provider.kind`.
-    Model {
-        project_id: String,
-        provider: ModelProvider,
-    },
-}
-
-/// One kind of request: an object of `purpose` and the other properties, refusing any other.
-fn variant(purpose: &str, description: &str) -> ObjectBuilder {
-    ObjectBuilder::new()
-        .schema_type(Type::Object)
-        .description(Some(description))
-        .property("purpose", one_of(&[purpose]))
-        .required("purpose")
-        .additional_properties(Some(AdditionalProperties::<Schema>::FreeForm(false)))
-}
-
-/// Its schema is written here because utoipa's derive cannot refuse unknown fields in each kind
-/// of a tagged enum, and every internal schema refuses them.
-impl PartialSchema for CredentialRequest {
-    fn schema() -> RefOr<Schema> {
-        let connector = variant(
-            "connector",
-            "The credential of `request.connector` in `request.project_id`, for that one call.",
-        )
-        .property("request", Ref::from_schema_name(Request::name()))
-        .required("request");
-        let issuer = ObjectBuilder::new()
-            .schema_type(Type::String)
-            .min_length(Some(1))
-            .max_length(Some(ISSUER_MAX_CHARS));
-        let project = || {
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
-        };
-        let oidc_client = variant(
-            "oidc-client",
-            "The client secret of the project's provider `issuer`.",
-        )
-        .property("project_id", project())
-        .required("project_id")
-        .property("issuer", issuer)
-        .required("issuer");
-        let model = variant(
-            "model",
-            "The key of the project's model provider `provider.name`, only if it was sealed for `provider.kind`.",
-        )
-        .property("project_id", project())
-        .required("project_id")
-        .property("provider", Ref::from_schema_name(ModelProvider::name()))
-        .required("provider");
-        OneOfBuilder::new()
-            .description(Some(
-                "What `egress` asks `vault` for, naming the purpose: the credential of a call's connector, a project's OIDC client secret for a code exchange with one of its providers, or the key of one of its declared model providers.",
-            ))
-            .item(connector)
-            .item(oidc_client)
-            .item(model)
-            .examples([
-                json!({"purpose": "connector", "request": request_example()}),
-                json!({
-                    "purpose": "oidc-client",
-                    "project_id": PROJECT_EXAMPLE,
-                    "issuer": "https://accounts.acme.example"
-                }),
-                json!({
-                    "purpose": "model",
-                    "project_id": PROJECT_EXAMPLE,
-                    "provider": {"name": "anthropic", "kind": "anthropic"}
-                }),
-            ])
-            .into()
-    }
-}
-
-impl ToSchema for CredentialRequest {
-    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
-        schemas.push((Request::name().into_owned(), Request::schema()));
-        <Request as ToSchema>::schemas(schemas);
-        schemas.push((ModelProvider::name().into_owned(), ModelProvider::schema()));
-        <ModelProvider as ToSchema>::schemas(schemas);
-    }
+/// What `egress` asks `vault` for: the request `conductor` signed, whose claims alone name the
+/// purpose and the credential, a call's connector, a project's OIDC client secret for a code
+/// exchange with one of its providers, or the key of one of its declared model providers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(
+    json!({"request": SIGNED_REQUEST_EXAMPLE}),
+    json!({"request": MODEL_REQUEST_EXAMPLE}),
+    json!({"request": OIDC_REQUEST_EXAMPLE})
+))]
+pub struct CredentialRequest {
+    #[schema(schema_with = signed_request)]
+    pub request: String,
 }
 
 /// A credential: a connector's, an OIDC client's or a model provider's key.

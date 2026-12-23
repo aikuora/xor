@@ -1,7 +1,7 @@
 # egress
 
 The only way out of the platform. It sends a run's call to its external system with the
-connector's credential, built only from the facts its request names, only after `conductor`
+connector's credential, built only from the call as `conductor` recorded it, only after it
 recorded the call, and strikes the credential from
 what it answers, in every form an external system may echo it: raw (also in JSON that escapes `/`), base64 (also inside a Basic
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
@@ -23,7 +23,8 @@ listener, with the certificate and key in the files `XOR_EGRESS_TLS_CERT_FILE` a
 file `XOR_EGRESS_VAULT_KEY_FILE`, each as its bearer credential: both `https` URLs (`http` only on
 the loopback, where the tests' fakes listen), each reached with one client of `link`'s, built at
 start, that trusts only the installation's authority in the file `XOR_EGRESS_CA_FILE`, never the
-system's roots. It reaches each
+system's roots. It checks each request `conductor` signed with the one or two public keys in the
+file `XOR_EGRESS_REQUEST_KEYS_FILE`, within the request's 120 seconds and 30 of leeway. It reaches each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
@@ -82,17 +83,20 @@ flowchart LR
   models -- "4. outcome" --> records
 ```
 
-**calls** owns nothing persistent. A call's request is one `conductor` issued for one call of a
-run, naming its step, its sequence within the run, the facts its endpoint declares in the body and
-the call's facts in canonical form, which egress passes unchanged to the record, so the record
-judges that call and no other. `send_call` first reads the tool's body with `protocol`'s
-`canonical`, the rules `conductor` read it by, with the request's declaration (any field is a fact
-when it has none), and refuses the call, with nothing recorded, opened or sent, unless the body
-holds exactly the request's facts: a field no fact declares, a header's name among them, since a
-tool's call has no headers of its own, a key given twice, a number not in its shortest form, an
-integer beyond 2^53 - 1 in magnitude, or another fact or value. The call that leaves is built from the request's facts alone, written in
-canonical form, with no body when they are empty (`leaving`). `send_call` records that call, then
-opens the credential of its connector, then sends it with the headers egress writes itself:
+**calls** owns nothing persistent. A call's request is one `conductor` signed for one call of a
+run, naming its project, its step, its sequence within the run, and its endpoint by its method and
+path, never its facts. `send_call` first checks it, as `protocol`'s `RequestCheckers` do, as one
+signed for a connector call within its time, and refuses any other with `403`, nothing recorded,
+opened or sent. It then reads the tool's body with `protocol`'s `canonical`, the rules `conductor`
+reads it by, and refuses one that is not facts each written one way with `409`, nothing recorded,
+opened or sent: not a JSON object, a key given twice, a number not in its shortest form or an
+integer beyond 2^53 - 1 in magnitude. It passes the request and the body unchanged to the record,
+which checks both against the run's step and answers the call as it recorded it: the endpoint's
+method and path, and the step's facts in canonical form. The call that leaves is built from that
+answer alone, with no body when the facts are empty (`leaving`), once the tool's body holds exactly
+those facts; any other fact or value, or a field beside them, a header's name among them, since a
+tool's call has no headers of its own, sends nothing (`409`). `send_call` then opens the
+credential of its connector, and sends the call with the headers egress writes itself:
 `Authorization: Bearer <credential>`, `Idempotency-Key: <step id>`, and the `Host` and
 `Content-Length` `link` writes from the connector's address and the body; no header of the request
 `sandbox` sent egress goes on. It replaces every occurrence of the credential in the answer's body
@@ -100,8 +104,7 @@ with `[credential]`. If `conductor` refuses the call or cannot be asked, nothing
 keeps it as its step's answer: the answer with the credential struck, or uncertain when the
 external system gave none within `link`'s call time limit; the run gets the answer only once
 `conductor` took it, and `502` otherwise, so a run never acts on an answer its replay would not
-get back. The declaration and the facts come from the request `sandbox` carries, which is not
-signed yet. A `Secret` never prints itself in a debug form. Interface: `router`,
+get back. A `Secret` never prints itself in a debug form. Interface: `router`,
 `Ports`, `EgressPorts`, and the adapters `ConductorRecorder`, `VaultCredentials` and `Connectors`.
 
 **oidc** owns, in memory only, what it keeps of each provider. It reaches a provider only at the
@@ -176,11 +179,13 @@ adapters `ConductorRecords`, `VaultKeys` and `RigProviders`.
 ## Contracts
 
 Provides `POST /v1/calls` of the [signed request](../../contracts/internal/signed-request.openapi.json)
-contract: `{request, body}`, at most 272 KiB (`CALL_MAX_BYTES`), room for a body of 64 KiB beside
-its request's facts as long, each escaped its longest, answers `200 {status, body}`, `409 {error}`
-when the body is not exactly its request's facts and nothing was recorded or sent, `413 {error}`
-over 272 KiB, with nothing recorded or sent, or `502 {error}` when the run gets no answer: nothing
-was sent, as the call was not recorded or its connector has no credential; whether it was sent is
+contract: `{request, body}`, at most 146 KiB (`CALL_MAX_BYTES`), room for a body of 64 KiB escaped
+its longest beside its longest request, answers `200 {status, body}`, `403 {error}` when the
+request is not one `conductor` signed for a connector call within its time, `409 {error}` when the
+body is not facts each written one way, and nothing was recorded or sent, or not exactly the facts
+`conductor` recorded, and nothing was sent, `413 {error}` over 146 KiB, with nothing recorded or
+sent, or `502 {error}` when the run gets no answer: nothing was sent, as the call was not recorded
+or its connector has no credential; whether it was sent is
 uncertain, as no answer came, and it is recorded so; or it was answered and `conductor` did not
 take the answer.
 Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, only
@@ -209,8 +214,9 @@ route for each connector call's too, and
 [credential](../../contracts/internal/credential.openapi.json) APIs; it asks `vault` with
 `purpose: "connector"` for a call, `purpose: "oidc-client"` for a code exchange and
 `purpose: "model"` for a model call. It consumes each model provider's own API, Anthropic's
-Messages and OpenAI's Responses, through rig. Requests are not
-signed yet, so `egress` does not check who issued them.
+Messages and OpenAI's Responses, through rig. It checks each request before anything else, as
+one `conductor` signed with a key whose public half `XOR_EGRESS_REQUEST_KEYS_FILE` holds, for the
+route's purpose and within its time.
 
 The module `api` builds both documents from their routes' own declarations (utoipa and
 utoipa-axum), with the wire types taken from `crates/protocol`; its tests fail when a document
@@ -227,7 +233,10 @@ External calls, credentials and identity, whose attack lists are `security/exter
 attack a run's call defends (a fact other than the approved one or written another way, the
 approved fact beside another value elsewhere, a header the tool tries to set or `sandbox` sends,
 and the credential echoed back in the answer) has its own test in `src/api/tests/call_attacks.rs`,
-against a fake external system that keeps whatever reaches it, and in `src/calls/domain/leaving.rs`.
+against a fake `conductor` that records every call as the approved one and a fake external system
+that keeps whatever reaches it, and in `src/calls/domain/leaving.rs`. A request `conductor` did not
+sign for a connector call within its time sends nothing (`src/api/tests.rs` and
+`src/calls/application/tests.rs`).
 Each
 attack the OIDC requests defend (unknown key ids forcing key-set fetches, a key the provider
 removed kept in use past 5 minutes, a discovery document pointing at another origin or naming
@@ -256,13 +265,14 @@ sequenceDiagram
   participant V as VaultCredentials
   participant X as Connectors
   H->>A: the call
-  A->>A: its body exactly its request's facts in canonical form, or 409, nothing recorded or sent
-  A->>C: record it, its body the request's facts
+  A->>A: its request signed by conductor for a connector call, or 403, and its body facts each written one way, or 409, nothing recorded or sent
+  A->>C: record it, its request and its body as they came
   alt refused or no answer
     A-->>H: not recorded, 502, nothing sent
-  else 201
+  else 201, the call as recorded: method, path and facts
+    A->>A: its body exactly the recorded facts, or 409, nothing sent
     A->>V: the connector's credential
-    A->>X: method and path below the base URL, the facts, the credential and the step as idempotency key
+    A->>X: the recorded method and path below the base URL, the recorded facts, the credential and the step as idempotency key
     alt no answer
       A->>C: the call's outcome, uncertain
       A-->>H: 502

@@ -1,0 +1,11 @@
+# The secret scan's rules: betterleaks' own, and one exception.
+[extend]
+useDefault = true
+
+# The contracts' examples of a signed request are signed by no key: their signature is 64 zero
+# bytes, which no Ed25519 key signs and no unit accepts, so they are no secret.
+[[allowlists]]
+description = "example signed requests, whose signature is all zero bytes"
+targetRules = ["jwt"]
+regexTarget = "match"
+regexes = ['''\.A{86}(?:[^A-Za-z0-9_-]|$)''']

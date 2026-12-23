@@ -137,8 +137,8 @@ struct PlatformDocument;
 #[openapi(
     info(
         title = "Work",
-        version = "0.5.0",
-        description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key."
+        version = "0.6.0",
+        description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key."
     ),
     modifiers(&WORKERS)
 )]
@@ -148,8 +148,8 @@ struct WorkDocument;
 #[openapi(
     info(
         title = "Record before sending",
-        version = "0.6.0",
-        description = "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records."
+        version = "0.7.0",
+        description = "conductor records a run's call or a model call before egress sends it only with the request conductor signed for it, checked again here, so egress records only what conductor asked for. It records a run's call only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records."
     ),
     modifiers(&RECORDERS)
 )]

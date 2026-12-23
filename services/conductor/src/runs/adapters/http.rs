@@ -16,7 +16,7 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 
 use crate::governance::{TOOL_NAME_MAX, ToolName};
-use crate::http::{PlatformError, Sent, error, internal, json_body, platform_error, request};
+use crate::http::{PlatformError, Sent, call_claims, error, internal, json_body, platform_error};
 use crate::identity::{Acting, Bearer};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
@@ -270,8 +270,9 @@ fn work_body(
 
 /// Decides a call a running run asks for, as a step of the run: `send` with its request for the
 /// run's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live
-/// credential, when it reads or once its write was approved, naming the facts its endpoint declares
-/// in the body and its step's facts in canonical form; `wait` for a write, which waits for
+/// credential, when it reads or once its write was approved, naming its step and endpoint, and
+/// never its facts, which the record answers once it records the call; `wait` for a write, which
+/// waits for
 /// the approval of the person the run acts for; `replay` with the answer a step got in an earlier
 /// attempt, which does not leave again; `refused` with why otherwise, among them a call that
 /// differs from its saved step and a step sent with no answer known. A body that is not the call's
@@ -316,18 +317,15 @@ async fn call_handler(
         endpoint: &asked.endpoint,
         body: &asked.body,
     };
-    let stores = (
-        &platform.runs,
-        &platform,
-        &platform,
-        platform.sessions.as_ref(),
-    );
+    let sessions = platform.sessions.as_ref();
+    let stores = (&platform.runs, &platform, &platform, sessions);
     let decision = match ask_call(stores, (&project, &run), call).await {
         Ok(Decided::Send(sending)) => {
-            let ids = (&project, &run, &sending.step);
-            let facts = (sending.body_facts.as_ref(), sending.facts.as_str());
-            let request = request(ids, &sending.endpoint, asked.sequence, facts);
-            protocol::CallDecision::send(request)
+            let named = ((&run, &sending.step), &sending.endpoint, asked.sequence);
+            match platform.requests.sign(&project, call_claims(named)) {
+                Ok(request) => protocol::CallDecision::send(request),
+                Err(_) => return internal(),
+            }
         }
         Ok(Decided::Replay(answer)) => protocol::CallDecision::replay(answer),
         Ok(Decided::Wait) => protocol::CallDecision::wait(),

@@ -3,8 +3,6 @@
 //! request of `console` that changes something must be: from the platform's own origin, with a
 //! JSON body.
 
-use std::collections::BTreeSet;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -152,18 +150,13 @@ pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
-/// The request for the call of `sequence` a running run asked for, its step `step`, to
-/// `endpoint`, with `body_facts`, the facts the endpoint declares in the body, `None` for a Grant
-/// kept without a declaration, and `facts`, its step's in canonical form, which `sandbox` carries
-/// to `egress`.
-pub fn request(
-    (project, run, step): (&ProjectId, &RunId, &StepId),
-    endpoint: &Endpoint,
-    sequence: u32,
-    (body_facts, facts): (Option<&BTreeSet<String>>, &str),
-) -> protocol::Request {
-    protocol::Request {
-        project_id: project.to_string(),
+/// The claims of the request for the call of `sequence` a running run asked for, its step
+/// `step`, to `endpoint`, which `sandbox` carries to `egress` once signed; its facts are not among
+/// them, as the record answers them once it records the call.
+pub fn call_claims(
+    ((run, step), endpoint, sequence): ((&RunId, &StepId), &Endpoint, u32),
+) -> protocol::RequestPurpose {
+    protocol::RequestPurpose::Connector(protocol::CallClaims {
         run_id: run.to_string(),
         step_id: step.to_string(),
         sequence,
@@ -171,9 +164,7 @@ pub fn request(
         endpoint: endpoint.name.clone(),
         method: endpoint.method.as_str().to_owned(),
         path: endpoint.path.clone(),
-        declaration: body_facts.map(|body| protocol::Declaration { body: body.clone() }),
-        facts: facts.to_owned(),
-    }
+    })
 }
 
 /// A request as the record reads it: its project, run, step, endpoint and sequence.
@@ -185,19 +176,21 @@ pub struct Named {
     pub sequence: u32,
 }
 
-/// What a request names; `None` when any of it is malformed.
-pub fn parse_request(request: &protocol::Request) -> Option<Named> {
+/// What a signed request's claims name; `None` when they name no connector call, or any of it is
+/// malformed.
+pub fn parse_request(claims: &protocol::RequestClaims) -> Option<Named> {
+    let call = claims.call()?;
     Some(Named {
-        project: ProjectId::parse(&request.project_id).ok()?,
-        run: RunId::parse(&request.run_id).ok()?,
-        step: StepId::parse(&request.step_id).ok()?,
+        project: ProjectId::parse(&claims.project_id).ok()?,
+        run: RunId::parse(&call.run_id).ok()?,
+        step: StepId::parse(&call.step_id).ok()?,
         endpoint: Endpoint {
-            connector: request.connector.clone(),
-            name: request.endpoint.clone(),
-            method: Method::parse(&request.method)?,
-            path: request.path.clone(),
+            connector: call.connector.clone(),
+            name: call.endpoint.clone(),
+            method: Method::parse(&call.method)?,
+            path: call.path.clone(),
         },
-        sequence: request.sequence,
+        sequence: call.sequence,
     })
 }
 

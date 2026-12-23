@@ -8,7 +8,8 @@ const RECORDS: &str = "/internal/v1/records";
 
 #[test]
 fn a_declared_status_with_a_conforming_body_is_declared() {
-    declared(RECORD, "POST", RECORDS, 201, br#"{"entry_id":42}"#).unwrap();
+    let recorded = br#"{"entry_id":42,"call":{"method":"POST","path":"/notes","facts":""}}"#;
+    declared(RECORD, "POST", RECORDS, 201, recorded).unwrap();
     declared(RECORD, "post", RECORDS, 409, br#"{"error":"refused"}"#).unwrap();
 }
 
@@ -23,9 +24,10 @@ fn a_status_the_operation_does_not_list_is_not_declared() {
 #[test]
 fn a_body_that_breaks_its_schema_is_not_declared() {
     for body in [
-        &br#"{"entry_id":0}"#[..],
+        &br#"{"entry_id":0,"call":{"method":"POST","path":"/notes","facts":""}}"#[..],
+        br#"{"entry_id":42}"#,
         br#"{"error":"refused"}"#,
-        br#"{"entry_id":42,"extra":true}"#,
+        br#"{"entry_id":42,"call":{"method":"POST","path":"/notes","facts":""},"extra":true}"#,
         b"recorded",
         b"",
     ] {

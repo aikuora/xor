@@ -50,7 +50,13 @@ long a console session lasts, such as `90s`, `30m` or `12h`, positive and at mos
 default. `XOR_CONDUCTOR_TOKEN_KEYS_FILE` is the file of the keys platform tokens are signed with
 (a Compose secret): one or two lines, each an Ed25519 private key in PKCS#8, in base64; the first
 signs, and each checks and is published, so a key rotates in three deploys: added second, moved
-first, then removed once a token lifetime has passed. `XOR_CONDUCTOR_TOKEN_LIFETIME` is how long a
+first, then removed once a token lifetime has passed. `XOR_CONDUCTOR_REQUEST_KEYS_FILE` is the
+file of the keys `conductor` signs each connector call's, model call's and code exchange's request
+with, in the same form: a compact JWS of type `request+jwt`, EdDSA, naming its key by its RFC 7638
+thumbprint, valid for 120 seconds. Its first key signs and each checks the requests the record
+routes take again; it rotates in three deploys too: the new public key is added to `egress` and
+`vault`, the new key then signs first here, and the old one leaves all three once 150 seconds,
+a request's lifetime and its leeway, have passed. `XOR_CONDUCTOR_TOKEN_LIFETIME` is how long a
 platform token lasts, positive and at most `1h`, `15m` by default. `XOR_CONDUCTOR_APPROVAL_LIFETIME`
 is how long the approval of a write's step waits for the person who asked, positive and at most
 `168h`, `24h` by default; a sweep every minute, and every read or answer of it, expires it once
@@ -202,9 +208,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   integer beyond 2^53 - 1 in magnitude is refused (`400`) before any step is saved. The run's row is held while its step at that sequence
   is read and saved, so two calls of one sequence never both pass. A new call is saved only as the
   run's next sequence, up to 16 (`CALLS_MAX`), to an endpoint its tool uses with a Grant that
-  applies and a live credential: a read is answered `send` with the request naming its step, the
-  facts its endpoint declares in the body (none for a Grant kept without a declaration) and the
-  step's facts in canonical form; a write `wait`, with the approval of its exact effect opened for its step, which only the person
+  applies and a live credential: a read is answered `send` with the request `conductor` signs
+  for its step, naming its sequence and its endpoint, never its facts; a write `wait`, with the approval of its exact effect opened for its step, which only the person
   the run acts for answers, and the session whose step started the run keeps `tool_waiting` for it
   once, with the tree it is shown in, in the same transaction. A call after a step that waits is
   answered `wait` and not saved. The attempt ends at `wait`, and `sandbox` reports the run
@@ -629,11 +634,10 @@ the same listener, the [project format](../../contracts/external/project.schema.
 [record before sending](../../contracts/internal/record.openapi.json) API with `egress`'s key
 (`egress`), each route answering `401` and `403` as `callers` does, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each exact call of a run, naming
-its step and sequence, the facts its endpoint declares in the body and its step's facts, not signed
-yet. The work API's call route answers `200` with the decision
+its step, its sequence and its endpoint, signed with `conductor`'s request key. The work API's call route answers `200` with the decision
 (`send`, `replay` with the step's saved answer, `wait`, or `refused` with why), `400` for a call
 over its limits, a body over 64 KiB in bytes among them, or whose body is not its facts, and `404`
-for a malformed id, and reads up to 272 KiB, as the record does, apart from the API's body limit,
+for a malformed id, and reads up to 146 KiB, as the record does, apart from the API's body limit,
 so the longest body escaped its longest is read; a run's result is
 `succeeded`, `failed`, `waiting` or `diverged`, with its time in `sandbox`, and `waiting` with no
 step that waits answers `409`. Its component route takes a build's component as
@@ -649,9 +653,11 @@ one whose sequence, endpoint or facts differ); a model call that is not the curr
 version's provider and model for its agent, without a live key for the provider's name and kind,
 or of a session step recorded already; and a call's second outcome. The outcome route takes a
 model call's outcome or a connector call's, exactly one. An outcome is at most 2 MiB, and a call
-to record at most 272 KiB (`CALL_MAX_BYTES`): its body of at most 64 KiB in bytes beside its
-request's facts, each written as a JSON string in which a byte may take two, and the rest of its
-request.
+to record at most 146 KiB (`CALL_MAX_BYTES`): its body of at most 64 KiB in bytes, written as a
+JSON string in which a byte may take two, beside its signed request. The record answers `403` for a
+request `conductor` did not sign for a connector call within its time, and `201` with the call as
+it recorded it, its endpoint's method and path and its step's facts in canonical form, all of it
+that `egress` sends.
 The module `api` builds the first five documents, the platform API's interface tree schemas and
 the project format's schema from the `trees` and `deploys` domains' types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it

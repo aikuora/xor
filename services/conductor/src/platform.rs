@@ -1,6 +1,7 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
 //! run's end moves, and what the operator configured for `console`, for the issuers a project may
-//! trust, for platform tokens and for approvals, shared by every request handler.
+//! trust, for platform tokens, for signed requests and for approvals, shared by every request
+//! handler.
 
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use crate::governance::{ApprovalLifetime, PgGovernance};
 use crate::identity::{Console, EgressApi, PgIdentity, Signing};
 use crate::metering::PgMetering;
 use crate::record::{PgRecord, Turns};
+use crate::requests::Requests;
 use crate::runs::{PgRuns, Sessions};
 use crate::tenancy::{Issuers, PgTenancy};
 use crate::trees::PgTrees;
@@ -49,6 +51,8 @@ pub struct Platform {
     pub issuers: Issuers,
     /// The keys platform tokens are signed with, and how long each lasts.
     pub signing: Signing,
+    /// The keys signed requests are signed and checked with.
+    pub requests: Requests,
     /// How long an approval waits for its answer.
     pub approvals: ApprovalLifetime,
     /// Who may call the internal APIs, each route only its own caller.
@@ -63,12 +67,13 @@ pub struct Units {
 }
 
 /// What the operator configured: where `console` is served, the issuers a project may trust, how
-/// platform tokens are signed, how long an approval waits, and the keys of the internal APIs'
-/// callers.
+/// platform tokens and signed requests are signed, how long an approval waits, and the keys of the
+/// internal APIs' callers.
 pub struct Configured {
     pub console: Console,
     pub issuers: Issuers,
     pub signing: Signing,
+    pub requests: Requests,
     pub approvals: ApprovalLifetime,
     pub callers: Callers,
 }
@@ -95,6 +100,7 @@ impl Platform {
             console: configured.console,
             issuers: configured.issuers,
             signing: configured.signing,
+            requests: configured.requests,
             approvals: configured.approvals,
             callers: configured.callers,
         }
@@ -118,6 +124,7 @@ pub mod testing {
     use crate::identity::testing::key_line;
     use crate::identity::{Address, Console, EgressApi, Lifetime, Signing, TokenKeys};
     use crate::record::ModelCallTime;
+    use crate::requests::Requests;
     use crate::tenancy::Issuers;
     use crate::vault::VaultApi;
 
@@ -142,20 +149,34 @@ pub mod testing {
         link::Link::new(base).unwrap()
     }
 
-    /// conductor with `vault` and `egress` at the given bases, or nowhere.
+    /// conductor with `vault` and `egress` at the given bases, or nowhere, signing requests with a
+    /// key made for the test.
     pub fn with(pool: &PgPool, vault: Option<VaultApi>, egress: Option<&str>) -> Platform {
+        with_requests(pool, (vault, egress), crate::requests::testing::requests())
+    }
+
+    /// conductor with `vault` and `egress` at the given bases, or nowhere, signing requests with
+    /// `requests`.
+    pub fn with_requests(
+        pool: &PgPool,
+        (vault, egress): (Option<VaultApi>, Option<&str>),
+        requests: Requests,
+    ) -> Platform {
+        let egress = egress.unwrap_or(NOWHERE);
         let units = Units {
             vault: vault.unwrap_or_else(|| VaultApi::new(local(NOWHERE), "unused-key")),
-            egress: EgressApi::new(local(egress.unwrap_or(NOWHERE)).with_key(OUTBOUND_KEY)),
+            egress: EgressApi::new(local(egress).with_key(OUTBOUND_KEY), requests.clone()),
             models: EgressModels::new(
-                local(egress.unwrap_or(NOWHERE)).with_key(OUTBOUND_KEY),
+                local(egress).with_key(OUTBOUND_KEY),
                 ModelCallTime::default(),
+                requests.clone(),
             ),
         };
         let configured = Configured {
             console: console(Lifetime::default()),
             issuers: Issuers::Https,
             signing: signing(),
+            requests,
             approvals: ApprovalLifetime::default(),
             callers: crate::callers::testing::callers(),
         };

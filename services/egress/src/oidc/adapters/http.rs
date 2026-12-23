@@ -65,6 +65,7 @@ fn invalid() -> Response {
 
 fn refused(failure: &OidcError) -> Response {
     let status = match failure {
+        OidcError::NotSigned => StatusCode::FORBIDDEN,
         OidcError::NotConfigured => StatusCode::NOT_FOUND,
         OidcError::NoSecret => StatusCode::CONFLICT,
         OidcError::Refused => StatusCode::UNPROCESSABLE_ENTITY,
@@ -91,6 +92,7 @@ fn within(text: &str, most: usize) -> bool {
     responses(
         (status = 200, description = "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.", body = OidcProvider),
         (status = 400, description = "Not one request of the contract.", body = Error),
+        (status = 403, description = "The request is not one conductor signed for this code exchange, with a key egress knows, within its time, naming its project and issuer; nothing is asked of vault or the provider.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
         (status = 502, description = "The provider could not be reached or answered something else; its discovery document named another issuer, an endpoint at another origin than its issuer, or a key set at another origin than the one configured for it; or nothing usable is kept and it was asked less than a minute ago.", body = Error),
@@ -158,11 +160,12 @@ async fn token_handler(
         code: asked.code,
         verifier: asked.verifier,
         redirect_uri: asked.redirect_uri,
+        request: asked.request,
     };
     if !exchange.is_valid() {
         return invalid();
     }
-    match oidc.exchange(&exchange).await {
+    match oidc.exchange(&exchange, protocol::unix_now()).await {
         Ok(response) => Json(OidcToken { response }).into_response(),
         Err(failure) => refused(&failure),
     }

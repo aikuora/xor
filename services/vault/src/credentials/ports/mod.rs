@@ -1,12 +1,22 @@
-//! What credentials needs from outside: where sealed credentials and spent tickets are kept, and
-//! the keys module's opening of sealed bytes.
+//! What credentials needs from outside: where sealed credentials, spent tickets and spent requests
+//! are kept, and the keys module's opening of sealed bytes.
 
 use std::future::Future;
 
 use crate::database::StoreError;
 use crate::ids::ProjectId;
 
-use super::domain::{Entry, Envelope};
+use super::domain::{Entry, Envelope, Spending};
+
+/// What spending a request to open a credential found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spent {
+    /// The request was spent before, so it opens nothing.
+    Already,
+    /// The request is spent now, and the entry's sealed credential, if it has one, was read in the
+    /// same transaction.
+    Now(Option<Envelope>),
+}
 
 /// How a sealed credential was stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,12 +44,16 @@ pub trait SealedStore: Sync {
         envelope: &Envelope,
     ) -> impl Future<Output = Result<Option<Stored>, StoreError>> + Send;
 
-    /// The sealed credential of `entry` in `project`, if it has one.
-    fn sealed(
+    /// Spends `spending` in `project` and reads the sealed credential of `entry`, in one
+    /// transaction that first deletes the project's spent requests past their moment at `now`, in
+    /// seconds since the Unix epoch.
+    fn spend(
         &self,
         project: &ProjectId,
         entry: &Entry,
-    ) -> impl Future<Output = Result<Option<Envelope>, StoreError>> + Send;
+        spending: &Spending,
+        now: i64,
+    ) -> impl Future<Output = Result<Spent, StoreError>> + Send;
 
     /// Deletes the sealed credential of `entry` in `project`; whether it had one. Its ticket
     /// stays spent.

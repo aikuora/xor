@@ -12,7 +12,10 @@ mod facts;
 mod model_call;
 mod models;
 mod oidc;
+mod requests;
 mod sealed;
+#[cfg(any(test, feature = "signing"))]
+mod signing;
 
 pub use builds::{
     BUNDLE_MAX_BYTES, Build, BuildResult, COMPONENT_MAX_BYTES, COMPONENT_MEDIA_TYPE,
@@ -39,10 +42,18 @@ pub use oidc::{
     CLIENT_ID_MAX_CHARS, CODE_MAX_CHARS, KID_MAX_CHARS, OidcProvider, OidcProviderRequest,
     OidcToken, OidcTokenRequest, REDIRECT_URI_MAX_CHARS, VERIFIER_MAX_CHARS, VERIFIER_MIN_CHARS,
 };
+pub use requests::{
+    CallClaims, ModelClaims, OidcClaims, REQUEST_ALGORITHM, REQUEST_LEEWAY_SECONDS,
+    REQUEST_LIFETIME_SECONDS, REQUEST_TYPE, RequestClaims, RequestHeader, RequestPurpose,
+    SIGNED_REQUEST_EXAMPLE, SIGNED_REQUEST_MAX_CHARS, signed_request,
+};
 pub use sealed::{
     ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, SEALED_SCHEMA_REF, Sealed, sealed_info,
 };
-use std::collections::BTreeSet;
+#[cfg(any(test, feature = "testing"))]
+pub use signing::testing;
+#[cfg(any(test, feature = "signing"))]
+pub use signing::{KeyFileError, Refused, RequestCheckers, RequestKeys, Unsigned, unix_now};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,7 +76,7 @@ pub fn one_of(values: &[&str]) -> Object {
         .build()
 }
 
-fn methods() -> Object {
+pub(crate) fn methods() -> Object {
     one_of(&METHODS)
 }
 
@@ -73,81 +84,16 @@ fn outcomes() -> Object {
     one_of(&OUTCOMES)
 }
 
-/// The request every example shares: the first call of a run, to the notes connector's `create`.
-pub(crate) fn request_example() -> Value {
-    serde_json::json!({
-        "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-        "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-        "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b",
-        "sequence": 1,
-        "connector": "notes",
-        "endpoint": "create",
-        "method": "POST",
-        "path": "/notes",
-        "declaration": {"body": ["text"]},
-        "facts": "{\"text\":\"hello\"}"
-    })
-}
-
-/// What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with
-/// it: the facts that travel in the body, the one place a run's call carries facts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!({"body": ["text"]})))]
-pub struct Declaration {
-    /// The name of each fact the endpoint declares in the body, the only fields a body may hold; at
-    /// most 64, as many as an endpoint may declare.
-    #[schema(max_items = 64)]
-    pub body: BTreeSet<String>,
-}
-
-/// The request for one exact call of a run, issued by `conductor` when the run asks for it, naming
-/// the step `conductor` saved for it, the call's sequence within the run, the endpoint's
-/// declaration and the call's facts. Not signed yet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!(request_example())))]
-pub struct Request {
-    #[schema(format = "uuid")]
-    pub project_id: String,
-    #[schema(format = "uuid")]
-    pub run_id: String,
-    /// The step the call is: the run's call of this sequence, as `conductor` saved it when the run
-    /// first asked for it.
-    #[schema(format = "uuid")]
-    pub step_id: String,
-    /// The call's place among the run's calls, from 1.
-    #[schema(minimum = 1)]
-    pub sequence: u32,
-    #[schema(min_length = 1, max_length = 64)]
-    pub connector: String,
-    /// The endpoint's name within its connector, by which the tool calls it.
-    #[schema(min_length = 1, max_length = 64)]
-    pub endpoint: String,
-    #[schema(schema_with = methods)]
-    pub method: String,
-    #[schema(min_length = 1, max_length = 1024)]
-    pub path: String,
-    /// The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant
-    /// kept without one, which takes any field of the body as a fact.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declaration: Option<Declaration>,
-    /// The call's facts in canonical form, as its step keeps them, the empty text when it has none:
-    /// for a write, the facts its person approved. Its body holds exactly these, and the body that
-    /// leaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.
-    #[schema(max_length = 65536)]
-    pub facts: String,
-}
-
-/// A run's call: its request and the body to send.
+/// A run's call: the request `conductor` signed for it and the body its tool gave.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!({
-    "request": request_example(),
+    "request": SIGNED_REQUEST_EXAMPLE,
     "body": "{\"text\":\"hello\"}"
 })))]
 pub struct Call {
-    pub request: Request,
+    #[schema(schema_with = signed_request)]
+    pub request: String,
     /// At most 65,536 bytes of UTF-8.
     #[schema(max_length = 65536)]
     pub body: String,
@@ -171,7 +117,36 @@ pub struct Error {
     pub error: String,
 }
 
-/// The record entry written before the call may leave.
+/// A run's call as `conductor` recorded it, which is all that leaves: its method, its path, and its
+/// facts in canonical form, each fact with its name and its value as it leaves, the empty text for
+/// a call without facts. `egress` sends the call built from this alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(json!({"method": "POST", "path": "/notes", "facts": "{\"text\":\"hello\"}"})))]
+pub struct RecordedCall {
+    #[schema(schema_with = methods)]
+    pub method: String,
+    #[schema(min_length = 1, max_length = 1024)]
+    pub path: String,
+    /// At most 65,536 bytes of UTF-8, as a call's body.
+    #[schema(max_length = 65536)]
+    pub facts: String,
+}
+
+/// The record entry written before a run's call may leave, and the call as recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(json!({
+    "entry_id": 42,
+    "call": {"method": "POST", "path": "/notes", "facts": "{\"text\":\"hello\"}"}
+})))]
+pub struct CallRecorded {
+    #[schema(minimum = 1)]
+    pub entry_id: i64,
+    pub call: RecordedCall,
+}
+
+/// The record entry written: a model call's, before it may leave, or a call's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!({"entry_id": 42})))]
@@ -286,12 +261,14 @@ mod tests {
 
     #[test]
     fn every_type_declares_examples_it_reads_and_writes_unchanged() {
-        declares_its_examples::<Request>();
-        declares_its_examples::<Declaration>();
+        declares_its_examples::<RequestHeader>();
+        declares_its_examples::<RequestClaims>();
         declares_its_examples::<Call>();
         declares_its_examples::<Answer>();
         declares_its_examples::<Error>();
         declares_its_examples::<Recorded>();
+        declares_its_examples::<CallRecorded>();
+        declares_its_examples::<RecordedCall>();
         declares_its_examples::<Fingerprint>();
         declares_its_examples::<ModelCallRecord>();
         declares_its_examples::<Choice>();
@@ -330,19 +307,21 @@ mod tests {
             (AskedCall::schema(), "endpoint", CALL_ENDPOINT_MAX_CHARS),
             (AskedCall::schema(), "body", CALL_BODY_MAX_BYTES),
             (Call::schema(), "body", CALL_BODY_MAX_BYTES),
-            (Request::schema(), "facts", CALL_BODY_MAX_BYTES),
+            (RecordedCall::schema(), "facts", CALL_BODY_MAX_BYTES),
             (BuildResult::schema(), "manifest", MANIFEST_MAX_BYTES),
             (BuildResult::schema(), "refusal", REFUSAL_MAX_CHARS),
         ] {
             assert_eq!(limit(schema, field), as_u64(most), "{field}");
         }
-        let request = serde_json::to_value(CredentialRequest::schema()).unwrap();
-        let issuer = request["oneOf"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find_map(|variant| variant["properties"]["issuer"]["maxLength"].as_u64());
-        assert_eq!(issuer, as_u64(ISSUER_MAX_CHARS));
+        assert_eq!(
+            limit(OidcClaims::schema(), "issuer"),
+            as_u64(ISSUER_MAX_CHARS)
+        );
+        let call = serde_json::to_value(Call::schema()).unwrap();
+        assert_eq!(
+            call["properties"]["request"]["maxLength"].as_u64(),
+            as_u64(SIGNED_REQUEST_MAX_CHARS)
+        );
         assert_eq!(
             limit(ModelProvider::schema(), "name"),
             as_u64(PROVIDER_NAME_MAX_CHARS)
@@ -388,45 +367,25 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_request_names_its_purpose_and_refuses_unknown_fields() {
-        let connector = serde_json::json!({"purpose": "connector", "request": request_example()});
-        assert!(matches!(
-            serde_json::from_value(connector.clone()).unwrap(),
-            CredentialRequest::Connector { .. }
-        ));
-        let model = serde_json::json!({
-            "purpose": "model",
-            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "provider": {"name": "main", "kind": "openai"}
-        });
+    fn a_credential_request_is_its_signed_request_alone() {
+        let asked = serde_json::json!({"request": SIGNED_REQUEST_EXAMPLE});
         assert_eq!(
-            serde_json::from_value::<CredentialRequest>(model.clone()).unwrap(),
-            CredentialRequest::Model {
-                project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-                provider: ModelProvider {
-                    name: "main".to_owned(),
-                    kind: ProviderKind::Openai
-                }
+            serde_json::from_value::<CredentialRequest>(asked.clone()).unwrap(),
+            CredentialRequest {
+                request: SIGNED_REQUEST_EXAMPLE.to_owned()
             }
         );
-        let mut azure = model.clone();
-        azure["provider"]["kind"] = "azure".into();
-        let mut kindless = model.clone();
-        kindless["provider"].as_object_mut().unwrap().remove("kind");
-        let mut provider_surprise = model;
-        provider_surprise["provider"]["endpoint"] = "https://elsewhere.example".into();
+        let mut named = asked;
+        named["purpose"] = "connector".into();
         for refused in [
-            serde_json::json!({"request": request_example()}),
-            serde_json::json!({"purpose": "model", "request": request_example()}),
-            azure,
-            kindless,
-            provider_surprise,
-            serde_json::json!({"purpose": "oidc-client", "request": request_example()}),
-            {
-                let mut surprise = connector;
-                surprise["surprise"] = true.into();
-                surprise
-            },
+            named,
+            serde_json::json!({}),
+            serde_json::json!({
+                "purpose": "model",
+                "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+                "provider": {"name": "main", "kind": "openai"}
+            }),
+            serde_json::json!({"request": {"project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"}}),
         ] {
             assert!(
                 serde_json::from_value::<CredentialRequest>(refused.clone()).is_err(),
@@ -438,13 +397,16 @@ mod tests {
     #[test]
     fn every_type_reads_and_writes_its_examples_unchanged() {
         let signed = "internal/signed-request.openapi.json";
-        round_trip::<Request>(signed, "Request").unwrap();
-        round_trip::<Declaration>(signed, "Declaration").unwrap();
+        round_trip::<RequestHeader>(signed, "RequestHeader").unwrap();
+        round_trip::<RequestClaims>(signed, "RequestClaims").unwrap();
+        round_trip::<ModelProvider>(signed, "ModelProvider").unwrap();
         round_trip::<Call>(signed, "Call").unwrap();
         round_trip::<Answer>(signed, "Answer").unwrap();
         round_trip::<Error>(signed, "Error").unwrap();
         let record = "internal/record.openapi.json";
         round_trip::<Recorded>(record, "Recorded").unwrap();
+        round_trip::<CallRecorded>(record, "CallRecorded").unwrap();
+        round_trip::<RecordedCall>(record, "RecordedCall").unwrap();
         round_trip::<ModelCallRecord>(record, "ModelCallRecord").unwrap();
         round_trip::<Fingerprint>(record, "Fingerprint").unwrap();
         round_trip::<Choice>(record, "Choice").unwrap();
@@ -456,7 +418,6 @@ mod tests {
         round_trip::<Outcome>(record, "Outcome").unwrap();
         let credential = "internal/credential.openapi.json";
         round_trip::<CredentialRequest>(credential, "CredentialRequest").unwrap();
-        round_trip::<ModelProvider>(credential, "ModelProvider").unwrap();
         round_trip::<Credential>(credential, "Credential").unwrap();
         round_trip::<ProjectKey>(credential, "ProjectKey").unwrap();
         round_trip::<Work>("internal/work.openapi.json", "Work").unwrap();
@@ -498,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_method_or_an_outcome_is_one_of_its_values() {
-        let method = serde_json::to_value(Request::schema()).unwrap();
+        let method = serde_json::to_value(CallClaims::schema()).unwrap();
         assert_eq!(
             method["properties"]["method"]["enum"],
             serde_json::json!(["GET", "POST", "PUT", "PATCH", "DELETE"])

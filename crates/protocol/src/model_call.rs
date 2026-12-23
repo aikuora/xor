@@ -11,7 +11,7 @@ use utoipa::openapi::schema::{
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::models::{model_call_of, variant};
+use crate::models::{model_call_example, model_call_of, variant};
 use crate::{Choice, ModelFailure, ModelProvider, Recorded, one_of};
 
 /// The largest model call a request may carry, as JSON, in bytes.
@@ -40,6 +40,11 @@ fn messages_example() -> Value {
         },
         {"role": "results", "results": [{"choice": "toolu_01", "output": {"id": 1}}]}
     ])
+}
+
+/// A model call to send, as `egress` reads it.
+fn request_example() -> Value {
+    model_call_example("call", call_example())
 }
 
 fn call_example() -> Value {
@@ -228,15 +233,7 @@ pub struct ModelCall {
 model_call_of! {
     /// A model call to send: the session and its session step it answers, the agent, the provider
     /// by its declared name and kind, the model's id at that provider, and the call.
-    #[schema(examples(json!({
-        "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-        "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
-        "session_step": "t2/a1/1",
-        "agent": "assistant",
-        "provider": {"name": "main", "kind": "openai"},
-        "model": "gpt-5",
-        "call": call_example()
-    })))]
+    #[schema(examples(request_example))]
     ModelCallRequest {
         call: ModelCall,
     }

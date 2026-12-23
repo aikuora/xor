@@ -1,4 +1,5 @@
-//! `vault`'s credential API, which answers only egress's service key.
+//! `vault`'s credential API, which answers only egress's service key, for the request `conductor`
+//! signed.
 
 use std::sync::Arc;
 
@@ -29,8 +30,8 @@ impl VaultCredentials {
 impl CredentialStore for VaultCredentials {
     async fn credential(&self, request: &Request) -> Result<Secret, PortError> {
         let unavailable = |error: ClientError| PortError::Unavailable(error.to_string());
-        let body = protocol::CredentialRequest::Connector {
-            request: request.clone(),
+        let body = protocol::CredentialRequest {
+            request: request.signed.clone(),
         };
         let outgoing = Outgoing {
             method: "POST",

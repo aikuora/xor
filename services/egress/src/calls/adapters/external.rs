@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use link::{ClientError, Link, Outgoing};
 
-use super::super::domain::{Answer, Call, Secret};
+use super::super::domain::{Answer, Leaving, Secret};
 use super::super::ports::{ExternalSystem, PortError};
 
 /// The largest answer egress reads from an external system, the largest output a run may report.
@@ -33,18 +33,19 @@ impl Connectors {
 }
 
 impl ExternalSystem for Connectors {
-    /// Sends `call` with the headers egress writes: the credential, and the step as its
-    /// idempotency key, beside the host and length `link` writes from its address and its body;
-    /// a call with no facts carries no body.
-    async fn send(&self, call: &Call, secret: &Secret) -> Result<Answer, PortError> {
-        let request = &call.request;
+    /// Sends `call`, its method, path and body as recorded, to its request's connector, with the
+    /// headers egress writes: the credential, and the step as its idempotency key, beside the host
+    /// and length `link` writes from its address and its body; a call with no facts carries no
+    /// body.
+    async fn send(&self, call: &Leaving, secret: &Secret) -> Result<Answer, PortError> {
+        let request = &call.request.call;
         let client = self
             .clients
             .get(&request.connector)
             .ok_or_else(|| PortError::Refused("no such connector".to_owned()))?;
         let outgoing = Outgoing {
-            method: &request.method,
-            path: &request.path,
+            method: &call.method,
+            path: &call.path,
             bearer: Some(secret.reveal()),
             body: (!call.body.is_empty()).then(|| call.body.clone().into_bytes()),
         };

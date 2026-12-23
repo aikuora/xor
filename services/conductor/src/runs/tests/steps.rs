@@ -116,7 +116,10 @@ async fn a_tool_that_reads_then_writes_gets_the_reads_saved_answer_on_replay_wit
     let write = platform
         .sent_with(&run, (2, "notes.create"), (HELLO, &answered(r#"{"id":1}"#)))
         .await;
-    assert_ne!(write["step_id"], read["step_id"]);
+    assert_ne!(
+        platform.claims_of(&write)["step_id"],
+        platform.claims_of(&read)["step_id"]
+    );
     assert_eq!(platform.recorded_sequences(&run).await, [1, 2]);
     assert_eq!(platform.finish(&run, "succeeded").await.status, 204);
     assert_eq!(platform.read_tool_call(&run).await["state"], "succeeded");

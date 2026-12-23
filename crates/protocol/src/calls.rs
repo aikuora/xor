@@ -10,19 +10,18 @@ use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
 use super::models::variant;
-use super::{Answer, Request, one_of, request_example};
+use super::{Answer, SIGNED_REQUEST_EXAMPLE, SIGNED_REQUEST_MAX_CHARS, one_of, signed_request};
 
 /// The longest endpoint a call names, `<connector>.<endpoint>`: two names of 64 characters.
 pub const CALL_ENDPOINT_MAX_CHARS: usize = 129;
 /// The longest body a call sends, in bytes of UTF-8, and so its request's facts, which are never
-/// longer than its body; `AskedCall`, `Call` and `Request` declare it as their `maxLength`, the
+/// longer than its body; `AskedCall`, `Call` and `CallClaims` declare it as their `maxLength`, the
 /// most characters so many bytes hold.
 pub const CALL_BODY_MAX_BYTES: usize = 64 * 1024;
-/// The largest call a unit reads, as JSON: its longest body beside its request's facts as long,
-/// each a JSON string in which every byte of a body may take two, as `"`, `\` and a line break do,
-/// and 16 KiB for the rest of its request, its path, its declaration of up to 64 facts and its
-/// names.
-pub const CALL_MAX_BYTES: usize = 4 * CALL_BODY_MAX_BYTES + 16 * 1024;
+/// The largest call a unit reads, as JSON: its longest signed request beside its longest body, a
+/// JSON string in which every byte may take two, as `"`, `\` and a line break do, and 1 KiB for
+/// the rest.
+pub const CALL_MAX_BYTES: usize = SIGNED_REQUEST_MAX_CHARS + 2 * CALL_BODY_MAX_BYTES + 1024;
 /// Why `conductor` refuses a run's call: the run is not running; the tool does not use the
 /// endpoint; no Grant that applies allows it; its connector has no live credential; it is not the
 /// run's next call; the run made every call it may; it differs from the step saved at its sequence,
@@ -70,7 +69,7 @@ pub struct AskedCall {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(
-    json!({"decision": "send", "request": request_example()}),
+    json!({"decision": "send", "request": SIGNED_REQUEST_EXAMPLE}),
     json!({"decision": "replay", "answer": {"status": 201, "body": "{\"id\":1,\"text\":\"hello\"}"}}),
     json!({"decision": "wait"}),
     json!({"decision": "refused", "reason": "diverged"})
@@ -78,8 +77,10 @@ pub struct AskedCall {
 pub struct CallDecision {
     #[schema(schema_with = decisions)]
     pub decision: String,
+    /// The request `conductor` signed for the call, which `sandbox` carries to `egress` as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request: Option<Request>,
+    #[schema(schema_with = signed_request)]
+    pub request: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,9 +98,9 @@ impl CallDecision {
         }
     }
 
-    /// The call may leave with `request`.
+    /// The call may leave with `request`, signed.
     #[must_use]
-    pub fn send(request: Request) -> Self {
+    pub fn send(request: String) -> Self {
         Self {
             request: Some(request),
             ..Self::decided("send")
@@ -176,13 +177,13 @@ impl ToSchema for ConnectorCallOutcome {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Call, Declaration};
+    use crate::{Call, CallClaims, RequestKeys, RequestPurpose, testing};
 
     use super::*;
 
     /// The largest call the call route lets out is within `CALL_MAX_BYTES` written as JSON: a body
-    /// of `\`, two bytes each in the body and four in the call, beside its facts as long, with the
-    /// longest path, of characters of four bytes, the most facts declared and the longest names.
+    /// of `\`, two bytes each in the body and four in the call, beside its request signed with the
+    /// longest path, of characters of four bytes, and the longest names.
     #[test]
     fn the_largest_call_written_as_json_is_within_its_limit() {
         let pairs = (CALL_BODY_MAX_BYTES - r#"{"t":""}"#.len()) / 2;
@@ -190,8 +191,7 @@ mod tests {
         assert_eq!(body.len(), CALL_BODY_MAX_BYTES);
         assert_eq!(crate::canonical(&body, None).as_deref(), Ok(body.as_str()));
         let name = |first: char| format!("{first}{}", "_".repeat(63));
-        let request = Request {
-            project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
+        let call = CallClaims {
             run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
             step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
             sequence: u32::MAX,
@@ -199,11 +199,20 @@ mod tests {
             endpoint: name('e'),
             method: "DELETE".to_owned(),
             path: format!("/{}", "\u{10ffff}".repeat(1023)),
-            declaration: Some(Declaration {
-                body: (0..64).map(|index| format!("f{index:063}")).collect(),
-            }),
-            facts: body.clone(),
         };
+        let keys = RequestKeys::read(&testing::key_line().unwrap()).unwrap();
+        let request = keys
+            .issue(
+                "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+                RequestPurpose::Connector(call),
+                i64::from(u32::MAX),
+            )
+            .unwrap();
+        assert!(
+            request.len() <= SIGNED_REQUEST_MAX_CHARS,
+            "{} characters",
+            request.len()
+        );
         let written = serde_json::to_vec(&Call { request, body }).unwrap();
         assert!(written.len() <= CALL_MAX_BYTES, "{} bytes", written.len());
     }

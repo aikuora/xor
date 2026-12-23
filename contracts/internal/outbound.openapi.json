@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Outbound requests",
-    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress; not signed yet.",
+    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress. Each code exchange and model call carries the request conductor signed for it, which egress checks before anything else, refusing one whose project, provider, model or issuer differs from the body's.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/v1/models/calls": {
@@ -610,6 +610,7 @@
           "agent",
           "provider",
           "model",
+          "request",
           "call"
         ],
         "properties": {
@@ -630,6 +631,12 @@
           },
           "provider": {
             "$ref": "#/components/schemas/ModelProvider"
+          },
+          "request": {
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 17408,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           },
           "session_id": {
             "type": "string",
@@ -695,14 +702,15 @@
                 }
               ]
             },
-            "model": "gpt-5",
+            "model": "claude-sonnet-4-5",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "provider": {
-              "kind": "openai",
-              "name": "main"
+              "kind": "anthropic",
+              "name": "anthropic"
             },
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJtb2RlbCIsInNlc3Npb25faWQiOiIyYzlkNGUxZi03YTNiLTRjNWQtOGU2Zi0xYTJiM2M0ZDVlNmYiLCJzZXNzaW9uX3N0ZXAiOiJ0MS9hMS8xIiwicHJvdmlkZXIiOnsibmFtZSI6ImFudGhyb3BpYyIsImtpbmQiOiJhbnRocm9waWMifSwibW9kZWwiOiJjbGF1ZGUtc29ubmV0LTQtNSJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
-            "session_step": "t2/a1/1"
+            "session_step": "t1/a1/1"
           }
         ]
       },
@@ -947,14 +955,15 @@
       },
       "OidcTokenRequest": {
         "type": "object",
-        "description": "A code exchange `conductor` asks for: the project whose client secret `egress` opens from\n`vault`, the provider, the client id, and what the sign-in's callback brought.",
+        "description": "A code exchange `conductor` asks for: the project whose client secret `egress` opens from\n`vault`, the provider, the client id, what the sign-in's callback brought, and the request\n`conductor` signed for it.",
         "required": [
           "project_id",
           "issuer",
           "client_id",
           "code",
           "verifier",
-          "redirect_uri"
+          "redirect_uri",
+          "request"
         ],
         "properties": {
           "client_id": {
@@ -982,6 +991,12 @@
             "maxLength": 2048,
             "minLength": 1
           },
+          "request": {
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 17408,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+          },
           "verifier": {
             "type": "string",
             "description": "The PKCE code verifier the sign-in made.",
@@ -997,6 +1012,7 @@
             "issuer": "https://accounts.acme.example",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "redirect_uri": "https://xor.acme.example/v1/sign-in/callback",
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJvaWRjLWNsaWVudCIsImlzc3VlciI6Imh0dHBzOi8vYWNjb3VudHMuYWNtZS5leGFtcGxlIn0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
           }
         ]
@@ -1026,7 +1042,7 @@
       },
       "Recorded": {
         "type": "object",
-        "description": "The record entry written before the call may leave.",
+        "description": "The record entry written: a model call's, before it may leave, or a call's outcome.",
         "required": [
           "entry_id"
         ],

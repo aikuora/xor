@@ -167,6 +167,22 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         serde_json::from_str(&self.required(name)?).map_err(|_| invalid(name, expected))
     }
 
+    /// The secret file `name` names, read with `read`; `expected` says what it must hold.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set or cannot be read, or `read` refuses what it holds, nothing included.
+    pub fn secret_file_of<T, E>(
+        &self,
+        name: &str,
+        expected: &'static str,
+        read: impl FnOnce(&str) -> Result<T, E>,
+    ) -> Result<T, SettingError> {
+        let text = std::fs::read_to_string(self.required(name)?)
+            .map_err(|_| invalid(name, "the path of a readable file"))?;
+        read(text.trim_end_matches(['\n', '\r'])).map_err(|_| invalid(name, expected))
+    }
+
     /// The duration in `name`, a whole number of seconds, minutes or hours such as `90s`, `30m`
     /// or `12h`, in seconds; `None` when it is not set or set to nothing. `expected` says what it
     /// must be, its bounds included, which the caller checks.

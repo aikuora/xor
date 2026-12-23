@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use protocol::{
     Choice, FINGERPRINT_MESSAGES_MAX, Fingerprint, ModelCallOutcome, ModelCallRecord,
-    OUTCOME_MAX_BYTES, Outcome,
+    OUTCOME_MAX_BYTES, Outcome, Purpose,
 };
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
@@ -24,6 +24,7 @@ use super::super::application::{
     ModelCallError, OutcomeError, record_call_outcome, record_model_call, record_outcome,
 };
 use super::super::domain::{ModelCall, SessionStep};
+use super::http::REFUSED_REQUEST;
 
 /// The longest id a provider gives a tool the model chose, in characters.
 const CHOICE_ID_MAX_CHARS: usize = 256;
@@ -76,6 +77,7 @@ fn parse(asked: &ModelCallRecord) -> Option<(ProjectId, ModelCall, String)> {
     responses(
         (status = 201, description = "Recorded: the model call may leave.", body = protocol::Recorded),
         (status = 400, description = "Not of the contract's form: an id, a session step, a name, a model's id or a hash is malformed; nothing is recorded.", body = protocol::Error),
+        (status = 403, description = "Refused: the request is not one conductor signed for this model call, naming its project, session, session step, provider and model, within its time; nothing is recorded.", body = protocol::Error),
         (status = 409, description = "Refused, and recorded with its session and why: the session step is not the current model step of a running turn of the session, the provider and model are not the newest version's for the agent, the provider's key is not live for its name and kind, or the session step is recorded already.", body = protocol::Error),
         (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
         (status = 403, description = "Another caller's key: `sandbox`'s, or a project's own key.", body = protocol::Error),
@@ -85,6 +87,10 @@ async fn model_call_handler(
     State(platform): State<Platform>,
     Json(asked): Json<ModelCallRecord>,
 ) -> Response {
+    let signed = platform.requests.check(&asked.request, Purpose::Model);
+    if !signed.is_ok_and(|claims| asked.is_named_by(&claims)) {
+        return error(StatusCode::FORBIDDEN, REFUSED_REQUEST);
+    }
     let Some((project, call, fingerprint)) = parse(&asked) else {
         return error(
             StatusCode::BAD_REQUEST,

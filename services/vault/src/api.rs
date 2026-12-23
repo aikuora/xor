@@ -37,8 +37,8 @@ impl Modify for ServiceKeys {
 #[openapi(
     info(
         title = "Credential",
-        version = "0.5.0",
-        description = "vault gives conductor each project's public key and stores the credentials sealed for it, one per request, and opens one credential for egress. Each route answers only its own caller, known by its service key."
+        version = "0.6.0",
+        description = "vault gives conductor each project's public key and stores the credentials sealed for it, one per request, and opens one credential for egress, only with a request conductor signed, whose claims alone name the credential, and only once for each request. Each route answers only its own caller, known by its service key."
     ),
     modifiers(&ServiceKeys)
 )]

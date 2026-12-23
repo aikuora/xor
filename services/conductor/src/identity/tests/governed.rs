@@ -6,7 +6,10 @@
 
 use serde_json::{Value, json};
 
+use protocol::{CallClaims, Purpose, RequestPurpose};
+
 use crate::database::testing::sha256;
+use crate::requests::testing::signed;
 
 use super::exchange::END_USER;
 use super::vault::sealed;
@@ -319,21 +322,51 @@ impl Platformed {
         self.record_body(run, request, BODY).await
     }
 
-    /// `egress`'s request to record `run`'s call that `request` names, with `body`; a request that
-    /// names no facts names `body` as them, as `egress` sends a request's facts as its body.
+    /// What the signed `request` names, as its claims are read: the project beside the call.
+    pub fn claims_of(&self, request: &Value) -> Value {
+        let request = request.as_str().unwrap();
+        let claims = self
+            .platform
+            .requests
+            .check(request, Purpose::Connector)
+            .unwrap();
+        let mut named = serde_json::to_value(claims.call().unwrap()).unwrap();
+        named["project_id"] = json!(claims.project_id);
+        named
+    }
+
+    /// The request conductor signs for the call `named` names beside its project, whatever it
+    /// names.
+    pub fn signed(&self, named: &Value) -> Value {
+        let mut call = named.clone();
+        let project = call.as_object_mut().unwrap().remove("project_id").unwrap();
+        let call: CallClaims = serde_json::from_value(call).unwrap();
+        let project = project.as_str().unwrap();
+        json!(signed(
+            &self.platform.requests,
+            project,
+            RequestPurpose::Connector(call)
+        ))
+    }
+
+    /// `egress`'s request to record `run`'s call that `request` names, with `body`: a request
+    /// conductor issued, read back as its claims, or one written as its claims, signed again once it
+    /// names the project, the run, and the run's step at its sequence, or a step of no run, when it
+    /// names no step.
     pub async fn record_body(&self, run: &str, request: &Value, body: &str) -> Answer {
-        let mut request = request.clone();
+        let mut request = if request.is_string() {
+            self.claims_of(request)
+        } else {
+            request.clone()
+        };
         request["project_id"] = self.project.clone().into();
         request["run_id"] = run.into();
-        if request.get("facts").is_none() {
-            request["facts"] = body.into();
-        }
         if request.get("step_id").is_none() {
             let sequence = request["sequence"].as_u64().unwrap_or(1);
             let step = self.step_id(run, sequence).await;
             request["step_id"] = step.unwrap_or_else(|| NO_STEP.to_owned()).into();
         }
-        let body = json!({"request": request, "body": body});
+        let body = json!({"request": self.signed(&request), "body": body});
         let call = Call::new("POST", "/internal/v1/records", &[]).json(&body);
         self.send_to(&self.internal, RECORD, call).await
     }

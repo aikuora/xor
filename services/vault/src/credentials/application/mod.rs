@@ -1,11 +1,11 @@
 //! Storing a sealed credential once it opens for its entry, deleting one, and opening the one
-//! credential `egress` asks for.
+//! credential a signed request names, once.
 
 use crate::database::StoreError;
 use crate::ids::ProjectId;
 
-use super::domain::{Credential, Entry, NotSealed, Wanted, read};
-use super::ports::{OpenError, Opener, SealedStore, Stored};
+use super::domain::{Credential, Entry, NotSealed, Spending, Wanted, read};
+use super::ports::{OpenError, Opener, SealedStore, Spent, Stored};
 
 /// Why a sealed credential is not stored.
 #[derive(Debug, thiserror::Error)]
@@ -71,19 +71,32 @@ pub async fn delete_sealed(
     store.delete(project, entry).await
 }
 
-/// The credential `wanted` names in `project`: the sealed one when stored, and for a model key
-/// only when it was sealed for the kind asked. Every credential is only ever sealed.
+/// Why a credential was not opened.
+#[derive(Debug, thiserror::Error)]
+pub enum Unopened {
+    #[error("the request was already spent")]
+    Spent,
+    #[error(transparent)]
+    Failed(#[from] OpenError),
+}
+
+/// The credential `wanted` names in `project`, for the request `spending`, which it spends at
+/// `now`, so the request opens nothing again: the sealed one when stored, and for a model key only
+/// when it was sealed for the kind asked. Every credential is only ever sealed.
 pub async fn open_credential(
     store: &impl SealedStore,
     opener: &impl Opener,
-    project: &ProjectId,
-    wanted: &Wanted,
-) -> Result<Option<Credential>, OpenError> {
+    (project, wanted): (&ProjectId, &Wanted),
+    (spending, now): (&Spending, i64),
+) -> Result<Option<Credential>, Unopened> {
     let entry = wanted.entry();
-    let sealed = store
-        .sealed(project, entry)
+    let spent = store
+        .spend(project, entry, spending, now)
         .await
         .map_err(|error| OpenError::Failed(error.to_string()))?;
+    let Spent::Now(sealed) = spent else {
+        return Err(Unopened::Spent);
+    };
     let Some(envelope) = sealed.filter(|envelope| wanted.fits(envelope)) else {
         return Ok(None);
     };
@@ -92,5 +105,5 @@ pub async fn open_credential(
         .await?;
     Credential::opened(held)
         .map(Some)
-        .ok_or(OpenError::NotOpened)
+        .ok_or(Unopened::Failed(OpenError::NotOpened))
 }

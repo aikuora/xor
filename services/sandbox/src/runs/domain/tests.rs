@@ -3,18 +3,7 @@ use super::*;
 const RUN: &str = "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22";
 
 fn request() -> Request {
-    Request {
-        project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-        run_id: RUN.to_owned(),
-        step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
-        sequence: 2,
-        connector: "notes".to_owned(),
-        endpoint: "create".to_owned(),
-        method: "POST".to_owned(),
-        path: "/notes".to_owned(),
-        declaration: None,
-        facts: String::new(),
-    }
+    testing::signed(RUN, 2, ("notes", "create"))
 }
 
 fn asked(sequence: u32, endpoint: &str) -> Asked {
@@ -44,6 +33,25 @@ fn a_request_is_taken_only_for_the_call_it_was_issued_for() {
         "",
     ] {
         assert!(!issued_for(&request, RUN, &asked(2, other)), "{other}");
+    }
+}
+
+#[test]
+fn a_request_whose_claims_are_not_a_call_s_is_taken_for_no_call() {
+    let request = request();
+    let mut parts: Vec<&str> = request.split('.').collect();
+    let model = URL_SAFE_NO_PAD.encode(
+        r#"{"jti":"7b1e2c3d-4f5a-4b6c-8d7e-9f0a1b2c3d01","iat":1,"exp":2,"project_id":"0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01","purpose":"model","session_id":"2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f","session_step":"t1/a1/1","provider":{"name":"main","kind":"anthropic"},"model":"m"}"#,
+    );
+    parts[1] = &model;
+    let wanted = asked(2, "notes.create");
+    for other in [
+        parts.join("."),
+        String::new(),
+        "a.b.c".to_owned(),
+        "notes".to_owned(),
+    ] {
+        assert!(!issued_for(&other, RUN, &wanted), "{other}");
     }
 }
 

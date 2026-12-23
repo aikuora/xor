@@ -3,7 +3,7 @@
 
 use link::Link;
 
-use super::super::domain::{Call, Outcome};
+use super::super::domain::{Call, Outcome, Recorded, Request};
 use super::super::ports::{PortError, Recorder};
 use super::convert::{answer_to_wire, call_to_wire};
 
@@ -22,12 +22,12 @@ impl ConductorRecorder {
     }
 }
 
-/// The entry `conductor`, through `client`, recorded at `path` for `body`.
-async fn recorded(
+/// What `conductor`, through `client`, answered once it recorded `body` at `path`.
+async fn answered<T: serde::de::DeserializeOwned>(
     client: &Link,
     path: &str,
     body: &impl serde::Serialize,
-) -> Result<i64, PortError> {
+) -> Result<T, PortError> {
     let unavailable = |error: &dyn std::fmt::Display| PortError::Unavailable(error.to_string());
     let answer = client
         .post_json(path, body)
@@ -36,20 +36,24 @@ async fn recorded(
     if answer.status != RECORDED {
         return Err(PortError::Refused(answer.status.to_string()));
     }
-    answer
-        .json::<protocol::Recorded>()
-        .map(|recorded| recorded.entry_id)
-        .map_err(|error| unavailable(&error))
+    answer.json::<T>().map_err(|error| unavailable(&error))
 }
 
 impl Recorder for ConductorRecorder {
-    async fn record(&self, call: &Call) -> Result<i64, PortError> {
-        recorded(&self.client, RECORDS, &call_to_wire(call)).await
+    async fn record(&self, call: &Call) -> Result<Recorded, PortError> {
+        let recorded: protocol::CallRecorded =
+            answered(&self.client, RECORDS, &call_to_wire(call)).await?;
+        Ok(Recorded {
+            entry: recorded.entry_id,
+            method: recorded.call.method,
+            path: recorded.call.path,
+            facts: recorded.call.facts,
+        })
     }
 
     async fn outcome(
         &self,
-        (call, entry): (&Call, i64),
+        (request, entry): (&Request, i64),
         outcome: Outcome<'_>,
     ) -> Result<(), PortError> {
         let connector_call = match outcome {
@@ -59,11 +63,12 @@ impl Recorder for ConductorRecorder {
             Outcome::Uncertain => protocol::ConnectorCallOutcome::Uncertain {},
         };
         let outcome = protocol::Outcome {
-            project_id: call.request.project_id.clone(),
+            project_id: request.project_id.clone(),
             model_call: None,
             connector_call: Some(connector_call),
         };
         let path = format!("{RECORDS}/{entry}/outcome");
-        recorded(&self.client, &path, &outcome).await.map(drop)
+        let _: protocol::Recorded = answered(&self.client, &path, &outcome).await?;
+        Ok(())
     }
 }

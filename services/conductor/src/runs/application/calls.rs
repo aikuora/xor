@@ -1,8 +1,6 @@
 //! Deciding each call a running run asks for as a step of the run, the first time it asks and on
 //! every replay, and the record's reading and marking of a run's steps.
 
-use std::collections::BTreeSet;
-
 use crate::database::{StoreError, Work, unknown};
 use crate::governance::{Endpoint, Opening};
 use crate::ids::{ProjectId, RunId, StepId};
@@ -21,14 +19,12 @@ pub struct Asked<'a> {
     pub body: &'a str,
 }
 
-/// A call let out as its step, to its endpoint, with the facts its endpoint declares in the body,
-/// `None` for a Grant kept without a declaration, and its step's facts in canonical form.
+/// A call let out as its step, to its endpoint; its facts are its step's, which the record answers
+/// once it records the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sending {
     pub endpoint: Endpoint,
     pub step: StepId,
-    pub body_facts: Option<BTreeSet<String>>,
-    pub facts: String,
 }
 
 /// What the call route answers a call.
@@ -179,7 +175,7 @@ async fn follow(
     (sequence, facts, canonical): (u32, &CallFacts, &str),
 ) -> Result<Decided, StoreError> {
     Ok(match next(steps, (sequence, canonical), facts) {
-        Next::Send(step) => sending(facts, step, canonical),
+        Next::Send(step) => sending(facts, step),
         Next::Replay(step) => checks
             .answer(work, &step)
             .await?
@@ -211,7 +207,7 @@ async fn save(
     };
     let step = store.save_step(work, project, new).await?;
     if decision == StepDecision::Send {
-        return Ok(sending(facts, step, canonical));
+        return Ok(sending(facts, step));
     }
     let effect = exact_effect(&held.tool, &facts.endpoint, canonical)
         .map_err(|error| unknown(&error.to_string()))?;
@@ -236,13 +232,11 @@ async fn save(
     Ok(Decided::Wait)
 }
 
-/// The call `facts` decide let out as `step`, with `canonical`, its facts, which are its step's.
-fn sending(facts: &CallFacts, step: StepId, canonical: &str) -> Decided {
+/// The call `facts` decide let out as `step`.
+fn sending(facts: &CallFacts, step: StepId) -> Decided {
     Decided::Send(Sending {
         endpoint: facts.endpoint.clone(),
         step,
-        body_facts: facts.body_facts.clone(),
-        facts: canonical.to_owned(),
     })
 }
 

@@ -1,10 +1,10 @@
 //! `vault`'s model keys: a model call asks only for its provider's key, by the provider's name and
-//! kind, never a connector's credential.
+//! kind its signed request names, never a connector's credential.
 
 use std::sync::Arc;
 
 use link::{Link, Outgoing};
-use protocol::{Credential, CredentialRequest, ModelProvider};
+use protocol::{Credential, CredentialRequest};
 
 use super::super::domain::Key;
 use super::super::ports::{Keys, PortError};
@@ -29,10 +29,9 @@ impl VaultKeys {
 }
 
 impl Keys for VaultKeys {
-    async fn key(&self, project_id: &str, provider: &ModelProvider) -> Result<Key, PortError> {
-        let asked = CredentialRequest::Model {
-            project_id: project_id.to_owned(),
-            provider: provider.clone(),
+    async fn key(&self, request: &str) -> Result<Key, PortError> {
+        let asked = CredentialRequest {
+            request: request.to_owned(),
         };
         let body = serde_json::to_vec(&asked)
             .map_err(|error| PortError::Unavailable(error.to_string()))?;

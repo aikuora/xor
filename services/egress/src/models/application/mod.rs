@@ -8,7 +8,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use protocol::{ModelCallOutcome, ModelCallRecord, OUTCOME_MAX_BYTES, Outcome, Recorded};
+use protocol::{
+    ModelCallOutcome, ModelCallRecord, OUTCOME_MAX_BYTES, Outcome, Purpose, Recorded,
+    RequestCheckers,
+};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::domain::{
@@ -27,6 +30,10 @@ const LONGEST_WAIT: Duration = Duration::from_secs(2);
 /// Why a model call was not sent; nothing left egress.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CallError {
+    #[error(
+        "refused: not a request conductor signed for this model call, naming its project, session, session step, provider and model"
+    )]
+    NotSigned,
     #[error("egress has no address for a provider of this kind")]
     NoAddress,
     #[error("conductor refused to record the model call: {0}")]
@@ -35,8 +42,10 @@ pub enum CallError {
     Unavailable(String),
 }
 
-/// The ports a model call needs, apart so they are given as one.
+/// The ports a model call needs, apart so they are given as one, with the keys requests are
+/// checked with.
 pub struct Ports<R, K, P> {
+    pub requests: RequestCheckers,
     pub records: R,
     pub keys: K,
     pub providers: P,
@@ -75,12 +84,20 @@ impl<R: Records, K: Keys, P: Providers> CallModel<R, K, P> {
         self
     }
 
-    /// Records `asked`, then sends it on a task of its own, and gives the lines of its answer.
+    /// Records `asked`, once its request checks, at `now`, as one `conductor` signed for it, then
+    /// sends it on a task of its own, and gives the lines of its answer.
     ///
     /// # Errors
     ///
     /// The [`CallError`] it is refused with, before anything is sent.
-    pub async fn run(&self, asked: ModelCallRequest) -> Result<Answering, CallError> {
+    pub async fn run(&self, asked: ModelCallRequest, now: i64) -> Result<Answering, CallError> {
+        let signed = self
+            .ports
+            .requests
+            .check(&asked.request, Purpose::Model, now);
+        if !signed.is_ok_and(|claims| asked.is_named_by(&claims)) {
+            return Err(CallError::NotSigned);
+        }
         if !self.ports.providers.reaches(asked.provider.kind) {
             return Err(CallError::NoAddress);
         }
@@ -91,6 +108,7 @@ impl<R: Records, K: Keys, P: Providers> CallModel<R, K, P> {
             agent: asked.agent.clone(),
             provider: asked.provider.clone(),
             model: asked.model.clone(),
+            request: asked.request.clone(),
             fingerprint: fingerprint(&asked.call),
         };
         let entry = self
@@ -119,7 +137,7 @@ async fn answer<R: Records, K: Keys, P: Providers>(
     answer_time: Duration,
 ) {
     let until = Instant::now() + answer_time;
-    let (mut last, outcome) = match ports.keys.key(&asked.project_id, &asked.provider).await {
+    let (mut last, outcome) = match ports.keys.key(&asked.request).await {
         Ok(key) => {
             let heard = Heard {
                 lines: Mutex::new(Lines::new(key.reveal())),

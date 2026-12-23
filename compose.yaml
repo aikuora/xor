@@ -104,15 +104,17 @@ services:
       XOR_CONDUCTOR_TLS_CERT_FILE: /run/secrets/conductor-tls-cert
       XOR_CONDUCTOR_TLS_KEY_FILE: /run/secrets/conductor-tls-key
       XOR_CONDUCTOR_CA_FILE: /run/secrets/ca
+      XOR_CONDUCTOR_REQUEST_KEYS_FILE: /run/secrets/request-keys
     # Its keys to vault, which stores each OIDC client secret it passes on sealed, and to egress;
-    # the keys it knows sandbox and egress by; the keys it signs platform tokens with, which no
-    # other unit holds; and its internal listener's certificate.
+    # the keys it knows sandbox and egress by; the keys it signs platform tokens and requests with,
+    # which no other unit holds; and its internal listener's certificate.
     secrets:
       - conductor-key
       - outbound-key
       - sandbox-key
       - record-key
       - token-keys
+      - request-keys
       - ca
       - conductor-tls-cert
       - conductor-tls-key
@@ -186,9 +188,10 @@ services:
       XOR_VAULT_TLS_KEY_FILE: /run/secrets/vault-tls-key
       # OpenBao and PostgreSQL are trusted only for the authority's certificates.
       XOR_VAULT_CA_FILE: /run/secrets/ca
-    # Both callers' keys, to know each by its own, the certificate it serves TLS with, and the
-    # authority.
-    secrets: [conductor-key, egress-key, ca, vault-tls-cert, vault-tls-key]
+      XOR_VAULT_REQUEST_KEYS_FILE: /run/secrets/request-public-keys
+    # Both callers' keys, to know each by its own, the public request keys every opening is checked
+    # with, the certificate it serves TLS with, and the authority.
+    secrets: [conductor-key, egress-key, request-public-keys, ca, vault-tls-cert, vault-tls-key]
     volumes:
       - openbao-token:/run/openbao:ro
     networks: [units, database, openbao]
@@ -206,13 +209,21 @@ services:
       XOR_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
       XOR_EGRESS_TLS_CERT_FILE: /run/secrets/egress-tls-cert
       XOR_EGRESS_TLS_KEY_FILE: /run/secrets/egress-tls-key
+      XOR_EGRESS_REQUEST_KEYS_FILE: /run/secrets/request-public-keys
       XOR_EGRESS_CA_FILE: /run/secrets/ca
       XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
       # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
       XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
-    # Its keys to vault and to conductor's record, the key it knows conductor by, the authority,
-    # and its certificate.
-    secrets: [egress-key, record-key, outbound-key, ca, egress-tls-cert, egress-tls-key]
+    # Its keys to vault and to conductor's record, the key it knows conductor by, the public request
+    # keys every request is checked with, the authority, and its certificate.
+    secrets:
+      - egress-key
+      - record-key
+      - outbound-key
+      - request-public-keys
+      - ca
+      - egress-tls-cert
+      - egress-tls-key
     # Alone on `default` beside the units' networks: the only way out.
     networks: [default, units, sandbox]
     depends_on: [conductor, vault]
@@ -257,6 +268,10 @@ secrets:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/sandbox-key
   token-keys:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the token keys}/token-keys
+  request-keys:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/request-keys
+  request-public-keys:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/request-public-keys
   ca:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/ca.pem
   conductor-tls-cert:

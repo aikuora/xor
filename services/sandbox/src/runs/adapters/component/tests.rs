@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use tokio::sync::{Barrier, Notify};
 
+use super::super::super::domain::testing::{sequence_of, signed};
 use super::super::super::domain::{Answer, Asked, Decision, RUN_MEMORY_MAX_BYTES, Request, Stop};
 use super::*;
 use crate::keys::{KEY_BYTES, Key};
@@ -121,18 +122,11 @@ impl CallRoute for Route {
             return ready(Ok(decision.clone()));
         }
         let (connector, name) = endpoint.split_once('.').unwrap();
-        ready(Ok(Decision::Send(Request {
-            project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-            run_id: run_id.to_owned(),
-            step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
-            sequence: asked.sequence,
-            connector: connector.to_owned(),
-            endpoint: name.to_owned(),
-            method: "POST".to_owned(),
-            path: "/notes".to_owned(),
-            declaration: None,
-            facts: String::new(),
-        })))
+        ready(Ok(Decision::Send(signed(
+            run_id,
+            asked.sequence,
+            (connector, name),
+        ))))
     }
 }
 
@@ -157,7 +151,7 @@ enum Held {
 
 impl Egress for Gate {
     async fn send(&self, request: &Request, _: String) -> Result<Answer, String> {
-        self.sent.lock().unwrap().push(request.sequence);
+        self.sent.lock().unwrap().push(sequence_of(request));
         self.called.notify_one();
         match &self.held {
             Held::No => {}

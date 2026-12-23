@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use protocol::{Purpose, RequestCheckers};
 use serde_json::{Map, Value};
 use tokio::sync::Mutex;
 
@@ -16,6 +17,10 @@ use super::ports::{Clock, PortError, ProviderSites, SecretStore};
 /// Why `conductor` gets no answer; no message holds the client secret.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OidcError {
+    #[error(
+        "refused: not a request conductor signed for this code exchange, naming its project and issuer"
+    )]
+    NotSigned,
     #[error("the issuer is not a provider egress is configured to reach")]
     NotConfigured,
     #[error("{0}")]
@@ -30,8 +35,10 @@ pub enum OidcError {
     KeysOnly,
 }
 
-/// The ports the OIDC requests need, apart so they are given as one.
+/// The ports the OIDC requests need, apart so they are given as one, with the keys a code
+/// exchange's request is checked with.
 pub struct Ports<S, V, C> {
+    pub requests: RequestCheckers,
     pub sites: S,
     pub secrets: V,
     pub clock: C,
@@ -77,20 +84,29 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
     }
 
     /// The provider's token response to `exchange`'s code, posted with the project's client secret
-    /// from `vault`.
+    /// from `vault`, once its request checks, at `now`, as one `conductor` signed for it.
     ///
     /// # Errors
     ///
-    /// When the issuer is not configured, is believed only for its key set, the project has no
+    /// When its request does not check or names another project or issuer, the issuer is not
+    /// configured, is believed only for its key set, the project has no
     /// client secret for it, the provider refuses the exchange, or cannot be believed or reached.
-    pub async fn exchange(&self, exchange: &Exchange) -> Result<Map<String, Value>, OidcError> {
+    pub async fn exchange(
+        &self,
+        exchange: &Exchange,
+        now: i64,
+    ) -> Result<Map<String, Value>, OidcError> {
+        let signed = (self.ports.requests).check(&exchange.request, Purpose::OidcClient, now);
+        if !signed.is_ok_and(|claims| exchange.is_named_by(&claims)) {
+            return Err(OidcError::NotSigned);
+        }
         let entry = self.entry(&exchange.issuer)?;
         let known = self.known(entry, None).await?;
         let sign_in = known.endpoints.sign_in.ok_or(OidcError::KeysOnly)?;
         let secret = self
             .ports
             .secrets
-            .client_secret(&exchange.project_id, &exchange.issuer)
+            .client_secret(&exchange.request)
             .await
             .map_err(|error| match error {
                 PortError::Refused => OidcError::NoSecret,

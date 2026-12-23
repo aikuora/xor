@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Record before sending",
-    "description": "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records.",
+    "description": "conductor records a run's call or a model call before egress sends it only with the request conductor signed for it, checked again here, so egress records only what conductor asked for. It records a run's call only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "paths": {
     "/internal/v1/model-calls": {
@@ -85,7 +85,7 @@
     },
     "/internal/v1/records": {
       "post": {
-        "summary": "Writes the record entry of a call that is about to leave, and marks its step sent.",
+        "summary": "Writes the record entry of a call that is about to leave, marks its step sent, and answers the\ncall as recorded, which is all of it `egress` sends.",
         "operationId": "recordCall",
         "requestBody": {
           "content": {
@@ -99,11 +99,11 @@
         },
         "responses": {
           "201": {
-            "description": "Recorded: the call may leave.",
+            "description": "Recorded: the call may leave, only as recorded: its endpoint's method and path, and its step's facts in canonical form.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Recorded"
+                  "$ref": "#/components/schemas/CallRecorded"
                 }
               }
             }
@@ -273,7 +273,7 @@
       },
       "Call": {
         "type": "object",
-        "description": "A run's call: its request and the body to send.",
+        "description": "A run's call: the request `conductor` signed for it and the body its tool gave.",
         "required": [
           "request",
           "body"
@@ -285,29 +285,46 @@
             "maxLength": 65536
           },
           "request": {
-            "$ref": "#/components/schemas/Request"
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 17408,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           }
         },
         "additionalProperties": false,
         "examples": [
           {
             "body": "{\"text\":\"hello\"}",
-            "request": {
-              "connector": "notes",
-              "declaration": {
-                "body": [
-                  "text"
-                ]
-              },
-              "endpoint": "create",
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      },
+      "CallRecorded": {
+        "type": "object",
+        "description": "The record entry written before a run's call may leave, and the call as recorded.",
+        "required": [
+          "entry_id",
+          "call"
+        ],
+        "properties": {
+          "call": {
+            "$ref": "#/components/schemas/RecordedCall"
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "call": {
               "facts": "{\"text\":\"hello\"}",
               "method": "POST",
-              "path": "/notes",
-              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "sequence": 1,
-              "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
-            }
+              "path": "/notes"
+            },
+            "entry_id": 42
           }
         ]
       },
@@ -380,32 +397,6 @@
           },
           {
             "uncertain": {}
-          }
-        ]
-      },
-      "Declaration": {
-        "type": "object",
-        "description": "What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with\nit: the facts that travel in the body, the one place a run's call carries facts.",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The name of each fact the endpoint declares in the body, the only fields a body may hold; at\nmost 64, as many as an endpoint may declare.",
-            "maxItems": 64,
-            "uniqueItems": true
-          }
-        },
-        "additionalProperties": false,
-        "examples": [
-          {
-            "body": [
-              "text"
-            ]
           }
         ]
       },
@@ -624,6 +615,7 @@
           "agent",
           "provider",
           "model",
+          "request",
           "fingerprint"
         ],
         "properties": {
@@ -644,6 +636,12 @@
           },
           "provider": {
             "$ref": "#/components/schemas/ModelProvider"
+          },
+          "request": {
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 17408,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           },
           "session_id": {
             "type": "string",
@@ -672,6 +670,7 @@
               "kind": "anthropic",
               "name": "anthropic"
             },
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJtb2RlbCIsInNlc3Npb25faWQiOiIyYzlkNGUxZi03YTNiLTRjNWQtOGU2Zi0xYTJiM2M0ZDVlNmYiLCJzZXNzaW9uX3N0ZXAiOiJ0MS9hMS8xIiwicHJvdmlkZXIiOnsibmFtZSI6ImFudGhyb3BpYyIsImtpbmQiOiJhbnRocm9waWMifSwibW9kZWwiOiJjbGF1ZGUtc29ubmV0LTQtNSJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
             "session_step": "t1/a1/1"
           }
@@ -829,7 +828,7 @@
       },
       "Recorded": {
         "type": "object",
-        "description": "The record entry written before the call may leave.",
+        "description": "The record entry written: a model call's, before it may leave, or a call's outcome.",
         "required": [
           "entry_id"
         ],
@@ -847,46 +846,18 @@
           }
         ]
       },
-      "Request": {
+      "RecordedCall": {
         "type": "object",
-        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe step `conductor` saved for it, the call's sequence within the run, the endpoint's\ndeclaration and the call's facts. Not signed yet.",
+        "description": "A run's call as `conductor` recorded it, which is all that leaves: its method, its path, and its\nfacts in canonical form, each fact with its name and its value as it leaves, the empty text for\na call without facts. `egress` sends the call built from this alone.",
         "required": [
-          "project_id",
-          "run_id",
-          "step_id",
-          "sequence",
-          "connector",
-          "endpoint",
           "method",
           "path",
           "facts"
         ],
         "properties": {
-          "connector": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1
-          },
-          "declaration": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Declaration",
-                "description": "The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant\nkept without one, which takes any field of the body as a fact."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "endpoint": {
-            "type": "string",
-            "description": "The endpoint's name within its connector, by which the tool calls it.",
-            "maxLength": 64,
-            "minLength": 1
-          },
           "facts": {
             "type": "string",
-            "description": "The call's facts in canonical form, as its step keeps them, the empty text when it has none:\nfor a write, the facts its person approved. Its body holds exactly these, and the body that\nleaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.",
+            "description": "At most 65,536 bytes of UTF-8, as a call's body.",
             "maxLength": 65536
           },
           "method": {
@@ -903,44 +874,14 @@
             "type": "string",
             "maxLength": 1024,
             "minLength": 1
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "sequence": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The call's place among the run's calls, from 1.",
-            "minimum": 1
-          },
-          "step_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The step the call is: the run's call of this sequence, as `conductor` saved it when the run\nfirst asked for it."
           }
         },
         "additionalProperties": false,
         "examples": [
           {
-            "connector": "notes",
-            "declaration": {
-              "body": [
-                "text"
-              ]
-            },
-            "endpoint": "create",
             "facts": "{\"text\":\"hello\"}",
             "method": "POST",
-            "path": "/notes",
-            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "sequence": 1,
-            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
+            "path": "/notes"
           }
         ]
       },

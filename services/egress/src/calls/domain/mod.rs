@@ -6,11 +6,33 @@ mod leaving;
 
 use std::fmt;
 
-pub use leaving::NotItsFacts;
+pub use leaving::{Leaving, NotItsFacts, Recorded};
 
-/// The request for one exact call of a run, as `conductor` issued it when the run asked for the
-/// call; it travels unchanged.
-pub use protocol::Request;
+use protocol::{CallClaims, RequestClaims, RequestPurpose};
+
+/// The request `conductor` signed for one exact call of a run when the run asked for the call,
+/// once its signature checked: as it travels on, unchanged, to the record and to `vault`, and the
+/// project and the call its claims name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub signed: String,
+    pub project_id: String,
+    pub call: CallClaims,
+}
+
+impl Request {
+    /// The request `signed`, whose checked claims are `claims`, when they name a connector call.
+    pub fn of(signed: &str, claims: RequestClaims) -> Option<Self> {
+        match claims.purpose {
+            RequestPurpose::Connector(call) => Some(Self {
+                signed: signed.to_owned(),
+                project_id: claims.project_id,
+                call,
+            }),
+            RequestPurpose::Model(_) | RequestPurpose::OidcClient(_) => None,
+        }
+    }
+}
 
 /// A run's call: its request and the body its tool gave, or, once built, the body that leaves.
 #[derive(Debug, Clone, PartialEq, Eq)]

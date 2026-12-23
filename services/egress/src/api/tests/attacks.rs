@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use super::outbound::{
     FakeClock, GOOGLE, GOOGLE_CERTS, ISSUER, NO_SECRET, PROJECT, PROVIDER, SECRET, TOKEN, document,
-    egress, exchange, google, google_document, key_set, ok, one, paths, provider, vault,
+    egress, exchange, exchange_with, google, google_document, key_set, ok, one, paths, provider,
+    vault,
 };
 
 /// Asks for the provider `issuer` with a key id its key set lacks.
@@ -198,8 +199,7 @@ async fn a_discovery_document_naming_another_issuer_than_a_key_set_providers_is_
 #[tokio::test]
 async fn a_code_is_never_exchanged_with_a_provider_believed_only_for_its_key_set() {
     let (egress, issuer, keys) = google(google_document).await;
-    let mut asked = exchange(PROJECT);
-    asked["issuer"] = GOOGLE.into();
+    let asked = exchange_with(PROJECT, GOOGLE);
     let answer = egress.call(&TOKEN, &[], Some(&asked)).await.unwrap();
     assert_eq!(answer.status, 502);
     assert!(String::from_utf8_lossy(&answer.body).contains("only for its key set"));
