@@ -579,6 +579,19 @@ mod tests {
             ServeConfig::read(&with(&[(DATABASE_URL, "mysql://db")])).unwrap_err(),
             invalid(DATABASE_URL, "a PostgreSQL URL")
         );
+        for unverified in ["postgres://xor@db/x", "postgres://xor@db/x?sslmode=require"] {
+            assert!(
+                ServeConfig::read(&complete(&[(DATABASE_URL, unverified)])).is_err(),
+                "{unverified}"
+            );
+            let migration = with(&[(MIGRATION_DATABASE_URL, unverified)]);
+            assert!(migration_database_url(&migration).is_err(), "{unverified}");
+            let application = with(&[(DATABASE_URL, unverified)]);
+            assert!(
+                application_database_url(&application).is_err(),
+                "{unverified}"
+            );
+        }
 
         assert_eq!(
             ServeConfig::read(&complete(&[(PLATFORM_ADDRESS, "everywhere")])).unwrap_err(),

@@ -3,11 +3,14 @@
 # starts it with the end-to-end tests' overlay, which adds the notes API, and the local run's, under
 # a Compose project named after the worktree, so two worktrees never collide. Only the platform listener and PostgreSQL are
 # published, on 127.0.0.1 only: Docker picks PostgreSQL's host port, and the platform listener's
-# too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. The service
+# too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. Each
+# service is only on the networks of the peers it reaches, internal ones with no way out; only
+# egress is also on `default`, the network of the test external systems and the internet, and
+# conductor and PostgreSQL each on one more, of their published port alone. The service
 # keys and the keys of platform tokens come from files `deploy/local/run.sh` makes once per Compose
 # project, in XOR_SECRETS_DIR; so do, in its `keys` folder, the installation's authority and each
-# server's certificate and key, which `tools/keys` makes. The units reach each other only over TLS
-# 1.3, each trusting only that authority.
+# server's certificate and key, which `tools/keys` makes. The units reach each other, PostgreSQL
+# and OpenBao only over TLS 1.3, each trusting only that authority.
 
 # Every unit's image builds from the repository's Dockerfile, its cargo target cache named after the
 # worktree, which `deploy/local/run.sh` passes as XOR_CARGO_TARGET. The label marks the image as
@@ -20,14 +23,38 @@ x-build: &build
     xor.local: "true"
 
 services:
+  # It serves TLS 1.3 alone with its certificate, and lets a network connection in only over TLS
+  # (`deploy/local/postgres/pg_hba.conf`). It checks that its key is its own user's and readable by
+  # no other, so the entrypoint copies it so before PostgreSQL starts.
   postgres:
     image: postgres:18-alpine
+    entrypoint:
+      - /bin/sh
+      - -c
+      - install -o postgres -g postgres -m 0600 /run/secrets/postgres-tls-key /var/lib/postgresql/server.key && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/secrets/postgres-tls-cert
+      - -c
+      - ssl_key_file=/var/lib/postgresql/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/xor/pg_hba.conf
     environment:
       # A throwaway local database; the units connect with their own roles.
       POSTGRES_PASSWORD: postgres # betterleaks:allow -- the password of a throwaway local database
+    secrets: [postgres-tls-cert, postgres-tls-key]
     volumes:
       - ./services/conductor/database/roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
       - ./services/vault/database/roles.sql:/docker-entrypoint-initdb.d/01-vault.sql:ro
+      - ./deploy/local/postgres/pg_hba.conf:/etc/xor/pg_hba.conf:ro
+    # `database-port` only publishes its port: Docker publishes none from an internal network.
+    networks: [database, database-port]
     ports:
       - "127.0.0.1::5432"
     healthcheck:
@@ -39,7 +66,9 @@ services:
     build: { <<: *build, target: conductor }
     command: ["migrate"]
     environment:
-      XOR_CONDUCTOR_MIGRATION_DATABASE_URL: postgres://xor_migrator:xor_migrator@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+      XOR_CONDUCTOR_MIGRATION_DATABASE_URL: postgres://xor_migrator:xor_migrator@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a throwaway local database
+    secrets: [ca]
+    networks: [database]
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -49,7 +78,9 @@ services:
     build: { <<: *build, target: conductor }
     command: ["install"]
     environment:
-      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a throwaway local database
+    secrets: [ca]
+    networks: [database]
     depends_on:
       conductor-migrate: { condition: service_completed_successfully }
     restart: "no"
@@ -58,7 +89,7 @@ services:
     build: { <<: *build, target: conductor }
     command: ["serve"]
     environment:
-      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
+      XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a throwaway local database
       XOR_CONDUCTOR_VAULT_URL: https://vault:8080
       XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
       # The only way to the OIDC providers console's people sign in through.
@@ -73,6 +104,9 @@ services:
     # Its key to vault, which stores each OIDC client secret it passes on sealed, the keys it signs
     # platform tokens with, which no other unit holds, and its internal listener's certificate.
     secrets: [conductor-key, token-keys, ca, conductor-tls-cert, conductor-tls-key]
+    # `edge` publishes the platform listener, which the notes app reaches too: Docker publishes no
+    # port from an internal network.
+    networks: [edge, units, sandbox, database]
     depends_on:
       conductor-install: { condition: service_completed_successfully }
       vault: { condition: service_started }
@@ -84,13 +118,16 @@ services:
   openbao:
     image: quay.io/openbao/openbao:2.7.4
     command: ["server"]
+    # Its certificate and key, and the authority its own health check trusts it for.
+    secrets: [ca, openbao-tls-cert, openbao-tls-key]
     volumes:
       - ./deploy/local/openbao/openbao.hcl:/openbao/config/openbao.hcl:ro
       - openbao-data:/openbao/file
       - openbao-audit:/openbao/logs
+    networks: [openbao]
     healthcheck:
       # Healthy once it answers, sealed or not: `bao status` exits 1 only when it cannot ask.
-      test: ["CMD-SHELL", "bao status -address=http://127.0.0.1:8200 >/dev/null 2>&1; [ $$? -ne 1 ]"]
+      test: ["CMD-SHELL", "bao status -address=https://127.0.0.1:8200 -tls-server-name=openbao -ca-cert=/run/secrets/ca >/dev/null 2>&1; [ $$? -ne 1 ]"]
       interval: 1s
       retries: 60
 
@@ -101,11 +138,14 @@ services:
     user: root
     entrypoint: ["/bin/sh", "/init/init.sh"]
     environment:
-      BAO_ADDR: http://openbao:8200
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /run/secrets/ca
+    secrets: [ca]
     volumes:
       - ./deploy/local/openbao/init.sh:/init/init.sh:ro
       - openbao-unseal:/openbao/unseal
       - openbao-token:/run/openbao
+    networks: [openbao]
     depends_on:
       openbao: { condition: service_healthy }
     restart: "no"
@@ -114,7 +154,9 @@ services:
     build: { <<: *build, target: vault }
     command: ["migrate"]
     environment:
-      XOR_VAULT_MIGRATION_DATABASE_URL: postgres://xor_vault_migrator:xor_vault_migrator@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
+      XOR_VAULT_MIGRATION_DATABASE_URL: postgres://xor_vault_migrator:xor_vault_migrator@postgres:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a throwaway local database
+    secrets: [ca]
+    networks: [database]
     depends_on:
       postgres: { condition: service_healthy }
     restart: "no"
@@ -123,17 +165,21 @@ services:
     build: { <<: *build, target: vault }
     command: ["serve"]
     environment:
-      XOR_VAULT_DATABASE_URL: postgres://xor_vault:xor_vault@postgres:5432/vault # betterleaks:allow -- the password of a throwaway local database
-      XOR_VAULT_OPENBAO_URL: http://openbao:8200
+      XOR_VAULT_DATABASE_URL: postgres://xor_vault:xor_vault@postgres:5432/vault?sslmode=verify-full&sslrootcert=/run/secrets/ca # betterleaks:allow -- the password of a throwaway local database
+      XOR_VAULT_OPENBAO_URL: https://openbao:8200
       XOR_VAULT_OPENBAO_TOKEN_FILE: /run/openbao/token
       XOR_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
       XOR_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
       XOR_VAULT_TLS_CERT_FILE: /run/secrets/vault-tls-cert
       XOR_VAULT_TLS_KEY_FILE: /run/secrets/vault-tls-key
-    # Both callers' keys, to know each by its own, and the certificate it serves TLS with.
-    secrets: [conductor-key, egress-key, vault-tls-cert, vault-tls-key]
+      # OpenBao and PostgreSQL are trusted only for the authority's certificates.
+      XOR_VAULT_CA_FILE: /run/secrets/ca
+    # Both callers' keys, to know each by its own, the certificate it serves TLS with, and the
+    # authority.
+    secrets: [conductor-key, egress-key, ca, vault-tls-cert, vault-tls-key]
     volumes:
       - openbao-token:/run/openbao:ro
+    networks: [units, database, openbao]
     depends_on:
       vault-migrate: { condition: service_completed_successfully }
       openbao-init: { condition: service_completed_successfully }
@@ -151,6 +197,8 @@ services:
       # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
       XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
     secrets: [egress-key, ca, egress-tls-cert, egress-tls-key]
+    # Alone on `default` beside the units' networks: the only way out.
+    networks: [default, units, sandbox]
     depends_on: [conductor, vault]
 
   sandbox:
@@ -163,6 +211,8 @@ services:
       XOR_SANDBOX_CA_FILE: /run/secrets/ca
     # The authority alone: sandbox serves nothing.
     secrets: [ca]
+    # Only with conductor and egress, its only way out.
+    networks: [sandbox]
     depends_on: [conductor, egress]
 
 # Each caller's service key, which vault knows it by; the installation's authority; and each
@@ -189,6 +239,31 @@ secrets:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/vault.pem
   vault-tls-key:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/vault.key
+  postgres-tls-cert:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/postgres.pem
+  postgres-tls-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/postgres.key
+  openbao-tls-cert:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/openbao.pem
+  openbao-tls-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/openbao.key
+
+# Each network holds only the peers that reach each other, internal, so none of them is a way out:
+# `units` for conductor, egress and vault; `sandbox` for sandbox, conductor and egress; `database`
+# for PostgreSQL, conductor, vault and their one-shot tasks; `openbao` for OpenBao, its preparation
+# and vault. `edge` and `database-port` are not internal only so Docker publishes the platform
+# listener's and PostgreSQL's ports. `default` holds egress and the test external systems.
+networks:
+  units:
+    internal: true
+  sandbox:
+    internal: true
+  database:
+    internal: true
+  openbao:
+    internal: true
+  edge:
+  database-port:
 
 volumes:
   openbao-data:

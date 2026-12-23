@@ -45,7 +45,13 @@ kept in `target/local/<Compose project>/`, never committed; the platform's, Dex'
 app's host ports are kept there too, since Dex's configuration names them, and every other host port
 is left to Docker. So are the installation's authority, each server's certificate and key, made for
 its name alone, and `conductor`'s request keys, which `tools/keys` makes in `keys/` there; the units
-reach each other only over TLS 1.3, each trusting only that authority. The images' cargo target
+reach each other, PostgreSQL and OpenBao only over TLS 1.3, each trusting only that authority, and
+each is only on the Compose networks of the peers it reaches, which are internal: only `egress`
+is on the network of the test external systems and the internet. Docker publishes no port from an
+internal network, so the platform listener's and PostgreSQL's ports each have a network of their
+own, which the notes app alone shares with conductor. PostgreSQL takes a network connection only over TLS, so a client
+on this machine reaches its published port with `sslmode=require` at least; `docker exec` with
+`psql` reaches it through its local socket. The images' cargo target
 cache is named after the worktree, so a worktree's build never reuses what another compiled. The notes web app starts once
 `sh deploy/local/run.sh app-secret <project id>` gives it the secret `console` showed when its client
 id was added ([how](examples/notes/README.md#on-this-repositorys-local-run)).

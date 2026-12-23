@@ -2,6 +2,7 @@
 //! secret is read from a file whose path the environment names.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use ::config::{ServerFiles, SettingError, Settings, every_interface};
 
@@ -14,6 +15,7 @@ const CONDUCTOR_KEY_FILE: &str = "XOR_VAULT_CONDUCTOR_KEY_FILE";
 const EGRESS_KEY_FILE: &str = "XOR_VAULT_EGRESS_KEY_FILE";
 const TLS_CERT_FILE: &str = "XOR_VAULT_TLS_CERT_FILE";
 const TLS_KEY_FILE: &str = "XOR_VAULT_TLS_KEY_FILE";
+const CA_FILE: &str = "XOR_VAULT_CA_FILE";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 
 /// What `vault serve` needs.
@@ -23,8 +25,10 @@ pub struct ServeConfig {
     pub tls: ServerFiles,
     /// Connects as the application role, which owns nothing and cannot bypass row-level security.
     pub database_url: String,
-    /// `OpenBao`, which holds the master key in its Transit engine.
+    /// `OpenBao`, which holds the master key in its Transit engine: an https URL.
     pub openbao_url: String,
+    /// The installation's authority, the only one trusted for `OpenBao`.
+    pub authority: PathBuf,
     /// A token allowed only to encrypt and decrypt with the master key.
     pub openbao_token: String,
     /// The service key each caller sends.
@@ -40,7 +44,8 @@ impl ServeConfig {
             address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
             tls: settings.server_files(TLS_CERT_FILE, TLS_KEY_FILE)?,
             database_url: settings.postgres_url(DATABASE_URL)?,
-            openbao_url: settings.required(OPENBAO_URL)?,
+            openbao_url: settings.internal_url(OPENBAO_URL)?,
+            authority: settings.file(CA_FILE)?,
             openbao_token: settings.secret_file(OPENBAO_TOKEN_FILE)?,
             conductor_key: settings.secret_file(CONDUCTOR_KEY_FILE)?,
             egress_key: settings.secret_file(EGRESS_KEY_FILE)?,
@@ -72,8 +77,13 @@ mod tests {
 
     fn complete() -> Vec<(&'static str, String)> {
         vec![
-            (DATABASE_URL, "postgres://db/vault".to_owned()),
-            (OPENBAO_URL, "http://openbao:8200".to_owned()),
+            (
+                DATABASE_URL,
+                "postgres://xor_vault@db/vault?sslmode=verify-full&sslrootcert=/run/secrets/ca"
+                    .to_owned(),
+            ),
+            (OPENBAO_URL, "https://openbao:8200".to_owned()),
+            (CA_FILE, secret("ca.pem", "the authority")),
             (OPENBAO_TOKEN_FILE, secret("token", "a-token")),
             (CONDUCTOR_KEY_FILE, secret("conductor", "conductor-key")),
             (EGRESS_KEY_FILE, secret("egress", "egress-key")),
@@ -107,6 +117,7 @@ mod tests {
         assert_eq!(config.egress_key, "egress-key");
         assert!(config.tls.certificate.ends_with("vault.pem"));
         assert!(config.tls.key.ends_with("vault.key"));
+        assert!(config.authority.ends_with("ca.pem"));
     }
 
     #[test]
@@ -121,6 +132,13 @@ mod tests {
             (ADDRESS, "everywhere"),
             (TLS_CERT_FILE, "/nowhere/vault.pem"),
             (TLS_KEY_FILE, "/nowhere/vault.key"),
+            (CA_FILE, "/nowhere/ca.pem"),
+            (OPENBAO_URL, "http://openbao:8200"),
+            (DATABASE_URL, "postgres://xor_vault@db/vault"),
+            (
+                DATABASE_URL,
+                "postgres://xor_vault@db/vault?sslmode=require",
+            ),
         ] {
             assert!(read(with(name, value)).is_err(), "{name}={value}");
         }

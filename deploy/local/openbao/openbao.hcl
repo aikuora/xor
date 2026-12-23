@@ -1,14 +1,17 @@
 # OpenBao as the local run's key service: a real server, never in development mode, keeping its
-# data in pebbledb on the `openbao-data` volume. It listens without TLS only on the Compose
-# network, where `vault` and `openbao-init` reach it; no host port is published.
+# data in pebbledb on the `openbao-data` volume. It listens only on its own Compose network, where
+# `vault` and `openbao-init` reach it over TLS 1.3 alone, with the certificate the installation's
+# authority made for its name; no host port is published.
 
 storage "pebbledb" {
   path = "/openbao/file"
 }
 
 listener "tcp" {
-  address     = "0.0.0.0:8200"
-  tls_disable = "true"
+  address         = "0.0.0.0:8200"
+  tls_cert_file   = "/run/secrets/openbao-tls-cert"
+  tls_key_file    = "/run/secrets/openbao-tls-key"
+  tls_min_version = "tls13"
 }
 
 # The container cannot lock memory without the IPC_LOCK capability; a local run's key service

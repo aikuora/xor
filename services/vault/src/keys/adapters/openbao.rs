@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use link::{Answer, ClientError, Link, Outgoing};
+use link::{Answer, Link, Outgoing};
 use serde::{Deserialize, Serialize};
 
 use super::super::domain::{PrivateKey, Wrapped};
@@ -24,12 +24,12 @@ pub struct OpenBaoTransit {
 }
 
 impl OpenBaoTransit {
-    /// `OpenBao` at `base`, such as `http://openbao:8200`, with `token`.
-    pub fn new(base: &str, token: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
+    /// `OpenBao` through `client`, with `token`.
+    pub fn new(client: Link, token: &str) -> Self {
+        Self {
+            client,
             token: token.into(),
-        })
+        }
     }
 
     async fn post(&self, path: &str, body: &impl Serialize) -> Result<Answer, MasterKeyError> {

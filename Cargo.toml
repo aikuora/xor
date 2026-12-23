@@ -52,7 +52,7 @@ sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 config = { path = "crates/config" }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "tls-rustls-aws-lc-rs-native-roots"] }
 testcontainers = "0.28.0"
 thiserror = "2.0.21"
 protocol = { path = "crates/protocol" }

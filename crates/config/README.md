@@ -21,7 +21,10 @@ and refuses an unreadable or empty file, `file` reads the path of a file that ex
 certificate a unit reads once at start, `server_files` the paths of a server's certificate and
 key (`ServerFiles`), `internal_url` reads another unit's base URL, which must be `https`, or `http`
 only on the loopback, by `link`'s own rule, so an address is refused at start exactly when the unit's
-client would refuse it, `postgres_url` refuses a URL of another scheme, `address` reads an address and
+client would refuse it, `postgres_url` refuses a URL of another scheme, or one that names a host
+off the loopback without `sslmode=verify-full` and an `sslrootcert`, so a unit reaches its database
+only over TLS, verifying the server's certificate for its name against the authority that file
+holds, `address` reads an address and
 port with a default, `json` reads JSON of a given type, and `seconds` reads a duration written as
 whole seconds, minutes or hours (`90s`, `30m`, `12h`), leaving its bounds to the unit; each error
 names the setting and what it must be. `every_interface(port)` is the default address a unit listens on in its container.

@@ -1,8 +1,8 @@
 # The platform's units, built from the one Cargo workspace: `docker build --target <unit> .`.
 # Compose builds every unit from here; the build stage is shared, and its caches persist between
-# builds so a change recompiles only what it touches. vault is built on its own, since cargo unifies
-# the features of the packages one build names: it still reaches OpenBao in plain HTTP, which a
-# client built with the system's roots cannot do in an image that holds none.
+# builds so a change recompiles only what it touches. Every unit is built in one cargo build, each
+# with `link`'s TLS: the units reach each other, PostgreSQL and OpenBao over TLS, trusting only the
+# installation's authority.
 # The local run's test model provider, `model`, and the tool that makes an installation's keys,
 # `keys`, have stages of their own that no unit's image builds.
 # Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
@@ -18,8 +18,7 @@ FROM source AS build
 ARG XOR_CARGO_TARGET=xor-cargo-target
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
-    cargo build --release --locked -p conductor -p egress -p sandbox \
-    && cargo build --release --locked -p vault \
+    cargo build --release --locked -p conductor -p egress -p sandbox -p vault \
     && mkdir -p /out \
     && cp target/release/conductor target/release/vault target/release/egress \
       target/release/sandbox /out/

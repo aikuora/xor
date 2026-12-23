@@ -113,16 +113,30 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
             .ok_or_else(refused)
     }
 
-    /// The PostgreSQL connection URL in `name`.
+    /// The PostgreSQL connection URL in `name`, which verifies the server's certificate for its
+    /// name against the authority it names, unless it is on the loopback.
     ///
     /// # Errors
     ///
-    /// When it is not set, or its scheme is not `postgres` or `postgresql`.
+    /// When it is not set, its scheme is not `postgres` or `postgresql`, or it names another host
+    /// than the loopback without `sslmode=verify-full` and an `sslrootcert`.
     pub fn postgres_url(&self, name: &str) -> Result<String, SettingError> {
-        let url = self.required(name)?;
-        match url.split_once("://") {
-            Some(("postgres" | "postgresql", _)) => Ok(url),
-            _ => Err(invalid(name, "a PostgreSQL URL")),
+        let text = self.required(name)?;
+        let url = link::Url::parse(&text).map_err(|_| invalid(name, POSTGRES_URL))?;
+        if !matches!(url.scheme(), "postgres" | "postgresql") {
+            return Err(invalid(name, POSTGRES_URL));
+        }
+        let setting = |key: &str| {
+            url.query_pairs()
+                .find(|(named, _)| named == key)
+                .map(|(_, value)| value.into_owned())
+        };
+        let verified = setting("sslmode").as_deref() == Some("verify-full")
+            && setting("sslrootcert").is_some_and(|path| !path.is_empty());
+        if verified || link::on_loopback(&url) {
+            Ok(text)
+        } else {
+            Err(invalid(name, POSTGRES_TLS))
         }
     }
 
@@ -187,6 +201,9 @@ pub struct ServerFiles {
 
 /// What another unit's base URL must be.
 const INTERNAL_URL: &str = "an https URL, or an http one on the loopback";
+const POSTGRES_URL: &str = "a PostgreSQL URL";
+/// What a database's address must be off the loopback, as PostgreSQL's own clients name it.
+const POSTGRES_TLS: &str = "a PostgreSQL URL with sslmode=verify-full and the authority as sslrootcert, unless on the loopback";
 
 /// The seconds in each unit a duration may be written in.
 const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
@@ -272,16 +289,51 @@ mod tests {
     #[test]
     fn a_postgres_url_names_its_scheme() {
         let read = settings(&[
-            ("SHORT", "postgres://db/x"),
-            ("LONG", "postgresql://db/x"),
-            ("OTHER", "mysql://db/x"),
+            ("SHORT", "postgres://127.0.0.1/x"),
+            ("LONG", "postgresql://localhost/x"),
+            ("OTHER", "mysql://127.0.0.1/x"),
             ("BARE", "postgres"),
         ]);
-        assert_eq!(read.postgres_url("SHORT").unwrap(), "postgres://db/x");
-        assert_eq!(read.postgres_url("LONG").unwrap(), "postgresql://db/x");
-        for name in ["OTHER", "BARE", "UNSET"] {
-            assert!(read.postgres_url(name).is_err(), "{name}");
+        assert_eq!(
+            read.postgres_url("SHORT").unwrap(),
+            "postgres://127.0.0.1/x"
+        );
+        assert_eq!(
+            read.postgres_url("LONG").unwrap(),
+            "postgresql://localhost/x"
+        );
+        for name in ["OTHER", "BARE"] {
+            assert_eq!(read.postgres_url(name), Err(invalid(name, POSTGRES_URL)));
         }
+        assert!(read.postgres_url("UNSET").is_err());
+    }
+
+    #[test]
+    fn a_database_off_the_loopback_is_reached_only_verifying_its_certificate() {
+        let verified = "postgres://xor@postgres:5432/x?sslmode=verify-full&sslrootcert=/run/ca.pem";
+        assert_eq!(
+            settings(&[("URL", verified)]).postgres_url("URL").unwrap(),
+            verified
+        );
+        for refused in [
+            "postgres://xor@postgres:5432/x",
+            "postgres://xor@postgres:5432/x?sslmode=require&sslrootcert=/run/ca.pem",
+            "postgres://xor@postgres:5432/x?sslmode=verify-ca&sslrootcert=/run/ca.pem",
+            "postgres://xor@postgres:5432/x?sslmode=verify-full",
+            "postgres://xor@postgres:5432/x?sslmode=verify-full&sslrootcert=",
+            "postgres://xor@10.0.0.7:5432/x?sslmode=disable",
+        ] {
+            assert_eq!(
+                settings(&[("URL", refused)]).postgres_url("URL"),
+                Err(invalid("URL", POSTGRES_TLS)),
+                "{refused}"
+            );
+        }
+        let local = "postgres://xor@127.0.0.1:5432/x?sslmode=disable";
+        assert_eq!(
+            settings(&[("URL", local)]).postgres_url("URL").unwrap(),
+            local
+        );
     }
 
     #[test]

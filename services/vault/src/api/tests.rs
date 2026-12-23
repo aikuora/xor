@@ -138,7 +138,7 @@ pub async fn stack() -> Stack {
     let database = database().await;
     let transit = transit().await;
     let start = Start {
-        openbao_url: &transit,
+        openbao: link::Link::new(&transit).unwrap(),
         openbao_token: TRANSIT_TOKEN,
         conductor_key: CONDUCTOR_KEY,
         egress_key: EGRESS_KEY,

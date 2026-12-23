@@ -24,7 +24,10 @@ the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`
 the internal listener alone over TLS 1.3 with `link`'s listener, with the certificate and key in
 the files `XOR_CONDUCTOR_TLS_CERT_FILE` and `XOR_CONDUCTOR_TLS_KEY_FILE`, read once at start,
 connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
-bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
+bypass row-level security. Every database URL, `conductor migrate`'s
+(`XOR_CONDUCTOR_MIGRATION_DATABASE_URL`) and `conductor install`'s too, names
+`sslmode=verify-full` and the authority as `sslrootcert` unless its host is on the loopback, so
+conductor reaches PostgreSQL only over TLS, verifying its certificate for its name. Each query runs in a transaction that sets `xor.project_id`, so it sees
 only its project's rows. What a project admin does and its record entry commit together: the
 module that does it begins one transaction (`Work`), each module writes its own rows in it through
 its ports, and it commits once, so neither is ever kept without the other. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
