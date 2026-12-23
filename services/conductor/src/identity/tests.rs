@@ -6,11 +6,13 @@
 //! tokens for platform tokens in `exchange`, whose fake providers shaped as Google and as Apple sign
 //! theirs with `jsonwebtoken`; every end user's call carries one. A governance client signs a
 //! project admin in for a governance token in `clients`, has its acts performed in
-//! `client_acts`, and calls from its own origin in `cross_origin`. Every answer conductor gives is checked against its contract. Each attack the
-//! security zones name has its own test, named as the attack, in `tokens`, `sign_in`, `sessions`,
-//! `acts`, `exchange`, `end_users`, `apps`, `clients`, `client_acts` and `cross_origin`, and in governance's,
-//! credentials' and the record's tests, which use this harness and `modelled`'s model providers
-//! and agents.
+//! `client_acts`, and calls from its own origin in `cross_origin`. A team project's admins sign in
+//! at the team issuer, which the fake plays too, in `team` and `team_tokens`. Every answer
+//! conductor gives is checked against its contract. Each attack the security zones name has its
+//! own test, named as the attack, in `tokens`, `sign_in`, `sessions`, `acts`, `exchange`,
+//! `end_users`, `apps`, `clients`, `client_acts`, `cross_origin`, `team` and `team_tokens`, and in
+//! governance's, credentials' and the record's tests, which use this harness and `modelled`'s model
+//! providers and agents.
 
 mod acts;
 mod apps;
@@ -23,6 +25,8 @@ pub mod governed;
 pub mod modelled;
 mod sessions;
 mod sign_in;
+mod team;
+mod team_tokens;
 mod tokens;
 pub mod vault;
 
@@ -49,7 +53,7 @@ use tower::ServiceExt;
 use crate::callers::testing::keyed;
 use crate::database::testing::{Database, database};
 use crate::platform::Platform;
-use crate::platform::testing::{ORIGIN, local, with};
+use crate::platform::testing::{ORIGIN, TEAM_CLIENT, TEAM_ISSUER, local, with};
 use crate::tenancy::{PgTenancy, install};
 use crate::vault::VaultApi;
 use crate::{internal_api, platform_api};
@@ -142,7 +146,7 @@ fn provided(provided: &Provided, issuer: &str, kid: Option<&str>) -> Option<(Vec
     if let Some((keys, keys_only)) = provided.others.get(issuer) {
         return Some((keys.clone(), *keys_only));
     }
-    if ![ISSUER, OTHER_ISSUER].contains(&issuer) {
+    if ![ISSUER, OTHER_ISSUER, TEAM_ISSUER].contains(&issuer) {
         return None;
     }
     let keys = match kid {
@@ -167,6 +171,7 @@ async fn provider(State(egress): State<Egress>, Json(asked): Json<Value>) -> Res
     let mut answer = json!({"key_set": {"keys": keys}});
     if !keys_only {
         answer["authorization_endpoint"] = format!("{issuer}/authorize").into();
+        answer["token_endpoint"] = format!("{issuer}/token").into();
     }
     Json(answer).into_response()
 }
@@ -512,10 +517,10 @@ impl Platformed {
     /// The claims of an ID token from `issuer` for `subject`, for the sign-in that sent `nonce`.
     pub async fn claims(&self, issuer: &str, subject: &str, nonce: &str) -> Value {
         let now = self.now().await;
-        let audience = if issuer == ISSUER {
-            CLIENT
-        } else {
-            OTHER_CLIENT
+        let audience = match issuer {
+            ISSUER => CLIENT,
+            TEAM_ISSUER => TEAM_CLIENT,
+            _ => OTHER_CLIENT,
         };
         json!({
             "iss": issuer, "aud": audience, "sub": subject, "nonce": nonce,
@@ -566,6 +571,7 @@ impl Platformed {
             "person" => "SELECT count(*) FROM person",
             "project_admin" => "SELECT count(*) FROM project_admin",
             "console_session" => "SELECT count(*) FROM console_session",
+            "claimed_admin" => "SELECT count(*) FROM claimed_admin",
             _ => "SELECT count(*) FROM record_entry WHERE kind = 'sign_in.refused'",
         };
         sqlx::query_scalar(query)

@@ -12,7 +12,8 @@ use crate::platform::Platform;
 use crate::record::{EntryKind, PgRecord, record_act, record_refused_sign_in, refused_sign_ins};
 use crate::tenancy::{
     AppRefusal, PgTenancy, SignInRefusal, add_app, app_added, authenticated_app, is_project_admin,
-    open_invitation, redeem, remove_app, sign_in_client, trusted_issuers,
+    is_team_project, keep_claim, open_invitation, redeem, remove_app, sign_in_client,
+    trusted_issuers,
 };
 use crate::vault::VaultError;
 
@@ -58,6 +59,19 @@ impl Tenants for PgTenancy {
         (issuer, subject): (&str, &str),
     ) -> Result<bool, StoreError> {
         is_project_admin(self, project, issuer, subject).await
+    }
+
+    async fn team(&self, project: &ProjectId) -> Result<bool, StoreError> {
+        is_team_project(self, project).await
+    }
+
+    async fn keep_claim(
+        &self,
+        work: &mut Work,
+        person: (&str, &str),
+        names: bool,
+    ) -> Result<(), StoreError> {
+        keep_claim(self, work, person, names).await
     }
 }
 

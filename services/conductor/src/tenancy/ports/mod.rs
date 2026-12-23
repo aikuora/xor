@@ -10,13 +10,16 @@ use crate::database::{StoreError, Work};
 use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
 pub use crate::vault::VaultError;
 
-use super::domain::{App, AppRefusal, AppSecret, NewProject, ProviderClient, SecretState};
+use super::domain::{
+    App, AppRefusal, AppSecret, NewProject, Provider, ProviderClient, SecretState,
+};
 
-/// A project just made: its id, and the token of its first project admin's invitation, shown once.
+/// A project just made: its id, and the token of its first project admin's invitation, shown once;
+/// a team project has none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
     pub project: ProjectId,
-    pub invitation_token: String,
+    pub invitation_token: Option<String>,
 }
 
 /// A deploy credential just made: its secret, shown once, and when it expires (RFC 3339, UTC).
@@ -69,8 +72,9 @@ pub trait TenancyStore: Sync {
         secret: &str,
     ) -> impl Future<Output = Result<Option<OperatorId>, StoreError>> + Send;
 
-    /// Makes `project` for `operator`, with its trusted identity providers and the invitation of its
-    /// first project admin, as part of a work in the new project, which its caller commits.
+    /// Makes `project` for `operator`, with its trusted identity providers and, unless the team
+    /// governs it, the invitation of its first project admin, as part of a work in the new project,
+    /// which its caller commits.
     fn create_project(
         &self,
         operator: &OperatorId,
@@ -106,7 +110,8 @@ pub trait TenancyStore: Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 
-    /// How many project admins `project` has, counting each invited one.
+    /// How many project admins `project` has: each claimed one of a team project, and each invited
+    /// one of any other.
     fn project_admins(
         &self,
         project: &ProjectId,
@@ -150,12 +155,30 @@ pub trait TenancyStore: Sync {
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// Whether the person `issuer` vouched for as `subject` is a project admin of `project`.
+    /// Whether the person `issuer` vouched for as `subject` is a project admin of `project`: by the
+    /// team issuer's role claim in a team project, and by a redeemed invitation in any other.
     fn is_project_admin(
         &self,
         project: &ProjectId,
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the builder's team governs `project`; `false` for a project that does not exist.
+    fn is_team(&self, project: &ProjectId)
+    -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The engine's team issuer and its client id there, as the operator configured it.
+    fn team_issuer(&self) -> Option<&Provider>;
+
+    /// Keeps, as part of `work` in a team project, whether the team issuer's role claim named the
+    /// project for the person `issuer` vouched for as `subject`, who exists when it did; an
+    /// invitation project keeps nothing.
+    fn keep_claim(
+        &self,
+        work: &mut Work,
+        person: (&str, &str),
+        names: bool,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Lists `app`, `(issuer, client_id)`, as part of `work`, added by `person`; the secret it is
     /// given, shown once, or why it cannot be added.

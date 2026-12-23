@@ -1,20 +1,22 @@
 //! The OIDC relying party, `openidconnect`: it builds the authorization request with its own random
 //! state, nonce and PKCE verifier, and verifies an ID token's signature, issuer, audience, expiry
-//! and nonce against the key set `egress` answered. Only RS256 is accepted, the library's default
-//! and what Dex and the common providers sign with, so no token chooses `none` or a shared secret.
+//! and nonce against the key set `egress` answered, then reads the team issuer's role claim beside
+//! the standard ones. Only RS256 is accepted, the library's default and what Dex and the common
+//! providers sign with, so no token chooses `none` or a shared secret.
 
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use openidconnect::core::{
-    CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreIdTokenVerifier,
-    CoreJsonWebKeySet,
+    CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreGenderClaim, CoreIdTokenVerifier,
+    CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm,
 };
 use openidconnect::{
-    AuthUrl, ClaimsVerificationError, ClientId, CsrfToken, IssuerUrl, LoginHint, Nonce,
-    PkceCodeChallenge, RedirectUrl, SignatureVerificationError,
+    AdditionalClaims, AuthUrl, ClaimsVerificationError, ClientId, CsrfToken, IdToken, IssuerUrl,
+    LoginHint, Nonce, PkceCodeChallenge, RedirectUrl, SignatureVerificationError,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::super::ports::{Authorization, Expected, RelyingParty, Request, Unverified, Verified};
@@ -25,6 +27,20 @@ const CODE_BYTES: u32 = 32;
 /// The relying party; it holds nothing, since every request names its provider.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Oidc;
+
+/// The claims read beside the standard ones: the team issuer's role claim, whatever its form, which
+/// the domain judges; any other provider's token leaves it absent, or it is never read.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+struct RoleClaim {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    xor_project_admin: Option<Value>,
+}
+
+impl AdditionalClaims for RoleClaim {}
+
+/// An ID token with the role claim.
+type ClaimedIdToken =
+    IdToken<RoleClaim, CoreGenderClaim, CoreJweContentEncryptionAlgorithm, CoreJwsSigningAlgorithm>;
 
 /// The key id an ID token's header names, which the library does not expose.
 fn kid(id_token: &str) -> Option<String> {
@@ -72,7 +88,7 @@ impl RelyingParty for Oidc {
     }
 
     fn verify(&self, id_token: &str, expected: &Expected<'_>) -> Result<Verified, Unverified> {
-        let token: CoreIdToken = id_token.parse().map_err(|_| Unverified::Refused)?;
+        let token: ClaimedIdToken = id_token.parse().map_err(|_| Unverified::Refused)?;
         let key_set: CoreJsonWebKeySet =
             serde_json::from_value(Value::Object(expected.key_set.clone()))
                 .map_err(|_| Unverified::Refused)?;
@@ -87,6 +103,7 @@ impl RelyingParty for Oidc {
             Ok(claims) => Ok(Verified {
                 subject: claims.subject().to_string(),
                 auth_time: claims.auth_time().map(|moment| moment.timestamp()),
+                project_admin: claims.additional_claims().xor_project_admin.clone(),
             }),
             Err(ClaimsVerificationError::SignatureVerification(
                 SignatureVerificationError::NoMatchingKey,

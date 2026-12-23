@@ -32,11 +32,11 @@ pub struct KeyFileError;
 /// A key kept: its private half, which signs only while it is first, and its public half, which
 /// checks and is published by its RFC 7638 thumbprint.
 // It never derives `Debug`, so its private half cannot be printed.
-struct Kept {
-    signing: EncodingKey,
+pub(super) struct Kept {
+    pub(super) signing: EncodingKey,
     checking: DecodingKey,
-    public: Jwk,
-    kid: String,
+    pub(super) public: Jwk,
+    pub(super) kid: String,
 }
 
 /// The keys of platform tokens, as the operator's file lists them: the first signs, and each one
@@ -47,7 +47,8 @@ pub struct TokenKeys {
 }
 
 impl Kept {
-    fn read(line: &str) -> Result<Self, KeyFileError> {
+    /// The key whose PKCS#8 `line` holds in base64, its public half named by its thumbprint.
+    pub(super) fn read(line: &str) -> Result<Self, KeyFileError> {
         let der = STANDARD.decode(line.trim()).map_err(|_| KeyFileError)?;
         let signing = EncodingKey::from_ed_der(&der);
         let mut public =

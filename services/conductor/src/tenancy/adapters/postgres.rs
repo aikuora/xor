@@ -8,24 +8,48 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use crate::database::{StoreError, Work, in_project, random as secret, unknown};
 use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
 
-use super::super::domain::{App, AppRefusal, AppSecret, NewProject, ProviderClient, SecretState};
+use super::super::domain::{
+    App, AppRefusal, AppSecret, NewProject, Provider, ProviderClient, SecretState,
+};
 use super::super::ports::{Claim, Created, DeployCredential, TenancyStore};
 use super::apps;
-
-/// The role a project admin's invitation names in its row.
-const INVITED_ROLE: &str = "project_admin";
+use super::team::{self, INVITED_ROLE};
 /// Serializes the making of the first operator, so two first starts make one credential.
 const FIRST_OPERATOR_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.first_operator'))";
 
 #[derive(Clone)]
 pub struct PgTenancy {
     pool: PgPool,
+    /// The engine's team issuer, with the engine's client id there; `None` on an engine run alone.
+    team: Option<Provider>,
 }
 
 impl PgTenancy {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self { pool, team: None }
     }
+
+    /// The same store, on an engine whose team issuer is `team`.
+    #[must_use]
+    pub fn with_team(self, team: Option<Provider>) -> Self {
+        Self { team, ..self }
+    }
+}
+
+/// The invitation of a project's first project admin, as part of its work: the token it opens with,
+/// shown once.
+async fn invite(work: &mut Work, project: &ProjectId) -> Result<String, StoreError> {
+    let token = secret(work.connection()).await?;
+    sqlx::query(
+        "INSERT INTO invitation (project_id, token_hash, role)
+         VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), $3)",
+    )
+    .bind(project.as_str())
+    .bind(&token)
+    .bind(INVITED_ROLE)
+    .execute(work.connection())
+    .await?;
+    Ok(token)
 }
 
 /// A trusted provider's row, locked `FOR UPDATE` in its project's transaction until the claim ends.
@@ -118,14 +142,15 @@ impl TenancyStore for PgTenancy {
             .await?;
         let id = ProjectId::parse(&id).map_err(|error| unknown(&error.0))?;
         let mut work = Work::begin(&self.pool, &id).await?;
-        let transaction = work.connection();
         sqlx::query(
-            "INSERT INTO project (project_id, operator_id, name) VALUES ($1::uuid, $2::uuid, $3)",
+            "INSERT INTO project (project_id, operator_id, name, team)
+             VALUES ($1::uuid, $2::uuid, $3, $4)",
         )
         .bind(id.as_str())
         .bind(operator.as_str())
         .bind(&project.name)
-        .execute(&mut *transaction)
+        .bind(project.team)
+        .execute(work.connection())
         .await?;
         let (issuers, client_ids): (Vec<&str>, Vec<&str>) = project
             .providers
@@ -140,21 +165,16 @@ impl TenancyStore for PgTenancy {
         .bind(id.as_str())
         .bind(&issuers)
         .bind(&client_ids)
-        .execute(&mut *transaction)
+        .execute(work.connection())
         .await?;
-        let token = secret(transaction).await?;
-        sqlx::query(
-            "INSERT INTO invitation (project_id, token_hash, role)
-             VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), $3)",
-        )
-        .bind(id.as_str())
-        .bind(&token)
-        .bind(INVITED_ROLE)
-        .execute(&mut *transaction)
-        .await?;
+        let invitation_token = if project.team {
+            None
+        } else {
+            Some(invite(&mut work, &id).await?)
+        };
         let created = Created {
             project: id,
-            invitation_token: token,
+            invitation_token,
         };
         Ok((work, created))
     }
@@ -218,12 +238,7 @@ impl TenancyStore for PgTenancy {
     }
 
     async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM invitation WHERE role = $1")
-            .bind(INVITED_ROLE)
-            .fetch_one(&mut *transaction)
-            .await?;
-        u32::try_from(count).map_err(|_| unknown(&count.to_string()))
+        team::admins(&self.pool, project).await
     }
 
     async fn claim(
@@ -318,16 +333,27 @@ impl TenancyStore for PgTenancy {
     async fn is_project_admin(
         &self,
         project: &ProjectId,
-        (issuer, subject): (&str, &str),
+        person: (&str, &str),
     ) -> Result<bool, StoreError> {
+        team::is_admin(&self.pool, project, person).await
+    }
+
+    async fn is_team(&self, project: &ProjectId) -> Result<bool, StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM project_admin WHERE issuer = $1 AND subject = $2)",
-        )
-        .bind(issuer)
-        .bind(subject)
-        .fetch_one(&mut *transaction)
-        .await?)
+        team::is_team(&mut transaction).await
+    }
+
+    fn team_issuer(&self) -> Option<&Provider> {
+        self.team.as_ref()
+    }
+
+    async fn keep_claim(
+        &self,
+        work: &mut Work,
+        person: (&str, &str),
+        names: bool,
+    ) -> Result<(), StoreError> {
+        team::keep_claim(work, person, names).await
     }
 
     async fn add_app(

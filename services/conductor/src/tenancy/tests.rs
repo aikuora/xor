@@ -1,8 +1,10 @@
 //! Tenancy against conductor's own migrations in PostgreSQL 18, through the operation API as
 //! `conductor serve` serves it, so every answer is one the contract declares. Each provider's
-//! client secret has its own tests, in `providers`, with a fake of `vault`.
+//! client secret has its own tests, in `providers`, with a fake of `vault`, and team projects
+//! theirs, in `team`.
 
 mod providers;
+mod team;
 
 use schema::{Operation, Served};
 use serde_json::{Value, json};

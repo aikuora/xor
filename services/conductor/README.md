@@ -79,8 +79,15 @@ is how long `egress` reads a model's answer, as
 `link`'s call time limits for lost. Only a test that waits for a lost call shortens it. `XOR_CONDUCTOR_CONSOLE_DIR` is the folder of `console`'s build, read whole at start and
 served under `/console/`; without it no console is served. `XOR_CONDUCTOR_LOCAL_ISSUERS=true` lets a
 project trust an `http://localhost` issuer, such as a local Dex; only the local stack sets it, and
-without it a project trusts only `https://` issuers. It refuses to start with a missing or invalid
-setting.
+without it a project trusts only `https://` issuers. `XOR_CONDUCTOR_TEAM_ISSUER` is the team issuer,
+which signs in the builder's team, as JSON with exactly `issuer` and the engine's `client_id` there
+and no secret: `{"issuer": "https://id.acme.example", "client_id": "xor"}`, the issuer under the
+same rules as a project's; unset, the engine has none and makes no team project.
+`XOR_CONDUCTOR_ENGINE_KEY_FILE` is the file of the engine's own key (a Compose secret), apart from
+the token and request keys and never rotated with them: exactly one line, an Ed25519 private key in
+PKCS#8, in base64, which `tools/keys` makes; it signs the client assertions a sign-in at the team
+issuer authenticates with, and the operation API answers its public half. It refuses to start with
+a missing or invalid setting.
 
 ```mermaid
 flowchart LR
@@ -374,13 +381,17 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   `meter_model_tokens`, `meter_execution`, `meter_compute`, `Execution`, `model_tokens_of`, the
   tokens metered against some entries, and the usage route.
 - **tenancy** owns `operator_credential`, `project`, `trusted_provider`, `app_client`,
-  `invitation`, `project_admin` and `deploy_credential`. Every credential and invitation is a random
+  `invitation`, `project_admin`, `claimed_admin` and `deploy_credential`. Every credential and invitation is a random
   value from PostgreSQL's
   `gen_random_uuid()`, kept only as its `sha256()`. A project is made by an operator, with the OIDC
   providers it trusts, each an `https://` issuer, or an `http://localhost` one where the operator
   set `XOR_CONDUCTOR_LOCAL_ISSUERS`, and the platform's client id there (1 to 255 printable
   characters without whitespace), set only then, and the invitation of its first project admin,
-  whose path is that admin's page of `console`, `/console/<project>/invitations/<token>`; a deploy credential lets a builder deploy one project for an hour, and another operator's
+  whose path is that admin's page of `console`, `/console/<project>/invitations/<token>`. A team
+  project, made only on an engine with a team issuer (`422` otherwise), is governed by the
+  builder's team: it may trust no provider of its own, at most 8 for its apps' end users, gets no
+  invitation, and its admins sign in at the team issuer alone, with the engine's client id there;
+  whether a project is one is set only when it is made, and conductor may not change it. A deploy credential lets a builder deploy one project for an hour, and another operator's
   project is not found; each project and deploy credential is recorded with the operator who made
   it, in the transaction that makes it. Each provider's client secret is sealed by the operator's
   tool for the
@@ -392,9 +403,13 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   `vault` stored it. Both routes hold the provider's row (`FOR UPDATE`) from the check until the
   ticket is issued or spent, so two requests about one secret never interleave, and a stored
   secret is never replaced, so the operator cannot lock the project admins out. A person becomes a
-  project admin only by redeeming an invitation, which a redemption uses up: `project_admin` keeps
-  their issuer and subject with the invitation, and conductor may only add such a row, never
-  change or remove one. An app of a trusted provider is listed by its issuer and client id there,
+  project admin of a project that is not a team project only by redeeming an invitation, which a
+  redemption uses up: `project_admin` keeps their issuer and subject with the invitation, and
+  conductor may only add such a row, never change or remove one. A team project's admins are the
+  people whose last sign-in at the team issuer carried a role claim naming it: `claimed_admin` keeps
+  each with the claim's time, a sign-in whose claim names the project writing or refreshing the row
+  and one whose claim does not deleting it, and no invitation counts there; which source a project
+  uses is read in the same query as its admins, and the deploy API counts its admins by it. An app of a trusted provider is listed by its issuer and client id there,
   added and removed only as a project admin's acts; its secret, a random value from
   `gen_random_uuid()`, is shown once and kept only as its `sha256()`, and an exchange compares the
   secret presented with every app of that client id. A unique index over every project's rows lets
@@ -404,9 +419,10 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   apart. Removing an app deletes its row holding its tokens alone (a transaction-scoped advisory
   lock per project and client id, which each exchange and each token's check holds shared), so each
   is judged wholly before or after it; adding it again writes a new `added_at`. Interface:
-  `install`, `deploy_allowed`, `project_admins`, `sign_in_client`
+  `install`, `operator_valid`, `deploy_allowed`, `project_admins`, `sign_in_client`
   (the client id a sign-in through a provider uses, refusing, by name, a provider whose secret is
-  not stored), `trusted_issuers`, `open_invitation`, `redeem`, `is_project_admin`,
+  not stored, and the engine's at the team issuer for a team project), `trusted_issuers`,
+  `is_team_project`, `keep_claim`, `open_invitation`, `redeem`, `is_project_admin`,
   `operated_project` (the project an operation route names, when its operator made it), `add_app`, `remove_app`, `authenticated_app`, `app_added`,
   `is_app`, the operation routes and `console`'s route of the apps. Its `CredentialStore` port is
   served by conductor's client of `vault`
@@ -462,7 +478,13 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   platform's client id as audience, the sign-in's nonce, and an expiry not yet past. Redeeming an
   invitation names the person a project admin; any other sign-in opens a session only for one, and
   anyone else is refused, with a record entry naming their issuer and subject and no person kept,
-  at most 5 entries per person an hour. A session, cookie `__Host-xor_session` (`SameSite=Strict`),
+  at most 5 entries per person an hour. At the team issuer, `egress` exchanges the code with a
+  client assertion (RFC 7523) in place of a secret: signed EdDSA with the engine's own key, naming
+  it by its RFC 7638 thumbprint, with the engine's client id as `iss` and `sub`, the token endpoint
+  the issuer's discovery document names as `aud`, a random `jti`, and an expiry 60 seconds on. The
+  ID token gets the same checks, then its `xor_project_admin` claim, a list of at most 256 project
+  ids, counts only when it names this project: the person is then kept and named a project admin,
+  and otherwise their `claimed_admin` row is deleted and they are refused as anyone else is. A session, cookie `__Host-xor_session` (`SameSite=Strict`),
   keeps the provider's ID and access tokens, which never reach the browser, never a refresh token,
   counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out,
   or, once expired, when the project's next session opens, so its tokens are not kept longer.
@@ -510,7 +532,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   person's issuer with `prompt=login` and `max_age=0`; the code it sends back is never traded, and
   performing the act spends it, with its verifier, through a governance token of the same person
   and client, then as any act. Adding and removing an app are acts too, naming its issuer and
-  client id, and adding one answers its secret.
+  client id, and adding one answers its secret. The operation API's `readEngineKey` answers the
+  engine's own public key, as a JWK named by its thumbprint, to the operator, so the team issuer
+  registers it; it is no key of platform or governance tokens.
   An app trades its end user's ID token for a platform token at the token exchange (RFC 8693),
   authenticating with HTTP Basic (RFC 6749, section 2.3.1) as an app the project lists. The ID
   token is checked with `jsonwebtoken`: RS256 only, whatever its header says, with the key its key
@@ -720,9 +744,9 @@ one, each connector's credential, each declared model provider's key and where a
 stands, every one of which checks the
 session and the project-admin role again, and whose requests that change something must carry the
 platform's `Origin` and a JSON body, or are answered `403` and `415`), the
-[operation API](../../contracts/external/operation.openapi.json) (projects, each provider's sealed
-client secret and deploy credentials, a project's sessions with each one's trace, and a project's
-usage over a period, per meter and kind and per person who asked, with the operator's credential
+[operation API](../../contracts/external/operation.openapi.json) (projects, team projects among
+them, each provider's sealed client secret and deploy credentials, the engine's own public key, a
+project's sessions with each one's trace, and a project's usage over a period, per meter and kind and per person who asked, with the operator's credential
 as a bearer token; both APIs name the project and session as `project_id`
 and `session_id` where they share a path) and the
 [deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), and
@@ -782,8 +806,10 @@ operation and platform APIs' own answers: not of the format `400`, a spent ticke
 
 Consumes the [outbound requests](../../contracts/internal/outbound.openapi.json) API of `egress`,
 with the key of its pair with `egress` as a bearer token on every request (`link`'s `with_key`): a
-provider's key set, asked again with a key id it did not hold, with its authorization endpoint
-when a project admin may sign in through it, and the exchange of a sign-in's code, which `egress` makes with the client secret it opens from `vault`.
+provider's key set, asked again with a key id it did not hold, with its authorization and token
+endpoints when a project admin may sign in through it, and the exchange of a sign-in's code, which
+`egress` makes with the client secret it opens from `vault`, or, at the team issuer, with the
+client assertion conductor signed.
 
 ## Data
 
@@ -800,6 +826,7 @@ erDiagram
   PROJECT ||--o{ VERSION : "deploys"
   VERSION ||--o| VERSION_ARTIFACT : "keeps the component its build sent"
   INVITATION ||--o| PROJECT_ADMIN : "names, once"
+  PERSON ||--o| CLAIMED_ADMIN : "is named by the team issuer's claim"
   PROJECT ||--o{ PERSON : "knows"
   PROJECT ||--o{ SIGN_IN : "starts"
   PERSON ||--o{ CONSOLE_SESSION : "signs in"
@@ -809,7 +836,8 @@ erDiagram
 ```
 
 - **operator_credential:** the hash of the operator's credential; no project can read it.
-- **project, trusted_provider, invitation, deploy_credential:** a project; each OIDC issuer it
+- **project, trusted_provider, invitation, deploy_credential:** a project, and whether the
+  builder's team governs it, set only when it is made; each OIDC issuer it
   trusts with the platform's client id there, the ticket issued to seal its client secret and
   whether `vault` stores that secret (a provider trusted before client ids were kept has none);
   the hash of its first project admin's invitation; and the hash of each deploy credential with
@@ -827,6 +855,9 @@ erDiagram
   runs fail until the project deploys again.
 - **project_admin:** the issuer and subject of the person an invitation named a project admin.
   `xor_conductor` may only read and add rows.
+- **claimed_admin:** a person of a team project whose last sign-in at the team issuer carried a
+  role claim naming it, with when it last did. `xor_conductor` may read, add and delete rows, and
+  update only that time.
 - **person:** a person a project knows, by issuer and subject together, so one subject at two
   providers is two people; kept once they are a project admin or trade an ID token through an app,
   with `tokens_after`, until when every token of theirs stops, set at sign-out, the only column

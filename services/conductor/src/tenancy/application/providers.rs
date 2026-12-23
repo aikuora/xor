@@ -100,13 +100,22 @@ pub enum SignInRefusal {
     Store(#[from] StoreError),
 }
 
-/// The platform's client id at `project`'s provider `issuer`, which a sign-in through it uses; a
-/// provider whose client secret is not stored is refused, named.
+/// The platform's client id at the provider `issuer` a project admin of `project` signs in through:
+/// for a team project, the engine's at the team issuer, which it alone is; for any other, the
+/// platform's at one of the project's own providers, refused, named, while its client secret is not
+/// stored.
 pub async fn sign_in_client(
     store: &impl TenancyStore,
     project: &ProjectId,
     issuer: &str,
 ) -> Result<String, SignInRefusal> {
+    if store.is_team(project).await? {
+        return store
+            .team_issuer()
+            .filter(|team| team.issuer == issuer)
+            .map(|team| team.client_id.clone())
+            .ok_or_else(|| SignInRefusal::Untrusted(issuer.to_owned()));
+    }
     let client = store
         .client(project, issuer)
         .await?

@@ -7,8 +7,6 @@
 
 use std::future::Future;
 
-use serde_json::{Map, Value};
-
 use crate::database::{StoreError, Work};
 use crate::ids::{
     ActId, GovernanceTokenId, InvitationId, PersonId, ProjectId, SessionId, VersionId,
@@ -18,12 +16,17 @@ use super::domain::{Act, ActState, Cookie, Purpose};
 
 mod clients;
 mod effects;
+mod oidc;
 mod tokens;
 
 pub use clients::{
     AskedAct, Binding, Counting, GovernanceStore, KeptToken, NewCode, NewToken, Spend, Spent,
 };
 pub use effects::{EffectRefusal, Effects};
+pub use oidc::{
+    Authorization, Discovered, EgressError, Exchange, Expected, Providers, RelyingParty, Request,
+    Unverified, Verified,
+};
 pub use tokens::{
     AppFound, Apps, EndUserRow, EndUserStore, IdTokens, PersonTokens, Signer, Stamp, Unsigned,
 };
@@ -208,119 +211,6 @@ pub trait IdentityStore: Sync {
     ) -> impl Future<Output = Result<Option<(ActState, Self::Claim)>, StoreError>> + Send;
 }
 
-/// A trusted provider as `egress` answers it.
-pub struct Discovered {
-    /// None for a provider `egress` believes only for its key set, which no one signs in through.
-    pub authorization_endpoint: Option<String>,
-    pub key_set: Map<String, Value>,
-}
-
-/// A code exchange `egress` makes with the project's client secret, which only it opens.
-pub struct Exchange<'a> {
-    pub project: &'a ProjectId,
-    pub issuer: &'a str,
-    pub client_id: &'a str,
-    pub code: &'a str,
-    pub verifier: &'a str,
-    pub redirect_uri: &'a str,
-}
-
-/// Why `egress` gave nothing usable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum EgressError {
-    #[error("egress is not configured to reach that provider")]
-    NotConfigured,
-    #[error("the provider refused the code exchange")]
-    Refused,
-    #[error("egress or the provider could not be reached, or answered something else")]
-    Unavailable,
-}
-
-/// `egress`, the only unit that reaches an OIDC provider.
-pub trait Providers: Sync {
-    /// The provider's key set, and its authorization endpoint when one may sign in through it;
-    /// `kid`, the key id a token named, has a key set without it fetched again, as often as
-    /// `egress` allows.
-    fn discover(
-        &self,
-        issuer: &str,
-        kid: Option<&str>,
-    ) -> impl Future<Output = Result<Discovered, EgressError>> + Send;
-
-    /// Exchanges an authorization code for the provider's tokens.
-    fn exchange(
-        &self,
-        exchange: &Exchange<'_>,
-    ) -> impl Future<Output = Result<Tokens, EgressError>> + Send;
-}
-
-/// An authorization request to build.
-pub struct Request<'a> {
-    pub issuer: &'a str,
-    pub client_id: &'a str,
-    pub authorization_endpoint: &'a str,
-    pub redirect_uri: &'a str,
-    /// Whether the person must authenticate again now, whatever session the provider holds.
-    pub reauthenticate: bool,
-    /// Whom the provider should sign in, as a governance client named them (`OpenID` Connect
-    /// Core, section 3.1.2.1).
-    pub login_hint: Option<&'a str>,
-}
-
-/// Where to send the browser, and the random values the request carries, which the sign-in keeps.
-pub struct Authorization {
-    pub url: String,
-    pub state: String,
-    pub nonce: String,
-    pub verifier: String,
-}
-
-/// What an ID token must be: from `issuer`, for `client_id`, carrying `nonce`, signed by a key of
-/// `key_set`.
-pub struct Expected<'a> {
-    pub issuer: &'a str,
-    pub client_id: &'a str,
-    pub nonce: &'a str,
-    pub key_set: &'a Map<String, Value>,
-}
-
-/// Whom a verified ID token names, and when they authenticated, in seconds since the Unix epoch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verified {
-    pub subject: String,
-    pub auth_time: Option<i64>,
-}
-
-/// Why an ID token or an authorization request was refused.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Unverified {
-    #[error("the token names a key the key set does not hold")]
-    UnknownKey(String),
-    #[error("the token or the request is not valid")]
-    Refused,
-}
-
-/// The OIDC relying party: it writes no authentication logic of conductor's own.
-pub trait RelyingParty: Sync {
-    /// The authorization request: the code flow with PKCE, the `openid` scope only, a state and a
-    /// nonce, and a fresh authentication when `reauthenticate`.
-    ///
-    /// # Errors
-    ///
-    /// When the provider's endpoint or the redirect URI is not a URL.
-    fn authorization(&self, request: &Request<'_>) -> Result<Authorization, Unverified>;
-
-    /// The ID token's subject and authentication time, once it is what `expected` says.
-    ///
-    /// # Errors
-    ///
-    /// When it is not, naming the key id it carries when the key set lacks it.
-    fn verify(&self, id_token: &str, expected: &Expected<'_>) -> Result<Verified, Unverified>;
-
-    /// A one-time code for a governance client: 32 random bytes, in unpadded base64url.
-    fn code(&self) -> String;
-}
-
 /// Why a project's provider is not one to sign in through.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientRefusal {
@@ -332,14 +222,18 @@ pub enum ClientRefusal {
     Store(#[from] StoreError),
 }
 
-/// Tenancy: each project's providers, its invitations and its project admins.
+/// Tenancy: each project's providers, its invitations, whether the builder's team governs it, and
+/// its project admins.
 pub trait Tenants: Sync {
+    /// The issuers a project admin of `project` signs in through: the team issuer alone for a team
+    /// project.
     fn issuers(
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send;
 
-    /// The platform's client id at `project`'s provider `issuer`.
+    /// The platform's client id at `project`'s provider `issuer`, or the engine's at the team
+    /// issuer, the only one a team project's admins sign in through.
     fn client(
         &self,
         project: &ProjectId,
@@ -366,6 +260,19 @@ pub trait Tenants: Sync {
         project: &ProjectId,
         person: (&str, &str),
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the builder's team governs `project`, so its admins come from the team issuer's role
+    /// claim.
+    fn team(&self, project: &ProjectId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Keeps, as part of `work`, whether the team issuer's role claim named the team project for
+    /// the person, who exists when it did.
+    fn keep_claim(
+        &self,
+        work: &mut Work,
+        person: (&str, &str),
+        names: bool,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// The record, which keeps every refused sign-in by issuer and subject.
