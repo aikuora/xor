@@ -1,20 +1,26 @@
-// Flows 2 and 3 through the engine's APIs alone, end to end on one machine: the local stack under
-// a Compose project of the test's own, `xor-e2e-flows-<pid>`, with the governance client the test
-// drives registered, removed when it ends. The operator creates a team project trusting Dex for
-// its end users and makes two people its project admins at the team issuer; both sign in as a
-// governance client, with PKCE, the redirect read and never followed (`governance.ts`,
-// `providers.ts`); the review setting holds a deploy naming its person and one naming no one; and
-// the first admin enters both keys sealed in the test and adds the test app. Throughout, the
-// operator follows the feed, its stream cut and resumed (`feed.ts`). Each step is a test of its
-// own, named for the user it acts as, going on from where the one before left the stack.
+// Flows 2, 3 and 1 through the engine's APIs alone, end to end on one machine: the local stack
+// under a Compose project of the test's own, `xor-e2e-flows-<pid>`, with the governance client the
+// test drives registered and a short time for egress to read a model's answer, removed when it
+// ends. The operator creates a team project trusting Dex for its end users and makes two people
+// its project admins at the team issuer; both sign in as a governance client, with PKCE, the
+// redirect read and never followed (`governance.ts`, `providers.ts`); the review setting holds a
+// deploy naming its person and one naming no one; the first admin enters both keys sealed in the
+// test and adds the test app; its end user asks the agent for a write, which waits with its tree
+// and leaves once approved, recorded first, and nothing leaves when the record store refuses or the
+// end user rejects. Throughout, the operator follows the feed, its stream cut and resumed
+// (`feed.ts`). An invitation project is then governed through Dex's login form. Each step is a test
+// of its own, named for the user it acts as, going on from where the one before left the stack.
 // `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
+import * as agents from "./agents.ts";
+import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import type { Fixture } from "./bundle.ts";
+import { Platform, notesWith } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
 import type { Operator } from "./feed.ts";
 import { notes } from "./fixtures/notes.ts";
@@ -32,19 +38,26 @@ import {
 } from "./generated/governance.ts";
 import type { ActRequest } from "./generated/governance.ts";
 import { createDeployCredential, createProject } from "./generated/operation.ts";
-import { CLIENT, CLIENTS, Governor } from "./governance.ts";
+import { CLIENT, CLIENTS, Governor, signedIn } from "./governance.ts";
 import type { At, Made } from "./governance.ts";
-import { teamIssuer } from "./providers.ts";
+import { TestModel } from "./model.ts";
+import { waitsWithItsTree } from "./notes.ts";
+import { dex, teamIssuer } from "./providers.ts";
 import { sealed } from "./seal.ts";
+import { client } from "./sessions.ts";
 import { Stack } from "./stack.ts";
+import { Talk } from "./talk.ts";
 
+/** How long egress reads a model's answer, and so how soon a call it lost is asked again: past any
+ * answer the test holds. */
+const MODEL_CALL_TIME = "45s";
 /** The notes fixture's model provider, whose key the first project admin enters. */
 const PROVIDER = { name: "anthropic", kind: "anthropic" } as const;
 /** The connector's host in the version whose deploy named no one. */
 const MOVED_HOST = "notes.e2e.example";
 /** An app's secret as the platform makes it: a random UUID. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** The kinds the operator reads in the team project's feed over flows 2 and 3. */
+/** The kinds the operator reads in the team project's feed over flows 2, 3 and 1. */
 const FOLLOWED = [
   "project.created",
   "deploy_credential.issued",
@@ -55,6 +68,10 @@ const FOLLOWED = [
   "changes.approved",
   "credential.entered",
   "app.added",
+  "approval.pending",
+  "approval.approved",
+  "external_call.recorded",
+  "external_call.answered",
 ].map((kind) => `xor.${kind}`);
 
 /** The two project admins of the team project, signed in as the governance client, and the
@@ -66,6 +83,13 @@ interface Admins {
   secondId: string;
 }
 
+/** The end user's side: the agents' run over the test app's sessions, and the session it talks
+ * in. */
+interface Talking {
+  agents: Agents;
+  talk: Talk;
+}
+
 interface Run {
   stack: Stack;
   platform: string;
@@ -74,13 +98,17 @@ interface Run {
   dex: Trusted;
   /** The team issuer, and its control port. */
   team: { issuer: string; control: string };
-  /** Dex's person who is never a project admin, the test app's end user. */
+  /** Dex's person who redeems the invitation, and Dex's person who is never a project admin, the
+   * test app's end user. */
+  admin: DexUser;
   visitor: DexUser;
   testApp: DexClient;
-  /** The key `run.sh` made for the notes API; a key made for the run for the model provider, with
-   * a `/` and a `+`, so each of its forms differs. */
+  /** The notes API's address and the key `run.sh` made for it; a key made for the run for the
+   * model provider, with a `/` and a `+`, so each of its forms differs. */
+  notes: string;
   notesKey: string;
   modelKey: string;
+  model: TestModel;
   /** The subjects the team issuer signs the two project admins in as. */
   subjects: [string, string];
   /** Every token, code and verifier the governance client's sign-ins made, and every answer the
@@ -96,6 +124,7 @@ interface Run {
   app?: TestApp;
   /** The test app's secret, which the project admin was shown once. */
   appSecret?: string;
+  talking?: Talking;
 }
 
 /** `found`, once the step that made it passed. */
@@ -142,6 +171,30 @@ async function credentialFor(
   return issued.data.credential;
 }
 
+/** Quality attribute 4: while the record store refuses every external call's entry, an approved
+ * write fails and reaches nothing. */
+async function refusedRecordSendsNothing(on: Agents): Promise<void> {
+  const refuse = "flows_refuse_external_call";
+  await on.stack.sql(
+    "postgres",
+    `CREATE FUNCTION ${refuse}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+       IF NEW.kind = 'external_call' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$;
+     CREATE TRIGGER ${refuse} BEFORE INSERT ON record_entry FOR EACH ROW
+       EXECUTE FUNCTION ${refuse}();`,
+  );
+  const note = `refused by the record store ${process.pid}`;
+  const done = await on.api
+    .called(note)
+    .finally(() =>
+      on.stack.sql(
+        "postgres",
+        `DROP TRIGGER ${refuse} ON record_entry; DROP FUNCTION ${refuse}();`,
+      ),
+    );
+  expect(done.state).toBe("failed");
+  expect(await notesWith(on.notes, on.notesKey, note)).toEqual([]);
+}
+
 /** Each event's envelope, as CloudEvents 1.0 with the feed's own `seq` and `position`. */
 function enveloped(events: Event[]): void {
   for (const event of events) {
@@ -154,6 +207,15 @@ function enveloped(events: Event[]): void {
     });
     expect(Number.isNaN(Date.parse(event.time))).toBe(false);
   }
+}
+
+/** Each meter and kind's total of the usage `events` carry, as `meter kind quantity` lines. */
+function usageOf(events: Event[]): string[] {
+  const totals = new Map<string, number>();
+  for (const { meter, kind, quantity } of events.flatMap((event) => event.data.usage ?? [])) {
+    totals.set(`${meter} ${kind}`, (totals.get(`${meter} ${kind}`) ?? 0) + quantity);
+  }
+  return [...totals].map(([key, quantity]) => `${key} ${quantity}`).sort();
 }
 
 /** The team project's events, as the operator's pages and stream gave them by now. */
@@ -176,7 +238,7 @@ async function followed(run: Run, project: string): Promise<Event[]> {
 }
 
 describe("flows", () => {
-  const stack = new Stack(`xor-e2e-flows-${process.pid}`, "", "", CLIENTS);
+  const stack = new Stack(`xor-e2e-flows-${process.pid}`, "", MODEL_CALL_TIME, CLIENTS);
   let run: Run | undefined;
   const { step } = flow(() => run);
 
@@ -186,6 +248,8 @@ describe("flows", () => {
     const upMs = Date.now() - at.getTime();
     const platform = value(printed, "platform");
     const operator = { platform, bearer: value(printed, "operator credential"), kept: [] };
+    const model = `http://127.0.0.1:${await stack.port("model")}`;
+    const modelId = notes.manifest.models?.[0]?.id ?? "";
     run = {
       stack,
       platform,
@@ -199,6 +263,10 @@ describe("flows", () => {
         issuer: value(printed, "team-issuer"),
         control: value(printed, "team-issuer control"),
       },
+      admin: {
+        email: value(printed, "project admin, who redeems the invitation"),
+        password: value(printed, "project admin password"),
+      },
       visitor: {
         email: value(printed, "never a project admin"),
         password: value(printed, "never a project admin password"),
@@ -207,8 +275,10 @@ describe("flows", () => {
         id: value(printed, "test app client id"),
         secret: value(printed, "test app client secret at Dex"),
       },
+      notes: `http://127.0.0.1:${await stack.port("notes")}`,
       notesKey: value(printed, "notes API key, to enter in console"),
       modelKey: `sk-flows-${randomBytes(18).toString("base64")}/+${process.pid}`,
+      model: new TestModel(model, modelId),
       subjects: [
         `first-${randomBytes(6).toString("hex")}`,
         `second-${randomBytes(6).toString("hex")}`,
@@ -229,6 +299,7 @@ describe("flows", () => {
   /** The team project's two project admins, once both signed in. */
   const admins = (on: Run): Admins => need(on.admins, "project admins");
   const project = (on: Run): string => need(on.project, "project");
+  const talking = (on: Run): Talking => need(on.talking, "talk");
 
   step(
     "the operator creates a team project trusting Dex for its end users, governed by two people of the team issuer",
@@ -432,6 +503,54 @@ describe("flows", () => {
   );
 
   step(
+    "the end user asks the agent to add a note, sees the write wait with its tree, and approves it",
+    async (on) => {
+      const id = project(on);
+      const app = need(on.app, "test app");
+      const sessions = client({
+        platform: on.platform,
+        project: id,
+        token: app.token,
+        reconnectMs: 200,
+      });
+      const run: Agents = {
+        stack: on.stack,
+        api: new Platform(on.platform, id, app.token),
+        app: sessions,
+        model: on.model,
+        notes: on.notes,
+        notesKey: on.notesKey,
+        reported: [],
+      };
+      const talk = await Talk.open(sessions, agents.AGENT);
+      const kept = { stack: on.stack, project: id, notes: on.notes, notesKey: on.notesKey };
+      const note = await agents.addedNote(run, talk, (message, text) =>
+        waitsWithItsTree(kept, message, text, MOVED_HOST),
+      );
+      await agents.listed(run, talk, note);
+      const [received] = await notesWith(on.notes, on.notesKey, note);
+      const recordedFirst = await on.stack.sql(
+        "postgres",
+        `SELECT bool_and(x.recorded_at <= ${literal(need(received, "note").receivedAt)}::timestamptz)
+         FROM record_entry x JOIN run r ON r.project_id = x.project_id AND r.id = x.run_id
+         WHERE x.project_id = ${literal(id)} AND x.kind = 'external_call'
+           AND r.session_id = ${literal(talk.id)} AND r.tool = 'add_note'`,
+      );
+      expect(recordedFirst).toBe("t");
+      on.talking = { agents: run, talk };
+    },
+  );
+
+  step(
+    "the end user's write leaves nothing while the record store refuses it, nor once they reject it",
+    async (on) => {
+      const { agents: run, talk } = talking(on);
+      await refusedRecordSendsNothing(run);
+      await agents.rejectedWrite(run, talk);
+    },
+  );
+
+  step(
     "the operator follows the feed in seq order, and its stream cut and resumed gives the rest once",
     async (on) => {
       const id = project(on);
@@ -445,6 +564,68 @@ describe("flows", () => {
       expect(events.map((event) => event.type)).toEqual(expect.arrayContaining(FOLLOWED));
       const issued = events.filter((event) => event.type === "xor.deploy_credential.issued");
       expect(issued.map((event) => event.data.person ?? null)).toEqual([firstId, null]);
+      // An external call is metered once, as it is recorded, before it leaves.
+      const recorded = events.filter((event) => event.type === "xor.external_call.recorded");
+      expect(recorded.length).toBeGreaterThan(0);
+      for (const event of recorded) {
+        expect(event.data.usage).toContainEqual({
+          meter: "executions",
+          kind: "external_call",
+          quantity: 1,
+        });
+      }
+      const rows = await on.stack.sql(
+        "postgres",
+        `SELECT string_agg(meter || ' ' || kind || ' ' || total, E'\\n' ORDER BY meter || ' ' || kind)
+         FROM (SELECT meter, kind, sum(quantity) AS total FROM usage
+               WHERE project_id = ${literal(id)} GROUP BY meter, kind) AS totals`,
+      );
+      expect(usageOf(events)).toEqual(rows.split("\n").sort());
+    },
+  );
+
+  step(
+    "the invited project admin governs an invitation project through Dex's login form",
+    async (on) => {
+      const { issuer, clientId } = on.dex;
+      const created = await createProject(
+        { name: "invited", oidc: [{ issuer, client_id: clientId }] },
+        on.operator,
+      );
+      if (created.status !== 201) throw new Error(`createProject answered ${created.status}`);
+      const id = created.data.id;
+      const invitation = (created.data.invitation ?? "").split("/").at(-1) ?? "";
+      expect(invitation).not.toBe("");
+      await secretStored(on.operator, id, on.dex);
+      const at = { platform: on.platform, project: id, made: on.made };
+      const admin = await Governor.in(at, { provider: dex(on.admin), invitation }, on.governed);
+      expect(await readGovernor(id, admin.as)).toMatchObject({
+        status: 200,
+        data: { project_id: id, issuer, client_id: CLIENT },
+      });
+      expect(await signedIn(at, { invitation }, dex(on.admin))).toMatchObject({
+        code: undefined,
+        error: "access_denied",
+        reason: "sign-in",
+      });
+      expect(await signedIn(at, {}, dex(on.visitor))).toMatchObject({
+        code: undefined,
+        error: "access_denied",
+        reason: "not-admin",
+      });
+      const people = await on.stack.sql(
+        "postgres",
+        `SELECT count(*) FROM person WHERE project_id = ${literal(id)}`,
+      );
+      expect(people).toBe("1");
+      const credential = await credentialFor(on, id);
+      const version = await deployed({ platform: on.platform, project: id, credential }, notes);
+      expect(version).toMatchObject({ version: 1, state: "active", review: { required: false } });
+      expect(await admin.act(await approval(id, admin))).toMatchObject({
+        status: 200,
+        data: { kind: "approve_changes", state: "performed" },
+      });
+      expect(await waitingIn(id, admin)).toMatchObject({ changes: [] });
     },
   );
 });

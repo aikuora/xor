@@ -17,16 +17,20 @@ function fieldOf(value: unknown, name: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
 }
 
-/** The id of the action node of `tree`'s effect that approves, if it has one. */
-export function approveNode(tree: unknown): string | undefined {
+/** The id of the action node of `tree`'s effect that answers with `action`, if it has one. */
+export function actionNode(tree: unknown, action: "approve" | "reject"): string | undefined {
   const children = fieldOf(fieldOf(tree, "root"), "children");
   if (!Array.isArray(children)) return undefined;
   const node: unknown = children.find(
-    (child: unknown) =>
-      fieldOf(child, "kind") === "action" && fieldOf(child, "action") === "approve",
+    (child: unknown) => fieldOf(child, "kind") === "action" && fieldOf(child, "action") === action,
   );
   const id = fieldOf(node, "id");
   return typeof id === "string" ? id : undefined;
+}
+
+/** The id of the action node of `tree`'s effect that approves, if it has one. */
+export function approveNode(tree: unknown): string | undefined {
+  return actionNode(tree, "approve");
 }
 
 export interface Answer {
@@ -107,6 +111,20 @@ export class Platform {
     const body = JSON.stringify({ tree_version: version, node });
     const headers = { "content-type": "application/json" };
     return this.ask(`/approvals/${approval}/answer`, { method: "POST", headers, body });
+  }
+
+  /** Asks for a call of `add_note` with `note` as its text, approves its write once its run waits
+   * for it, if it gets there, and waits it out: the call once it ended. */
+  async called(note: string): Promise<{ id: string; state: string; body: string }> {
+    const asked = await this.addNote(note);
+    if (asked.status !== 202) throw new Error(`the tool call answered ${asked.status}`);
+    const id = text(asked.body, "id");
+    const approval = await this.waiting(id);
+    const approved = approval === undefined ? undefined : await this.approve(approval);
+    if (approved !== undefined && approved.status !== 200) {
+      throw new Error(`the approval answered ${approved.status}`);
+    }
+    return { id, ...(await this.finished(id)) };
   }
 
   /** The approval the call's write waits for once its run reached it, or none when the call
