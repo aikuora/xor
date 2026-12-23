@@ -38,6 +38,8 @@ services:
       target: model
       args:
         XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
+      labels:
+        xor.local: "true"
     ports:
       - "127.0.0.1::8081"
     healthcheck:

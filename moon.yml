@@ -371,6 +371,7 @@ tasks:
       - '~:secrets'
       - '~:links'
       - '~:diagrams'
+      - 'local:test'
       - '~:workflows'
       - '~:test'
       - '~:catalog'

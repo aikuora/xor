@@ -16,6 +16,8 @@
 #   run.sh ports    prints `platform=<port>`, `dex=<port>`, `app=<port>`, `notes=<port>`,
 #                   `postgres=<port>` and `model=<port>`, the test model provider's control port
 #   run.sh down     stops and removes everything, volumes included
+#   run.sh prune    removes this repository's images that no container uses, built over a week
+#                   ago, which `up` also does once a week
 #
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set. Each project
 # keeps its own files in target/local/<project>/, removed with it: the service keys, the key
@@ -356,11 +358,19 @@ place_tool() {
     -n project -d stdio random clocks http fetch-event -o "target/e2e/tools/$id.wasm" >/dev/null
 }
 
-# Removes unused Docker data once a week, noted in target/, so repeated builds do not fill the disk.
+# Removes the images this repository's Compose files built, by the label each carries, that no
+# container uses and that were built over a week ago, so repeated builds do not fill the disk. It
+# touches nothing else on the machine: no other project's containers, images, networks or volumes,
+# and no build cache, which Docker collects on its own.
 prune() {
+  docker image prune --all --force --filter label=xor.local --filter until=168h >/dev/null
+}
+
+# Runs `prune` once a week, noted in target/.
+weekly_prune() {
   mark="$state/last-prune"
   if [ ! -f "$mark" ] || [ -n "$(find "$mark" -mtime +7)" ]; then
-    docker system prune --force --filter until=168h >/dev/null
+    prune
     mkdir -p "$state"
     touch "$mark"
   fi
@@ -393,7 +403,7 @@ case "${1:-}" in
     touch "$secrets/app-secret"
     chmod 0644 "$secrets/app-secret"
     place_tool "$e2e_project" "$e2e/add-note"
-    prune
+    weekly_prune
     compose up --build --detach --wait --wait-timeout 600
     # The operator's credential, printed by the install only at first start.
     compose logs --no-log-prefix conductor-install
@@ -421,8 +431,11 @@ case "${1:-}" in
     COMPOSE_PROFILES=app compose down --volumes --remove-orphans
     rm -rf "$secrets"
     ;;
+  prune)
+    prune
+    ;;
   *)
-    echo "usage: run.sh up|app-secret <project id>|ports|down" >&2
+    echo "usage: run.sh up|app-secret <project id>|ports|down|prune" >&2
     exit 2
     ;;
 esac
