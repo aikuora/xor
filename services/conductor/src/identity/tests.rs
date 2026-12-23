@@ -5,10 +5,10 @@
 //! calls and records their calls through conductor's own APIs. An app trades its end users' ID
 //! tokens for platform tokens in `exchange`, whose fake providers shaped as Google and as Apple sign
 //! theirs with `jsonwebtoken`; every end user's call carries one. A governance client signs a
-//! project admin in for a governance token in `clients`, and has its acts performed in
-//! `client_acts`. Every answer conductor gives is checked against its contract. Each attack the
+//! project admin in for a governance token in `clients`, has its acts performed in
+//! `client_acts`, and calls from its own origin in `cross_origin`. Every answer conductor gives is checked against its contract. Each attack the
 //! security zones name has its own test, named as the attack, in `tokens`, `sign_in`, `sessions`,
-//! `acts`, `exchange`, `end_users`, `apps`, `clients` and `client_acts`, and in governance's,
+//! `acts`, `exchange`, `end_users`, `apps`, `clients`, `client_acts` and `cross_origin`, and in governance's,
 //! credentials' and the record's tests, which use this harness and `modelled`'s model providers
 //! and agents.
 
@@ -16,6 +16,7 @@ mod acts;
 mod apps;
 mod client_acts;
 mod clients;
+mod cross_origin;
 mod end_users;
 pub mod exchange;
 pub mod governed;

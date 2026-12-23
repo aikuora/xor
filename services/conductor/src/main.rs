@@ -79,12 +79,18 @@ async fn install(url: &str) -> Result<(), ServeError> {
 /// The public listener's APIs: the platform API, for apps and people, the governance API, for a
 /// project's admins, and the operation and deploy APIs.
 fn platform_api(platform: Platform) -> Router {
+    let (governance, _) = api::governance().split_for_parts();
+    // Only the governance routes answer across origins, and only the registered clients' origins.
+    let governance = governance.layer(middleware::from_fn_with_state(
+        platform.governing.clients.clone(),
+        http::cross_origin,
+    ));
     let (routes, _) = api::platform()
-        .merge(api::governance())
         .merge(api::operation())
         .merge(api::deploy())
         .split_for_parts();
     routes
+        .merge(governance)
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
 }

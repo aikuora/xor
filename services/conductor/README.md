@@ -492,7 +492,11 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   token answers the same 401, and someone no longer a project admin 403. Without `Authorization`
   the session cookie is taken, checked as before, and every one of its requests that changes
   something needs the `Origin` too (`governed`); a request with both is refused. Every body but the
-  trade's is JSON. `governance` reads the token's person, and `governance/sign-out` ends that token
+  trade's is JSON. The governance routes alone answer across origins (`cross_origin`), and only to
+  an origin a registered client lists: a preflight with `204`, allowing `GET` and `POST`,
+  `authorization` and `content-type` for 600 seconds, and every other answer with that origin,
+  never with credentials, so a page sends no cookie across origins; every answer varies by
+  `Origin`, and any other origin or route gets no CORS header. `governance` reads the token's person, and `governance/sign-out` ends that token
   or, with `{"all": true}`, every governance token of the person in the project. An act asked with
   a governance token keeps it, and is answered without a sign-in: the client sends its person to
   `authorize` with the act, which only that client may, and the sign-in is made at the act's

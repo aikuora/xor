@@ -93,6 +93,13 @@ impl Clients {
     pub fn client(&self, id: &str) -> Option<&Client> {
         self.0.iter().find(|client| client.id == id)
     }
+
+    /// Whether a client calls from `origin`, exactly as a browser sends it.
+    pub fn allows_origin(&self, origin: &str) -> bool {
+        self.0
+            .iter()
+            .any(|client| client.origins.iter().any(|listed| listed == origin))
+    }
 }
 
 /// Whether `text` is a client id: 1 to 64 of `a-z`, `0-9` and `-`.
