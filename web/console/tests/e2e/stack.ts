@@ -2,8 +2,9 @@
 // the test's own, with a short console session and a short time for egress to read a model's
 // answer, and what it printed; the notes app given its secret; a unit stopped and started again;
 // `sandbox`'s process of a project gone once it idled; SQL in either database as PostgreSQL's
-// superuser; and every log, row and container configuration the stack holds, with the key file
-// platform tokens are signed with, for the search for secrets.
+// superuser; every log, row and container configuration the stack holds, with the files of the
+// keys it made, for the search for secrets; and `probe.mjs` run by Node where an attacker stands:
+// a container of its own on one of the stack's networks, or `sandbox`'s container as a user.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,6 +20,35 @@ const OUTPUT_BYTES = 256 * 1024 * 1024;
 
 /** How often to look again for a project's process in `sandbox`, in milliseconds. */
 const PROCESS_LOOK = 1_000;
+
+/** The image the notes API and the app run in, which the stack pulled, whose Node runs a probe. */
+const NODE_IMAGE = "node:26.15.0-trixie-slim";
+/** The image PostgreSQL runs in, whose `psql` connects as an attacker on its network would. */
+const POSTGRES_IMAGE = "postgres:18-alpine";
+/** The checks `probe.mjs` runs, read from its standard input. */
+const PROBE = join(import.meta.dirname, "probe.mjs");
+/** Where `sandbox`'s container mounts the installation's authority. */
+const SANDBOX_AUTHORITY = "/run/secrets/ca";
+
+/** One check of `probe.mjs`: what it tries, and where. */
+export interface Check {
+  try:
+    | "plain"
+    | "handshake"
+    | "fetched"
+    | "reached"
+    | "named"
+    | "read"
+    | "opened"
+    | "listed"
+    | "processes";
+  host?: string;
+  port?: number;
+  name?: string;
+  trusted?: boolean;
+  version?: string;
+  path?: string;
+}
 
 /** Every process's command line in a container, one per line, as no `ps` is in its image. */
 const COMMAND_LINES =
@@ -78,7 +108,60 @@ export class Stack {
 
   /** The file conductor reads the keys it signs platform tokens with from, as `up` wrote it. */
   async tokenKeys(): Promise<string> {
-    return readFile(join(ROOT, "target", "local", this.name, "token-keys"), "utf8");
+    return this.secret("token-keys");
+  }
+
+  /** The file `file` of the keys `up` made for the stack, a path below their folder. */
+  async secret(file: string): Promise<string> {
+    return readFile(this.secretPath(file), "utf8");
+  }
+
+  private secretPath(file: string): string {
+    return join(ROOT, "target", "local", this.name, file);
+  }
+
+  /** What each of `checks` met, run by Node in a container of its own on the stack's network
+   * `network`, beside the units, trusting the installation's authority where a check does. */
+  async probeOn(network: string, checks: Check[]): Promise<unknown[]> {
+    const authority = `${this.secretPath("keys/ca.pem")}:/ca.pem:ro`;
+    const on = ["--network", `${this.name}_${network}`, "-v", authority];
+    const probe = ["node", "--input-type=module", "-", JSON.stringify({ ca: "/ca.pem", checks })];
+    return this.probed(["run", "--rm", "-i", ...on, NODE_IMAGE, ...probe]);
+  }
+
+  /** What each of `checks` met, run by Node in `sandbox`'s container as `user`, `<uid>:<gid>`. */
+  async probeInSandbox(user: string, checks: Check[]): Promise<unknown[]> {
+    const asked = JSON.stringify({ ca: SANDBOX_AUTHORITY, checks });
+    const probe = ["node", "--input-type=module", "-", asked];
+    return this.probed(["exec", "-i", "--user", user, this.container("sandbox"), ...probe]);
+  }
+
+  private async probed(args: string[]): Promise<unknown[]> {
+    const running = run("docker", args, { maxBuffer: OUTPUT_BYTES });
+    running.child.stdin?.end(await readFile(PROBE, "utf8"));
+    const { stdout } = await running;
+    return JSON.parse(stdout) as unknown[];
+  }
+
+  /** What `psql` met connecting as `connection` says from a container of its own on the stack's
+   * database network, the authority at `/ca.pem`: `answered` and its rows, or `refused` and why. */
+  async psqlOn(connection: string): Promise<string> {
+    const authority = `${this.secretPath("keys/ca.pem")}:/ca.pem:ro`;
+    const on = ["--network", `${this.name}_database`, "-v", authority];
+    const psql = ["psql", "-w", "-X", "-A", "-t", "-c", "SELECT 1", connection];
+    try {
+      const { stdout } = await run("docker", ["run", "--rm", ...on, POSTGRES_IMAGE, ...psql]);
+      return `answered ${stdout.trim()}`;
+    } catch (error) {
+      return `refused: ${String(Reflect.get(Object(error), "stderr"))}`;
+    }
+  }
+
+  /** `service`'s address on the stack's network `network`. */
+  async address(service: string, network: string): Promise<string> {
+    const format = `{{(index .NetworkSettings.Networks "${this.name}_${network}").IPAddress}}`;
+    const { stdout } = await run("docker", ["inspect", "-f", format, this.container(service)]);
+    return stdout.trim();
   }
 
   /** Removes the stack. */

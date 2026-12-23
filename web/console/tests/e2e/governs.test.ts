@@ -6,7 +6,11 @@
 // Dex for each sign-in, redeems the invitation, adds the test app on the Apps page, approves the
 // version's changes, enters the notes API's key sealed in the browser, while the platform API makes
 // the calls, each write recorded before the notes API receives it, and none sent while the record
-// store refuses to record it; enters the model provider's key the same way, and an app
+// store refuses to record it. From where an attacker stands, on each internal network and in
+// `sandbox`'s container, it then finds every unit and store on TLS 1.3 with the installation's
+// authority alone, `sandbox`'s network reaching no store, and a project's process walled from
+// another's and from `sandbox`'s main process (`walls.ts`). The project admin enters the model
+// provider's key the same way, and an app
 // talks to the agent through `@aikuora/xor/client`, at the test model provider (`agents.ts`). The
 // project admin then adds the notes app on the Apps page, and the test gives it the secret the
 // page showed once, through `run.sh app-secret`; in Chromium, the end user signs in to the app
@@ -17,8 +21,8 @@
 // expired. It fails on any content-security-policy violation in console or in the app, and, after
 // the flow, searches every log, every container's configuration, both databases, every answer,
 // event, step and prompt (`search.ts`) for both keys it entered, raw and in each encoding an echo
-// could carry them in, for both apps' secrets, for the key platform tokens are signed with, and
-// for the header every platform token begins with: the notes API's key is the only one it accepts,
+// could carry them in, for both apps' secrets, for the key platform tokens are signed with, for
+// every key the stack made, and for the header every platform token begins with: the notes API's key is the only one it accepts,
 // and vault's configuration holds none, so a call that carried it used the sealed one. Each step is
 // a test of its own, named for what it shows, and goes on from where the one before left the
 // stack. With XOR_E2E_MEASURE=1 it also measures the time the platform adds per tool call with 50
@@ -50,12 +54,21 @@ import { exchanges, recompiles, writes } from "./measure.ts";
 import { TestModel } from "./model.ts";
 import * as notesApp from "./notes.ts";
 import type { NotesApp } from "./notes.ts";
-import { echoed, formsOf, found, mounting, signingKeyForms, signingKeyId } from "./search.ts";
+import {
+  echoed,
+  formsOf,
+  found,
+  mounting,
+  signingKeyForms,
+  signingKeyId,
+  stackKeys,
+} from "./search.ts";
 import type { Sought } from "./search.ts";
 import { ROOT, Stack } from "./stack.ts";
 import type { Printed } from "./stack.ts";
 import { Talk } from "./talk.ts";
 import * as usage from "./usage.ts";
+import { onlyTls, processesWalled, sandboxWalled } from "./walls.ts";
 import { Xor } from "./xor.ts";
 
 /** How long the stack's console sessions last: past the flow from the invitation to signing out. */
@@ -643,7 +656,10 @@ async function searched(run: Run, endUser: Page, given: string[]): Promise<void>
   const places = await placesOf(run, given);
   const file = await run.stack.tokenKeys();
   const header = await tokenHeader(run, file);
+  const projects = (await run.stack.sql("postgres", "SELECT id FROM project")).split("\n");
+  const keys = await stackKeys(run.stack, await run.stack.configurations(), projects);
   const sought: Sought[] = [
+    ...keys,
     { name: "the notes API's key", forms: formsOf(run.key) },
     { name: "the model key", forms: formsOf(run.modelKey) },
     ...[...run.secrets].map(([app, secret]) => ({
@@ -756,6 +772,22 @@ describe("console", () => {
 
   step("sends nothing the record store refuses to record", async (on) => {
     await unrecorded(on);
+  });
+
+  step(
+    "lets nothing reach a unit or a store but TLS 1.3 with the stack's authority",
+    async (on) => {
+      await onlyTls(on.stack);
+    },
+  );
+
+  step("keeps sandbox's network from every store and the internet", async (on) => {
+    await sandboxWalled(on.stack);
+  });
+
+  step("keeps a project's process from another's and from sandbox's own", async (on) => {
+    expect((await call(on, `walled in ${process.pid}`)).state).toBe("succeeded");
+    await processesWalled(on.stack, on.api.project);
   });
 
   step("lets an app talk to the agent once its model key is entered", async (on, { admin }) => {
