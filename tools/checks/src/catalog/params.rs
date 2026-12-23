@@ -5,8 +5,18 @@ use serde::Deserialize;
 
 use crate::error::CheckError;
 
+// The standard allows exactly these exceptions to per-project row-level security: in the
+// databases of `conductor` and `vault`, every table carries `project_id`, except
+// `operator_credential`, `seal` and `feed_floor`, which no project can read (row-level security
+// forced with a policy that allows only the role of the unit that uses them); and `event`, the
+// engine's event feed, carries `project_id` but has its row-level security forced on
+// `operator_id`, so an operator reads the events of every project it runs and of no other.
+
 /// The tables the standards let go without `project_id`, readable by one role only.
-const RESTRICTABLE: [&str; 2] = ["operator_credential", "seal"];
+const RESTRICTABLE: [&str; 3] = ["operator_credential", "seal", "feed_floor"];
+/// The tables the standards let isolate their rows by the operator that runs each project, and the
+/// setting their policy reads the current operator from.
+const BY_OPERATOR: [(&str, &str); 1] = [("event", "xor.operator_id")];
 
 /// What the check needs to know about a unit's database that its migrations do not say.
 #[derive(Debug, Deserialize)]
@@ -38,6 +48,14 @@ pub struct Params {
     /// The functions that tell which projects have work waiting, when the unit has any.
     #[serde(default)]
     pub work_functions: Vec<WorkFunction>,
+    /// Tables isolated by the operator that runs each project rather than by the project, each
+    /// with the setting its policy reads the operator from.
+    #[serde(default)]
+    pub operator_tables: BTreeMap<String, String>,
+    /// The function that deletes the event feed's events older than its retention, which runs
+    /// with its owner's rights and only the application role calls, when the unit has a feed.
+    #[serde(default)]
+    pub expiry_function: Option<String>,
 }
 
 /// What the check needs to know about a unit's action record.
@@ -99,7 +117,9 @@ impl Params {
         let restricted = self
             .restricted_tables
             .iter()
-            .flat_map(|(table, role)| [table, role]);
+            .flat_map(|(table, role)| [table, role])
+            .chain(self.operator_tables.keys())
+            .chain(&self.expiry_function);
         let work = self.work_functions.iter().flat_map(|function| {
             [&function.name, &function.owner]
                 .into_iter()
@@ -120,6 +140,15 @@ impl Params {
             .find(|table| !RESTRICTABLE.contains(&table.as_str()))
         {
             return Err(format!("`{table}` cannot be a restricted table"));
+        }
+        if let Some((table, setting)) = self
+            .operator_tables
+            .iter()
+            .find(|(table, setting)| !BY_OPERATOR.contains(&(table.as_str(), setting.as_str())))
+        {
+            return Err(format!(
+                "`{table}` cannot be isolated by the operator through `{setting}`"
+            ));
         }
         let settings = [&self.project_setting, &self.org_setting];
         if let Some(name) = settings
@@ -189,6 +218,24 @@ mod tests {
         let params = parsed(&json!({})).unwrap();
         assert!(params.record().is_none());
         assert_eq!(params.roles(), ["xor_app", "xor_migrator"]);
+    }
+
+    #[test]
+    fn only_the_feed_floor_is_restricted_and_only_the_feed_isolated_by_its_operator() {
+        let feed = json!({
+            "restricted_tables": {"feed_floor": "xor_app"},
+            "operator_tables": {"event": "xor.operator_id"},
+            "expiry_function": "expire_events"
+        });
+        assert!(parsed(&feed).is_ok());
+        for wrong in [
+            json!({"restricted_tables": {"feed_head": "xor_app"}}),
+            json!({"operator_tables": {"project_note": "xor.operator_id"}}),
+            json!({"operator_tables": {"event": "xor.project_id"}}),
+            json!({"expiry_function": "expire events"}),
+        ] {
+            assert!(parsed(&wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
