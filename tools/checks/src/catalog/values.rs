@@ -38,6 +38,16 @@ pub fn literal(type_name: &str) -> Option<String> {
     })
 }
 
+/// The literal of the `nth` row the probes write, from 0: `literal`'s, but for a number, which
+/// counts the rows, so two rows unique on a number both go in.
+pub fn row_literal(type_name: &str, nth: usize) -> Option<String> {
+    if is_number(type_name) {
+        Some((nth + 1).to_string())
+    } else {
+        literal(type_name)
+    }
+}
+
 fn is_identifier(type_name: &str) -> bool {
     matches!(type_name, "uuid" | "text" | "name" | "citext") || type_name.starts_with("character")
 }
@@ -60,7 +70,7 @@ pub fn quoted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{literal, quoted};
+    use super::{literal, quoted, row_literal};
 
     #[test]
     fn known_types_get_a_literal() {
@@ -73,6 +83,14 @@ mod tests {
             literal("character varying(64)").as_deref(),
             Some("'00000000-0000-4000-8000-000000000001'")
         );
+    }
+
+    #[test]
+    fn each_row_gets_its_own_number_and_the_same_other_values() {
+        assert_eq!(row_literal("bigint", 0).as_deref(), Some("1"));
+        assert_eq!(row_literal("bigint", 1).as_deref(), Some("2"));
+        assert_eq!(row_literal("uuid", 1), literal("uuid"));
+        assert_eq!(row_literal("tsvector", 1), None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::error::CheckError;
 use super::database::{Database, Outcome, SUPERUSER, database_failed};
 use super::inspect::{self, RECORD_TABLES};
 use super::params::{Params, Record};
-use super::values::{PROBE_ID, literal, quoted};
+use super::values::{PROBE_ID, literal, quoted, row_literal};
 use super::{Finding, finding};
 
 /// The rules of the entries: no role updates, truncates or deletes one younger than the
@@ -186,44 +186,58 @@ async fn content_probes(database: &Database, app: &str) -> Result<Vec<Probe>, Ch
     ])
 }
 
+/// The columns an entry must be written with: those NOT NULL with no default, those a check holds
+/// to a value, even one that leaves the rows before it unchecked, and the tenancy columns.
+const REQUIRED_COLUMNS: &str = "
+    SELECT attname::text, format_type(atttypid, atttypmod) FROM pg_attribute a
+    WHERE attrelid = 'record_entry'::regclass AND attnum > 0 AND NOT attisdropped
+      AND (attnotnull AND NOT atthasdef AND attidentity = '' AND attgenerated = ''
+           OR attname IN ('project_id', 'org_id')
+           OR EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = a.attrelid AND c.contype = 'c'
+                      AND starts_with(pg_get_constraintdef(c.oid), 'CHECK ((' || quote_ident(a.attname) || ' IS NOT NULL))')))";
+
 /// One young and one expired entry, written as the superuser, which row-level security lets
-/// write anything; the triggers still run.
+/// write anything; the triggers still run. Each row's numbers are its own, so both go in when a
+/// number is unique.
 async fn seed_entries(database: &Database, record: &Record<'_>) -> Result<(), CheckError> {
-    let required = sqlx::query(
-        "SELECT attname::text, format_type(atttypid, atttypmod) FROM pg_attribute
-         WHERE attrelid = 'record_entry'::regclass AND attnum > 0 AND NOT attisdropped
-           AND (attnotnull AND NOT atthasdef AND attidentity = '' AND attgenerated = '' OR attname IN ('project_id', 'org_id'))",
-    )
-    .fetch_all(&database.admin)
-    .await
-    .map_err(database_failed)?;
+    let required = sqlx::query(REQUIRED_COLUMNS)
+        .fetch_all(&database.admin)
+        .await
+        .map_err(database_failed)?;
     let mut columns = Vec::new();
-    let mut values = Vec::new();
     for row in &required {
         let (name, type_name): (String, String) = (
             row.try_get(0).map_err(database_failed)?,
             row.try_get(1).map_err(database_failed)?,
         );
         if name != record.entry_time_column {
-            values.push(
-                literal(&type_name)
-                    .ok_or_else(|| unknown_type("record_entry", &name, &type_name))?,
-            );
-            columns.push(name);
+            columns.push((name, type_name));
         }
     }
-    columns.push(record.entry_time_column.to_owned());
+    let names: Vec<&str> = columns
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .chain([record.entry_time_column])
+        .collect();
     let expired = format!(
         "now() - {}::interval - interval '1 day'",
         quoted(record.retention_period)
     );
-    for when in ["now()".to_owned(), expired] {
+    for (nth, when) in ["now()".to_owned(), expired].into_iter().enumerate() {
+        let mut values = columns
+            .iter()
+            .map(|(name, type_name)| {
+                row_literal(type_name, nth)
+                    .ok_or_else(|| unknown_type("record_entry", name, type_name))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        values.push(when);
         let statement = format!(
-            "INSERT INTO record_entry ({}) VALUES ({}, {when})",
-            columns.join(", "),
+            "INSERT INTO record_entry ({}) VALUES ({})",
+            names.join(", "),
             values.join(", ")
         );
-        database.execute(&statement.replace("(, ", "(")).await?;
+        database.execute(&statement).await?;
     }
     Ok(())
 }
