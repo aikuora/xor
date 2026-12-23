@@ -1,11 +1,15 @@
 // What the search after console's end-to-end flow looks for, and where it looks: each secret the
 // flow handled in every form an echo could carry it, the key conductor signs platform tokens with
 // as its file holds it and as its 32 bytes, and the header every platform token that key signs
-// begins with; in every place the stack, the browsers and the model keep text, each named by
-// where it is.
-import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
+// begins with; every key the stack made, `conductor`'s request key, each service key, each
+// project's own key and each server's TLS private key, as its file holds it and in hex, base64
+// and base64url, with the units that mount each file; in every place the stack, the browsers and
+// the model keep text, each named by where it is.
+import { createHash, createHmac, createPrivateKey, createPublicKey } from "node:crypto";
 
 import { expect } from "vite-plus/test";
+
+import type { Stack } from "./stack.ts";
 
 /** Where text was kept, each place by its name, with its texts. */
 export type Places = ReadonlyMap<string, string[]>;
@@ -120,4 +124,95 @@ export function mounting(configurations: ReadonlyMap<string, string>, file: stri
       );
     })
     .map(([name]) => name);
+}
+
+/** The service keys, one per pair of a calling and a called unit, by file, and the units that read
+ * each: `conductor`'s and `egress`'s to `vault`, `egress`'s to the record, `conductor`'s to
+ * `egress`'s outbound requests, and `sandbox`'s to the work API, the root of each project's key. */
+const SERVICE_KEYS = new Map([
+  ["conductor-key", ["conductor", "vault"]],
+  ["egress-key", ["egress", "vault"]],
+  ["record-key", ["conductor", "egress"]],
+  ["outbound-key", ["conductor", "egress"]],
+  ["sandbox-key", ["conductor", "sandbox"]],
+]);
+/** The servers whose TLS private key the stack made, each read by that server alone. */
+const SERVERS = ["conductor", "egress", "vault", "postgres", "openbao"];
+
+/** `bytes` in hex, base64 and base64url, each with and without padding, by name. */
+function bytesForms(bytes: Buffer): [string, string][] {
+  const base64 = bytes.toString("base64");
+  const url = bytes.toString("base64url");
+  return [
+    ["in hex", bytes.toString("hex")],
+    ["in base64", base64],
+    ["in unpadded base64", base64.replace(/=+$/, "")],
+    ["in base64url", url],
+    ["in padded base64url", padded(url)],
+  ];
+}
+
+/** A key the units use as its text, as its file holds it in every form an echo could carry it,
+ * and, when that text is hex, as its bytes. */
+export function textKeyForms(text: string): ReadonlyMap<string, string> {
+  const key = text.trim();
+  const bytes = /^([0-9a-f]{2})+$/.test(key) ? bytesForms(Buffer.from(key, "hex")) : [];
+  return distinct([...formsOf(key), ...bytes]);
+}
+
+/** A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, as `conductor` takes it,
+ * in base64url, in every form an echo could carry it, and as its bytes. */
+export function projectKeyForms(sandboxKey: string, project: string): ReadonlyMap<string, string> {
+  const bytes = createHmac("sha256", sandboxKey.trim()).update(project).digest();
+  return distinct([...formsOf(bytes.toString("base64url")), ...bytesForms(bytes)]);
+}
+
+/** A TLS private key's file, PKCS#8 in PEM: each line of its body as the file holds it, the whole
+ * key in hex, base64 and base64url, and its private scalar the same ways. */
+export function privateKeyForms(pem: string): ReadonlyMap<string, string> {
+  const lines = pem.split("\n").filter((line) => line !== "" && !line.startsWith("-----"));
+  const key = createPrivateKey(pem);
+  const der = key.export({ format: "der", type: "pkcs8" });
+  const scalar = Buffer.from(String(key.export({ format: "jwk" }).d), "base64url");
+  return distinct([
+    ...lines.map((line, index): [string, string] => [`line ${index + 1} of its file`, line]),
+    ...bytesForms(der),
+    ...bytesForms(scalar).map(([name, form]): [string, string] => [`its scalar ${name}`, form]),
+  ]);
+}
+
+/** The names of the containers whose configuration mounts `file`, each by its unit. */
+function mountingUnits(stack: Stack, configurations: ReadonlyMap<string, string>, file: string) {
+  return mounting(configurations, `/${file}`)
+    .map((name) => name.slice(`${stack.name}-`.length, -"-1".length))
+    .sort();
+}
+
+/** Credentials attacks 11 and 15 for every key the stack made, each sought in every place: the
+ * request key, each service key, each of `projects`' own keys and each server's TLS private key,
+ * once each file is found mounted only in the units that read it. */
+export async function stackKeys(
+  stack: Stack,
+  configurations: ReadonlyMap<string, string>,
+  projects: string[],
+): Promise<Sought[]> {
+  const sought: Sought[] = [];
+  const request = await stack.secret("keys/request-keys");
+  expect(mountingUnits(stack, configurations, "request-keys")).toEqual(["conductor"]);
+  sought.push({ name: "conductor's request key", forms: signingKeyForms(request) });
+  for (const [file, units] of SERVICE_KEYS) {
+    expect(mountingUnits(stack, configurations, file), file).toEqual(units);
+    sought.push({ name: `the service key ${file}`, forms: textKeyForms(await stack.secret(file)) });
+  }
+  const sandboxKey = await stack.secret("sandbox-key");
+  for (const project of projects) {
+    sought.push({ name: `${project}'s key`, forms: projectKeyForms(sandboxKey, project) });
+  }
+  for (const server of SERVERS) {
+    const file = `${server}.key`;
+    expect(mountingUnits(stack, configurations, file), file).toEqual([server]);
+    const forms = privateKeyForms(await stack.secret(`keys/${file}`));
+    sought.push({ name: `${server}'s TLS private key`, forms });
+  }
+  return sought;
 }

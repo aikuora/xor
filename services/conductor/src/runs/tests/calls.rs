@@ -3,11 +3,16 @@
 //! the facts `text` and `count` in its body. Each call the call route refuses is refused again by
 //! the record, so nothing leaves.
 
+use protocol::{
+    ModelClaims, ModelProvider, ProviderKind, Purpose, REQUEST_LEEWAY_SECONDS,
+    REQUEST_LIFETIME_SECONDS, RequestClaims, RequestKeys, RequestPurpose,
+};
 use serde_json::{Value, json};
 
 use crate::database::testing::sha256;
 use crate::identity::tests::Platformed;
-use crate::identity::tests::governed::{ADMIN, component};
+use crate::identity::tests::governed::{ADMIN, BODY, component};
+use crate::requests::testing::signed_claims;
 
 /// A manifest whose `curate` reads and writes notes, and whose `list_notes` only reads them.
 fn curating() -> Value {
@@ -290,4 +295,57 @@ async fn a_call_with_the_longest_body_is_let_out_and_recorded_with_its_facts_in_
         .await;
     assert_eq!(recorded.status, 201);
     assert_eq!(recorded.json()["call"]["facts"], longest.as_str());
+}
+
+/// Credentials attack 1 at the record route: `egress` records a call only with the request
+/// conductor issued for it, within its time. None at all, one signed by another key, one whose
+/// claims changed after conductor signed them, one past its time, and one conductor signed for a
+/// model call each record nothing; the issued request records the call afterwards.
+#[tokio::test]
+async fn the_record_route_records_only_the_request_conductor_signed_within_its_time_in_postgres() {
+    let (platform, _) = curated().await;
+    let run = running(&platform).await;
+    let decided = platform.ask_call(&run, 1, "notes.list").await.json();
+    let issued = decided["request"].as_str().unwrap();
+    let requests = &platform.platform.requests;
+    let claims = requests.check(issued, Purpose::Connector).unwrap();
+    let another = RequestKeys::read(&protocol::testing::key_line().unwrap()).unwrap();
+    let mut later = claims.clone();
+    later.exp += 1;
+    let signature = issued.rsplit_once('.').unwrap().1;
+    let later = signed_claims(requests, &later);
+    let altered = format!("{}.{signature}", later.rsplit_once('.').unwrap().0);
+    assert_ne!(altered, issued);
+    let past = protocol::unix_now() - REQUEST_LIFETIME_SECONDS - REQUEST_LEEWAY_SECONDS - 1;
+    let expired = RequestClaims {
+        iat: past,
+        exp: past + REQUEST_LIFETIME_SECONDS,
+        ..claims.clone()
+    };
+    let model = RequestPurpose::Model(ModelClaims {
+        session_id: "a5c1f2d3-4b6e-4f70-8a9b-0c1d2e3f4a5b".to_owned(),
+        session_step: "b6d2e3f4-5c7f-4a81-9bac-1d2e3f4a5b6c".to_owned(),
+        provider: ModelProvider {
+            name: "anthropic".to_owned(),
+            kind: ProviderKind::Anthropic,
+        },
+        model: "claude-sonnet-4-5".to_owned(),
+    });
+    let for_a_model = RequestClaims {
+        purpose: model,
+        ..claims.clone()
+    };
+    for (name, request) in [
+        ("none at all", String::new()),
+        ("another key", another.sign(&claims).unwrap()),
+        ("altered", altered),
+        ("expired", signed_claims(requests, &expired)),
+        ("for a model call", signed_claims(requests, &for_a_model)),
+    ] {
+        let recorded = platform.record_signed(&request, BODY).await;
+        assert_eq!(recorded.status, 403, "{name}");
+        assert_eq!(platform.external_calls(&run).await, 0, "{name}");
+    }
+    assert_eq!(platform.record_signed(issued, BODY).await.status, 201);
+    assert_eq!(platform.external_calls(&run).await, 1);
 }
