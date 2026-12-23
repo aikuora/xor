@@ -233,6 +233,30 @@ async fn sends_an_idempotency_key_only_when_asked_beside_the_bearer_credential()
 }
 
 #[tokio::test]
+async fn a_client_sends_its_key_unless_a_request_names_its_own_bearer() {
+    let client = Link::new(&keys().await).unwrap().with_key("pair-key");
+    let outgoing = |bearer| Outgoing {
+        method: "POST",
+        path: "/notes",
+        bearer,
+        body: None,
+    };
+    let keyed = client.send(outgoing(None)).await.unwrap();
+    assert_eq!(
+        String::from_utf8(keyed.body).unwrap(),
+        "none\nBearer pair-key"
+    );
+    let posted = client.post_json("/notes", &()).await.unwrap();
+    assert_eq!(
+        String::from_utf8(posted.body).unwrap(),
+        "none\nBearer pair-key"
+    );
+    let own = client.send(outgoing(Some("a-key"))).await.unwrap();
+    assert_eq!(String::from_utf8(own.body).unwrap(), "none\nBearer a-key");
+    assert!(!format!("{client:?}").contains("pair-key"));
+}
+
+#[tokio::test]
 async fn posts_no_form_to_another_address_or_over_its_limit() {
     let client = Link::new("http://127.0.0.1:9").unwrap();
     let outcome = client
@@ -248,25 +272,27 @@ async fn posts_no_form_to_another_address_or_over_its_limit() {
 }
 
 #[tokio::test]
-async fn puts_bytes_as_their_media_type_and_nowhere_else() {
+async fn puts_bytes_as_their_media_type_with_its_key_and_nowhere_else() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new().route(
         "/component",
         put(|headers: HeaderMap, body: axum::body::Bytes| async move {
             let kind = headers[header::CONTENT_TYPE].to_str().unwrap().to_owned();
-            format!("{kind} {}", body.len())
+            let key = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
+            format!("{kind} {} {key}", body.len())
         }),
     );
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let client = Link::new(&format!("http://{address}")).unwrap();
+    let base = format!("http://{address}");
+    let client = Link::new(&base).unwrap().with_key("pair-key");
     let answer = client
         .put("/component", "application/wasm", vec![0, 97, 115, 109, 255])
         .await
         .unwrap();
     assert_eq!(
         String::from_utf8(answer.body).unwrap(),
-        "application/wasm 5"
+        "application/wasm 5 Bearer pair-key"
     );
     let outcome = client
         .put(

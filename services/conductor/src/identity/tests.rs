@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
+use crate::callers::testing::keyed;
 use crate::database::testing::{Database, database};
 use crate::platform::Platform;
 use crate::platform::testing::{ORIGIN, local, with};
@@ -343,7 +344,7 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
     let vault_api = VaultApi::new(local(&fake_vault(vault.clone()).await), CONDUCTOR_KEY);
     let platform = change(with(&database.app, Some(vault_api), Some(&base)));
     let router = platform_api(platform.clone());
-    let internal = internal_api(platform.clone());
+    let internal = keyed(internal_api(platform.clone()));
     let operator = install(&PgTenancy::new(database.app.clone()))
         .await
         .unwrap()

@@ -8,6 +8,7 @@ use ::config::{SettingError, Settings, invalid};
 use crate::runs::{NoRunFits, Parallelism, RUN_LIMITS};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
+const CONDUCTOR_KEY_FILE: &str = "XOR_SANDBOX_CONDUCTOR_KEY_FILE";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
 const CA_FILE: &str = "XOR_SANDBOX_CA_FILE";
 const COMPILED: &str = "XOR_SANDBOX_COMPILED";
@@ -63,6 +64,14 @@ impl Config {
             parallelism: parallelism(settings)?,
         })
     }
+}
+
+/// `sandbox`'s key to `conductor`, from its file: the main process's alone, which it reads apart
+/// from the settings every process reads.
+pub fn conductor_key(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<String, SettingError> {
+    settings.secret_file(CONDUCTOR_KEY_FILE)
 }
 
 /// The bounds on a project process's runs: `DEFAULT_PROJECT_RUNS` and `DEFAULT_PROJECT_MEMORY_MIB`
@@ -241,6 +250,29 @@ mod tests {
                 "{name}={text}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_main_process_reads_sandbox_s_key_to_conductor_from_its_file() {
+        let folder = std::env::temp_dir().join(format!("sandbox-config-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("sandbox-key");
+        std::fs::write(&file, "sandbox-work-key\n").unwrap();
+        let path = file.display().to_string();
+        let settings = |value: Option<String>| {
+            Settings::new(move |name: &str| (name == CONDUCTOR_KEY_FILE).then(|| value.clone())?)
+        };
+        assert_eq!(
+            conductor_key(&settings(Some(path))).unwrap(),
+            "sandbox-work-key"
+        );
+        for refused in [None, Some("/nowhere/sandbox-key".to_owned())] {
+            assert!(conductor_key(&settings(refused)).is_err());
+        }
+        assert!(
+            read(&[], Some(CONDUCTOR_KEY_FILE)).is_ok(),
+            "no project process reads it"
+        );
     }
 
     #[test]

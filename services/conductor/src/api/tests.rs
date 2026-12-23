@@ -6,6 +6,7 @@ use link::Answer;
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 
+use crate::callers::testing::keyed;
 use crate::database::testing::{Database, PROJECT, allowed, database, run};
 use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::platformed;
@@ -97,7 +98,7 @@ fn its_documents_are_committed() {
 /// The platform API and the internal APIs, served as `conductor serve` serves them.
 async fn serve(platform: Platform) -> (Served, Served) {
     let public = Served::start(platform_api(platform.clone())).await.unwrap();
-    let internal = Served::start(internal_api(platform)).await.unwrap();
+    let internal = Served::start(keyed(internal_api(platform))).await.unwrap();
     (public, internal)
 }
 

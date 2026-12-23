@@ -1,4 +1,4 @@
-//! `conductor`'s answer on which projects have work.
+//! `conductor`'s answer on which projects have work, which it gives only `sandbox`'s main process.
 
 use link::{Link, Outgoing};
 

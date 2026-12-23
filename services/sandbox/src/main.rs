@@ -1,6 +1,8 @@
-//! The isolated runner. Its main process asks `conductor` which projects have work and starts one
-//! process per project, `sandbox project <id>`, the same binary, handing it its project's key on
-//! its standard input. A project process asks for the project's runs while its bounds admit one
+//! The isolated runner. Its main process asks `conductor` which projects have work, with
+//! `sandbox`'s key to it, and starts one process per project, `sandbox project <id>`, the same
+//! binary, handing it its project's keys on its standard input: the one that tags its kept
+//! components, and its project's own key to `conductor`, which it sends on every call of the work
+//! API and which `conductor` takes on no other project's routes. A project process asks for the project's runs while its bounds admit one
 //! more, and for its next build: each run's tool runs at once beside the others, in an instance of
 //! its own of the WebAssembly component its version's build kept, within its time and memory
 //! limits, and each call it makes leaves through `egress` only once `conductor` lets it. It loads
@@ -23,7 +25,7 @@ mod supervisor;
 use link::{Authority, Link};
 
 use crate::config::Config;
-use crate::keys::Key;
+use crate::keys::{ConductorRoot, Key, ProjectKeys};
 use crate::project::{Builds, IDLE_LIMIT, Runs};
 use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
 use runs::{
@@ -66,10 +68,11 @@ struct Units {
 }
 
 impl Units {
-    fn new(config: &Config) -> anyhow::Result<Self> {
+    /// The clients, `conductor`'s sending `key`, the process's own key to it.
+    fn new(config: &Config, key: &str) -> anyhow::Result<Self> {
         let authority = Authority::read(&config.authority)?;
         Ok(Self {
-            conductor: Link::internal(&config.conductor_url, &authority)?,
+            conductor: Link::internal(&config.conductor_url, &authority)?.with_key(key),
             egress: Link::internal(&config.egress_url, &authority)?,
         })
     }
@@ -77,17 +80,19 @@ impl Units {
 
 /// The main process: one round per poll, each starting a process for every project with work and
 /// none running. Its key is drawn anew at each start, and it empties the kept components' folder
-/// before it starts any project process, or refuses to start.
-async fn supervise(config: &Config) -> anyhow::Result<()> {
+/// before it starts any project process, or refuses to start. It alone holds `key`, `sandbox`'s
+/// key to `conductor`.
+async fn supervise(config: &Config, key: &str) -> anyhow::Result<()> {
     Kept::empty(&config.compiled).map_err(|error| {
         anyhow::anyhow!(
             "`{}` could not be emptied: {error}",
             config.compiled.display()
         )
     })?;
+    let root = ConductorRoot::new(key).ok_or_else(|| anyhow::anyhow!("no key to conductor"))?;
     let mut ports = supervisor::Ports {
-        index: ConductorIndex::new(Units::new(config)?.conductor),
-        workers: Processes::new(std::env::current_exe()?, Key::drawn()?),
+        index: ConductorIndex::new(Units::new(config, key)?.conductor),
+        workers: Processes::new(std::env::current_exe()?, Key::drawn()?, root),
     };
     loop {
         // An error leaves the work where conductor holds it; the next round asks again.
@@ -96,7 +101,8 @@ async fn supervise(config: &Config) -> anyhow::Result<()> {
     }
 }
 
-/// The runs of `project`, which is a checked id, its compiled components kept under `key`.
+/// The runs of `project`, which is a checked id, its compiled components kept under `key`, asking
+/// `conductor` and `egress` through `units`.
 fn project_runs(
     config: &Config,
     project: &str,
@@ -131,18 +137,19 @@ fn project_builds(config: Config, project: &str, client: Link) -> anyhow::Result
 }
 
 /// A project process: its runs and builds at once, until both have been idle for `IDLE_LIMIT`. It
-/// starts only with its project's key on its standard input.
+/// starts only with its project's keys on its standard input.
 async fn work(config: Config, project: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         protocol::is_uuid(project),
         "`{project}` is not a project id"
     );
-    let key = Key::read(std::io::stdin().lock())
-        .map_err(|error| anyhow::anyhow!("no project key on the standard input: {error}"))?;
+    let keys = ProjectKeys::read(std::io::stdin().lock())
+        .map_err(|error| anyhow::anyhow!("no project keys on the standard input: {error}"))?;
     let project = project.to_ascii_lowercase();
     let poll = config.poll;
-    let units = Units::new(&config)?;
-    let runs = project_runs(&config, &project, key, &units)?;
+    let bearer = keys.conductor.bearer();
+    let units = Units::new(&config, &bearer)?;
+    let runs = project_runs(&config, &project, keys.kept, &units)?;
     let builds = project_builds(config, &project, units.conductor)?;
     project::serve(runs, &builds, poll, IDLE_LIMIT).await;
     Ok(())
@@ -150,10 +157,11 @@ async fn work(config: Config, project: &str) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::read(&::config::environment())?;
+    let settings = ::config::environment();
+    let config = Config::read(&settings)?;
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
-        [] => supervise(&config).await,
+        [] => supervise(&config, &config::conductor_key(&settings)?).await,
         [command, project] if command == "project" => work(config, project).await,
         _ => anyhow::bail!("use `sandbox`, or `sandbox project <id>`"),
     }

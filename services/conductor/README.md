@@ -33,10 +33,16 @@ module that does it begins one transaction (`Work`), each module writes its own 
 its ports, and it commits once, so neither is ever kept without the other. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
 from the file `XOR_CONDUCTOR_VAULT_KEY_FILE` (a Compose secret), never from the environment
 itself, and `egress`'s outbound requests API at `XOR_CONDUCTOR_EGRESS_URL`, its only way to the
-OIDC providers. Both are `https` URLs (`http` only on the loopback, where the tests' fakes listen),
-reached with `link`'s internal client trusting only the installation's authority, whose
-certificate is in the file `XOR_CONDUCTOR_CA_FILE`; one client per unit is built at start and
-shared by every adapter that reaches it. `XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
+OIDC providers and the model providers, with the key of its pair with `egress`, read from the file
+`XOR_CONDUCTOR_EGRESS_KEY_FILE`. Both are `https` URLs (`http` only on the loopback, where the
+tests' fakes listen), reached with `link`'s internal client trusting only the installation's
+authority, whose certificate is in the file `XOR_CONDUCTOR_CA_FILE`; one client per unit is built
+at start and shared by every adapter that reaches it. Each internal route answers only its own
+caller, each known by the key of its pair with conductor: the list of projects with work only
+`sandbox`'s main process, with `sandbox`'s key, from the file `XOR_CONDUCTOR_SANDBOX_KEY_FILE`;
+each project's routes only that project's process, with the project's own key; and the record
+routes only `egress`, with the key from the file `XOR_CONDUCTOR_RECORD_KEY_FILE`.
+`XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
 or http only on `localhost`, `127.0.0.1` or `[::1]`, since a browser keeps `__Host-` cookies only
 from a secure origin; the provider sends the browser back to its `/v1/sign-in/callback`, and every
 console request that changes something must come from it. `XOR_CONDUCTOR_SESSION_LIFETIME` is how
@@ -114,8 +120,9 @@ flowchart LR
   runs -- "a session step's run waits, with its tree, or ended" --> agents
 ```
 
-Each module has `domain`, `application`, `ports` and `adapters` folders, and its `mod.rs` is its
-public interface; the `layers` check keeps it so.
+Each module has `domain`, `application`, `ports` and `adapters` folders, but `callers`, which has
+no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public interface; the
+`layers` check keeps it so.
 
 - **governance** owns `tool_grant` and `approval`. A Grant comes only from a project admin's
   approval of a version's changes, which is bound to the version's id and its manifest's hash, so
@@ -542,6 +549,18 @@ public interface; the `layers` check keeps it so.
   never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`, `serve_turns`, `Streams`,
   the platform API's session routes with the stream and the operation API's sessions and trace.
 
+- **callers** owns no table: it tells the internal APIs' callers apart, before a route reads
+  anything of a request or reaches the store. It keeps only the SHA-256 of `sandbox`'s and
+  `egress`'s keys to conductor, computed with `sha2` at start and for each key presented, and the
+  HMAC-SHA256 under `sandbox`'s key, of which each project's own key is the HMAC of the project's
+  id as text, sent as `Authorization: Bearer` in unpadded base64url; it computes that HMAC for the
+  project in the path and compares in constant time through `hmac`'s own check, so it keeps no
+  state for the projects, and every replica of `sandbox` derives the same keys. A route answers
+  `401` without a key or with one that is no caller's, and `403` with another caller's: `sandbox`'s
+  or `egress`'s anywhere but on its own routes, and a project's own key, or any key of that form, on
+  another project's routes. Interface: `Callers`, `admit`, which `conductor serve` layers on every
+  internal route.
+
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
 `index.html`, and every file with `Content-Security-Policy: default-src 'none'; script-src 'self';
@@ -605,8 +624,10 @@ as a bearer token; both APIs name the project and session as `project_id`
 and `session_id` where they share a path) and the
 [deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
-[work](../../contracts/internal/work.openapi.json) API, the
-[record before sending](../../contracts/internal/record.openapi.json) API, and the
+[work](../../contracts/internal/work.openapi.json) API, its list of projects with work with
+`sandbox`'s key (`sandbox`) and each project's routes with that project's own key (`project`), the
+[record before sending](../../contracts/internal/record.openapi.json) API with `egress`'s key
+(`egress`), each route answering `401` and `403` as `callers` does, and the
 [request](../../contracts/internal/signed-request.openapi.json) for each exact call of a run, naming
 its step and sequence, the facts its endpoint declares in the body and its step's facts, not signed
 yet. The work API's call route answers `200` with the decision
@@ -653,8 +674,9 @@ once revoked; it never asks `vault` for a credential. `vault`'s refusals become 
 operation and platform APIs' own answers: not of the format `400`, a spent ticket `409`, over 4 KiB
 `413`, not opening `422`, and anything else, a wrong key included, `502`.
 
-Consumes the [outbound requests](../../contracts/internal/outbound.openapi.json) API of `egress`:
-a provider's key set, asked again with a key id it did not hold, with its authorization endpoint
+Consumes the [outbound requests](../../contracts/internal/outbound.openapi.json) API of `egress`,
+with the key of its pair with `egress` as a bearer token on every request (`link`'s `with_key`): a
+provider's key set, asked again with a key id it did not hold, with its authorization endpoint
 when a project admin may sign in through it, and the exchange of a sign-in's code, which `egress` makes with the client secret it opens from `vault`.
 
 ## Data

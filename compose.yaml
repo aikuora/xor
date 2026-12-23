@@ -94,16 +94,28 @@ services:
       XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
       # The only way to the OIDC providers console's people sign in through.
       XOR_CONDUCTOR_EGRESS_URL: https://egress:8080
+      XOR_CONDUCTOR_EGRESS_KEY_FILE: /run/secrets/outbound-key
       # The platform's origin as a browser reaches it: https, or http on this machine.
       XOR_CONDUCTOR_PUBLIC_URL: ${XOR_CONDUCTOR_PUBLIC_URL:-http://localhost:8080}
       XOR_CONDUCTOR_TOKEN_KEYS_FILE: /run/secrets/token-keys
+      XOR_CONDUCTOR_SANDBOX_KEY_FILE: /run/secrets/sandbox-key
+      XOR_CONDUCTOR_RECORD_KEY_FILE: /run/secrets/record-key
       # The internal listener serves TLS; vault and egress are trusted only for the authority's.
       XOR_CONDUCTOR_TLS_CERT_FILE: /run/secrets/conductor-tls-cert
       XOR_CONDUCTOR_TLS_KEY_FILE: /run/secrets/conductor-tls-key
       XOR_CONDUCTOR_CA_FILE: /run/secrets/ca
-    # Its key to vault, which stores each OIDC client secret it passes on sealed, the keys it signs
-    # platform tokens with, which no other unit holds, and its internal listener's certificate.
-    secrets: [conductor-key, token-keys, ca, conductor-tls-cert, conductor-tls-key]
+    # Its keys to vault, which stores each OIDC client secret it passes on sealed, and to egress;
+    # the keys it knows sandbox and egress by; the keys it signs platform tokens with, which no
+    # other unit holds; and its internal listener's certificate.
+    secrets:
+      - conductor-key
+      - outbound-key
+      - sandbox-key
+      - record-key
+      - token-keys
+      - ca
+      - conductor-tls-cert
+      - conductor-tls-key
     # `edge` publishes the platform listener, which the notes app reaches too: Docker publishes no
     # port from an internal network.
     networks: [edge, units, sandbox, database]
@@ -188,6 +200,8 @@ services:
     build: { <<: *build, target: egress }
     environment:
       XOR_EGRESS_CONDUCTOR_URL: https://conductor:8081
+      XOR_EGRESS_CONDUCTOR_KEY_FILE: /run/secrets/record-key
+      XOR_EGRESS_OUTBOUND_KEY_FILE: /run/secrets/outbound-key
       XOR_EGRESS_VAULT_URL: https://vault:8080
       XOR_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
       XOR_EGRESS_TLS_CERT_FILE: /run/secrets/egress-tls-cert
@@ -196,7 +210,9 @@ services:
       XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
       # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
       XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
-    secrets: [egress-key, ca, egress-tls-cert, egress-tls-key]
+    # Its keys to vault and to conductor's record, the key it knows conductor by, the authority,
+    # and its certificate.
+    secrets: [egress-key, record-key, outbound-key, ca, egress-tls-cert, egress-tls-key]
     # Alone on `default` beside the units' networks: the only way out.
     networks: [default, units, sandbox]
     depends_on: [conductor, vault]
@@ -207,22 +223,30 @@ services:
     init: true
     environment:
       XOR_SANDBOX_CONDUCTOR_URL: https://conductor:8081
+      XOR_SANDBOX_CONDUCTOR_KEY_FILE: /run/secrets/sandbox-key
       XOR_SANDBOX_EGRESS_URL: https://egress:8080
       XOR_SANDBOX_CA_FILE: /run/secrets/ca
-    # The authority alone: sandbox serves nothing.
-    secrets: [ca]
+    # Its key to conductor, the root of every project's own key, and the authority: sandbox serves
+    # nothing.
+    secrets: [sandbox-key, ca]
     # Only with conductor and egress, its only way out.
     networks: [sandbox]
     depends_on: [conductor, egress]
 
-# Each caller's service key, which vault knows it by; the installation's authority; and each
-# server's certificate and key, made for its name alone. Compose mounts them read-only at
-# /run/secrets/ only in the services that name them.
+# The service key of each pair of a calling and a called unit, which both units of the pair read;
+# the installation's authority; and each server's certificate and key, made for its name alone.
+# Compose mounts them read-only at /run/secrets/ only in the services that name them.
 secrets:
   conductor-key:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/conductor-key
   egress-key:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/egress-key
+  record-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/record-key
+  outbound-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/outbound-key
+  sandbox-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/sandbox-key
   token-keys:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the token keys}/token-keys
   ca:

@@ -5,6 +5,7 @@
 
 mod agents;
 mod api;
+mod callers;
 mod config;
 mod console;
 mod credentials;
@@ -26,6 +27,7 @@ use std::io::Write;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware;
 use link::{Authority, Identity, Link, TlsListener};
 use tokio::net::TcpListener;
 
@@ -93,10 +95,14 @@ fn public_api(platform: Platform, files: Option<console::Files>) -> Router {
     }
 }
 
-/// The internal APIs, for `sandbox` and `egress`.
+/// The internal APIs, for `sandbox` and `egress`, each route only for its own caller.
 fn internal_api(platform: Platform) -> Router {
     let (routes, _) = api::work().merge(api::record()).split_for_parts();
     routes
+        .route_layer(middleware::from_fn_with_state(
+            platform.clone(),
+            callers::admit,
+        ))
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
 }
@@ -105,7 +111,7 @@ fn internal_api(platform: Platform) -> Router {
 /// authority, whose connections and TLS sessions its callers share.
 fn units(config: &ServeConfig) -> Result<platform::Units, ServeError> {
     let authority = Authority::read(&config.tls.authority)?;
-    let egress = Link::internal(&config.egress_url, &authority)?;
+    let egress = Link::internal(&config.egress_url, &authority)?.with_key(&config.outbound_key);
     Ok(platform::Units {
         vault: vault::VaultApi::new(
             Link::internal(&config.vault_url, &authority)?,
@@ -132,6 +138,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
         issuers: config.issuers,
         signing: config.signing,
         approvals: config.approvals,
+        callers: config.callers,
     };
     let platform = Platform::new(&pool, units, configured);
     let public = TcpListener::bind(config.platform_address).await?;

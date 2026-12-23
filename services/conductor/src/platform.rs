@@ -7,6 +7,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use crate::agents::{EgressModels, PgAgents, SessionTurns, Streams};
+use crate::callers::Callers;
 use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::governance::{ApprovalLifetime, PgGovernance};
@@ -50,6 +51,8 @@ pub struct Platform {
     pub signing: Signing,
     /// How long an approval waits for its answer.
     pub approvals: ApprovalLifetime,
+    /// Who may call the internal APIs, each route only its own caller.
+    pub callers: Callers,
 }
 
 /// The other units conductor asks.
@@ -60,12 +63,14 @@ pub struct Units {
 }
 
 /// What the operator configured: where `console` is served, the issuers a project may trust, how
-/// platform tokens are signed, and how long an approval waits.
+/// platform tokens are signed, how long an approval waits, and the keys of the internal APIs'
+/// callers.
 pub struct Configured {
     pub console: Console,
     pub issuers: Issuers,
     pub signing: Signing,
     pub approvals: ApprovalLifetime,
+    pub callers: Callers,
 }
 
 impl Platform {
@@ -91,6 +96,7 @@ impl Platform {
             issuers: configured.issuers,
             signing: configured.signing,
             approvals: configured.approvals,
+            callers: configured.callers,
         }
     }
 }
@@ -121,6 +127,8 @@ pub mod testing {
     pub const ORIGIN: &str = "https://xor.acme.example";
     /// An address nothing listens at.
     const NOWHERE: &str = "http://127.0.0.1:1";
+    /// The key of conductor's pair with `egress` in tests, which a fake `egress` checks.
+    pub const OUTBOUND_KEY: &str = "conductor-outbound-key";
 
     pub fn console(lifetime: Lifetime) -> Console {
         Console {
@@ -138,14 +146,18 @@ pub mod testing {
     pub fn with(pool: &PgPool, vault: Option<VaultApi>, egress: Option<&str>) -> Platform {
         let units = Units {
             vault: vault.unwrap_or_else(|| VaultApi::new(local(NOWHERE), "unused-key")),
-            egress: EgressApi::new(local(egress.unwrap_or(NOWHERE))),
-            models: EgressModels::new(local(egress.unwrap_or(NOWHERE)), ModelCallTime::default()),
+            egress: EgressApi::new(local(egress.unwrap_or(NOWHERE)).with_key(OUTBOUND_KEY)),
+            models: EgressModels::new(
+                local(egress.unwrap_or(NOWHERE)).with_key(OUTBOUND_KEY),
+                ModelCallTime::default(),
+            ),
         };
         let configured = Configured {
             console: console(Lifetime::default()),
             issuers: Issuers::Https,
             signing: signing(),
             approvals: ApprovalLifetime::default(),
+            callers: crate::callers::testing::callers(),
         };
         Platform::new(pool, units, configured)
     }

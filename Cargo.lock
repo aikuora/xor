@@ -743,6 +743,7 @@ dependencies = [
  "config",
  "futures-util",
  "garde",
+ "hmac 0.13.0",
  "jsonwebtoken",
  "link",
  "openidconnect",
@@ -752,6 +753,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "testcontainers",
  "thiserror 2.0.21",
@@ -3836,6 +3838,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "config",
  "hmac 0.13.0",
  "link",

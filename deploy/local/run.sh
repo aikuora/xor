@@ -87,14 +87,17 @@ secret() {
   fi
 }
 
-# conductor's and egress's service keys, made once per Compose project. The containers' users
-# read them through Compose's secrets, which are bind mounts, so they are readable by all on
+# The service keys, one per pair of a calling and a called unit, made once per Compose project:
+# conductor's and egress's to vault (`conductor-key`, `egress-key`), egress's to conductor's
+# record (`record-key`), conductor's to egress's outbound requests (`outbound-key`), and sandbox's
+# to conductor's work API (`sandbox-key`), the root of every project's own key. The containers'
+# users read them through Compose's secrets, which are bind mounts, so they are readable by all on
 # this machine, in a folder only this project uses.
 service_keys() {
   mkdir -p "$secrets"
-  for caller in conductor egress; do
-    secret "$secrets/$caller-key" 32
-    chmod 0644 "$secrets/$caller-key"
+  for pair in conductor egress record outbound sandbox; do
+    secret "$secrets/$pair-key" 32
+    chmod 0644 "$secrets/$pair-key"
   done
 }
 

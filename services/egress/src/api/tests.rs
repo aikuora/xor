@@ -21,6 +21,7 @@ use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use crate::api::Caller;
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
 
@@ -48,6 +49,23 @@ fn its_documents_are_committed() {
 
 /// The service key egress sends `vault`.
 const VAULT_KEY: &str = "egress-key";
+/// The key of egress's pair with `conductor`, which egress sends it.
+pub const RECORD_KEY: &str = "record-key";
+/// The key of `conductor`'s pair with egress, which only the outbound requests take.
+pub const OUTBOUND_KEY: &str = "outbound-key";
+
+/// `conductor` as egress knows it, apart from the keys of egress's own pairs.
+pub fn caller() -> Caller {
+    Caller::new(OUTBOUND_KEY, &[RECORD_KEY, VAULT_KEY]).unwrap()
+}
+
+/// Whether `headers` carry egress's key to `conductor`, which `conductor`'s record takes.
+pub fn from_egress(headers: &HeaderMap) -> bool {
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    bearer == Some(&format!("Bearer {RECORD_KEY}"))
+}
 
 /// `vault` gives the key only to egress's service key, for a connector's call.
 async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode, Json<Value>) {
@@ -66,9 +84,12 @@ async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode
     (StatusCode::OK, Json(json!({"secret": "a-key"})))
 }
 
-/// `conductor` records the third call of a run, refusing any other, as its record does a
-/// sequence that is not the run's next.
-async fn record(Json(call): Json<Value>) -> (StatusCode, Json<Value>) {
+/// `conductor` records the third call of a run, only from egress, refusing any other, as its
+/// record does a sequence that is not the run's next.
+async fn record(headers: HeaderMap, Json(call): Json<Value>) -> (StatusCode, Json<Value>) {
+    if !from_egress(&headers) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
+    }
     if call["request"]["sequence"] == 3 {
         (StatusCode::CREATED, Json(json!({"entry_id": 1})))
     } else {
@@ -119,7 +140,7 @@ pub fn local(base: &str) -> link::Link {
 fn ports(conductor: &str, others: &str) -> EgressPorts {
     let connectors = BTreeMap::from([("notes".to_owned(), others.to_owned())]);
     Ports {
-        recorder: ConductorRecorder::new(local(conductor)),
+        recorder: ConductorRecorder::new(local(conductor).with_key(RECORD_KEY)),
         credentials: VaultCredentials::new(local(others), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
     }

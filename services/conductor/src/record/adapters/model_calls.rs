@@ -72,10 +72,13 @@ fn parse(asked: &ModelCallRecord) -> Option<(ProjectId, ModelCall, String)> {
     path = "/internal/v1/model-calls",
     operation_id = "recordModelCall",
     request_body = ModelCallRecord,
+    security(("egress" = [])),
     responses(
         (status = 201, description = "Recorded: the model call may leave.", body = protocol::Recorded),
         (status = 400, description = "Not of the contract's form: an id, a session step, a name, a model's id or a hash is malformed; nothing is recorded.", body = protocol::Error),
         (status = 409, description = "Refused, and recorded with its session and why: the session step is not the current model step of a running turn of the session, the provider and model are not the newest version's for the agent, the provider's key is not live for its name and kind, or the session step is recorded already.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, or a project's own key.", body = protocol::Error),
     ),
 )]
 async fn model_call_handler(
@@ -114,11 +117,14 @@ fn chosen(choice: &Choice) -> bool {
     operation_id = "recordOutcome",
     params(("entry_id" = i64, Path, minimum = 1, description = "The call's entry.")),
     request_body = Outcome,
+    security(("egress" = [])),
     responses(
         (status = 201, description = "Recorded: a model call's with the answer's usage, and the session's turn queued again; a connector call's as its step's answer, or its step marked uncertain. The outcome's entry.", body = protocol::Recorded),
         (status = 400, description = "Not of the contract's form: neither or both of a model call's and a connector call's outcome, or a tool the model chose has a malformed name or id.", body = protocol::Error),
         (status = 404, description = "No call of the outcome's kind is recorded as that entry in that project.", body = protocol::Error),
         (status = 409, description = "The call has its outcome already, or was marked uncertain; nothing changes.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, or a project's own key.", body = protocol::Error),
     ),
 )]
 async fn outcome_handler(

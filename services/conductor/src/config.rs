@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
 
+use crate::callers::Callers;
 use crate::governance::ApprovalLifetime;
 use crate::identity::{Address, Console, Lifetime, Signing, TokenKeys, TokenLifetime};
 use crate::record::ModelCallTime;
@@ -18,6 +19,9 @@ const INTERNAL_ADDRESS: &str = "XOR_CONDUCTOR_INTERNAL_ADDRESS";
 const VAULT_URL: &str = "XOR_CONDUCTOR_VAULT_URL";
 const VAULT_KEY_FILE: &str = "XOR_CONDUCTOR_VAULT_KEY_FILE";
 const EGRESS_URL: &str = "XOR_CONDUCTOR_EGRESS_URL";
+const EGRESS_KEY_FILE: &str = "XOR_CONDUCTOR_EGRESS_KEY_FILE";
+const SANDBOX_KEY_FILE: &str = "XOR_CONDUCTOR_SANDBOX_KEY_FILE";
+const RECORD_KEY_FILE: &str = "XOR_CONDUCTOR_RECORD_KEY_FILE";
 const PUBLIC_URL: &str = "XOR_CONDUCTOR_PUBLIC_URL";
 const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
 const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
@@ -39,6 +43,7 @@ const TOKEN_KEYS: &str =
     "a file of one or two lines, each an Ed25519 private key in PKCS#8, in base64";
 /// What egress's time to read a model's answer must be, the same as egress's own setting.
 const MODEL_CALL: &str = "a duration such as 90s or 10m, positive and at most 600s, egress's own";
+const OWN_KEY: &str = "the path of a file holding a key of its own pair, not `sandbox`'s";
 /// The one value that lets a project trust an `http://localhost` issuer.
 const ALLOWED: &str = "true";
 const HOSTS_ON_THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
@@ -59,6 +64,8 @@ pub struct ServeConfig {
     pub vault_key: String,
     /// `egress`'s outbound requests API, the only way to the OIDC providers.
     pub egress_url: String,
+    /// The key of conductor's pair with `egress`, which conductor sends it, read from its file.
+    pub outbound_key: String,
     /// Where `console` is served, and how long its sessions last.
     pub console: Console,
     /// The folder of `console`'s built files; none is served without it.
@@ -73,6 +80,9 @@ pub struct ServeConfig {
     pub approvals: ApprovalLifetime,
     /// The internal listener's certificate, and the authority `vault` and `egress` are trusted for.
     pub tls: Tls,
+    /// The internal APIs' callers, each known by the key of its pair with conductor, read from
+    /// their files.
+    pub callers: Callers,
 }
 
 /// The files of conductor's TLS, read once at start.
@@ -84,7 +94,7 @@ pub struct Tls {
     pub authority: PathBuf,
 }
 
-/// Every setting but the service key and the token keys, which are never shown.
+/// Every setting but the keys, which are never shown.
 impl fmt::Debug for ServeConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -110,7 +120,9 @@ impl ServeConfig {
     ) -> Result<Self, SettingError> {
         let (platform_address, internal_address) = addresses(settings)?;
         let database_url = settings.postgres_url(DATABASE_URL)?;
-        let (vault_url, vault_key, egress_url) = units(settings)?;
+        let ((vault_url, vault_key), (egress_url, outbound_key)) = units(settings)?;
+        let signing = signing(settings)?;
+        let (tls, callers) = internal(settings)?;
         Ok(Self {
             database_url,
             platform_address,
@@ -118,15 +130,31 @@ impl ServeConfig {
             vault_url,
             vault_key,
             egress_url,
+            outbound_key,
             console: console(settings)?,
             console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
             issuers: issuers(settings)?,
             model_calls: model_calls(settings)?,
-            signing: signing(settings)?,
+            signing,
             approvals: approvals(settings)?,
-            tls: tls(settings)?,
+            tls,
+            callers,
         })
     }
+}
+
+/// The internal listener's TLS files, and the callers it answers.
+fn internal(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(Tls, Callers), SettingError> {
+    Ok((tls(settings)?, callers(settings)?))
+}
+
+/// `sandbox`'s and `egress`'s keys to conductor, each from its file, never the same.
+fn callers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Callers, SettingError> {
+    let sandbox = settings.secret_file(SANDBOX_KEY_FILE)?;
+    let egress = settings.secret_file(RECORD_KEY_FILE)?;
+    Callers::new(&sandbox, &egress).ok_or_else(|| invalid(RECORD_KEY_FILE, OWN_KEY))
 }
 
 /// Where the platform API and the internal APIs listen.
@@ -139,15 +167,21 @@ fn addresses(
     ))
 }
 
-/// Where `vault` is reached, the service key conductor reaches it with, read from its file, and
-/// where `egress` is reached.
-fn units(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<(String, String, String), SettingError> {
+/// Where `vault` and `egress` are reached, each with the key of conductor's pair with it.
+type Units = ((String, String), (String, String));
+
+/// Where `vault` and then `egress` are reached, and the key conductor reaches each with, read from
+/// its file.
+fn units(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Units, SettingError> {
     Ok((
-        settings.internal_url(VAULT_URL)?,
-        settings.secret_file(VAULT_KEY_FILE)?,
-        settings.internal_url(EGRESS_URL)?,
+        (
+            settings.internal_url(VAULT_URL)?,
+            settings.secret_file(VAULT_KEY_FILE)?,
+        ),
+        (
+            settings.internal_url(EGRESS_URL)?,
+            settings.secret_file(EGRESS_KEY_FILE)?,
+        ),
     ))
 }
 
@@ -317,16 +351,22 @@ mod tests {
             file("conductor.key", "a key"),
             file("ca.pem", "the authority"),
         );
+        let outbound = file("outbound-key", "outbound-key\n");
+        let sandbox = file("sandbox-key", "sandbox-key\n");
+        let record = file("record-key", "record-key\n");
         let mut pairs = vec![
             (DATABASE_URL, DATABASE),
             (VAULT_URL, "https://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
             (EGRESS_URL, "https://egress:8080"),
+            (EGRESS_KEY_FILE, outbound.as_str()),
             (PUBLIC_URL, "https://xor.acme.example"),
             (TOKEN_KEYS_FILE, token_keys.as_str()),
             (TLS_CERT_FILE, certificate.as_str()),
             (TLS_KEY_FILE, tls_key.as_str()),
             (CA_FILE, authority.as_str()),
+            (SANDBOX_KEY_FILE, sandbox.as_str()),
+            (RECORD_KEY_FILE, record.as_str()),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -401,11 +441,13 @@ mod tests {
             );
         }
         let key = key_file();
+        let outbound = file("outbound-key", "outbound-key\n");
         let unset = with(&[
             (DATABASE_URL, DATABASE),
             (VAULT_URL, "https://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
             (EGRESS_URL, "https://egress:8080"),
+            (EGRESS_KEY_FILE, outbound.as_str()),
             (PUBLIC_URL, "https://xor.acme.example"),
         ]);
         assert_eq!(
@@ -566,6 +608,33 @@ mod tests {
                     "{name} {path}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn each_caller_s_key_and_the_key_to_egress_come_from_files_of_their_own() {
+        for name in [EGRESS_KEY_FILE, SANDBOX_KEY_FILE, RECORD_KEY_FILE] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(name, "/nowhere/key")])).unwrap_err(),
+                invalid(name, "the path of a readable file"),
+                "{name}"
+            );
+            let empty = file("empty-key", "\n");
+            assert!(
+                ServeConfig::read(&complete(&[(name, &empty)])).is_err(),
+                "{name}"
+            );
+        }
+        let sandbox = file("sandbox-key", "sandbox-key\n");
+        assert_eq!(
+            ServeConfig::read(&complete(&[(RECORD_KEY_FILE, &sandbox)])).unwrap_err(),
+            invalid(RECORD_KEY_FILE, OWN_KEY)
+        );
+        let config = ServeConfig::read(&complete(&[])).unwrap();
+        assert_eq!(config.outbound_key, "outbound-key");
+        let shown = format!("{config:?}");
+        for key in ["outbound-key", "sandbox-key", "record-key"] {
+            assert!(!shown.contains(key), "{key}");
         }
     }
 

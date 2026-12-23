@@ -19,7 +19,7 @@ use schema::Served;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use super::{SEND_CALL, VAULT_KEY, local};
+use super::{RECORD_KEY, SEND_CALL, VAULT_KEY, local};
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
 
@@ -145,7 +145,7 @@ async fn egress() -> (EgressPorts, Shared, String) {
     let notes = serve(notes(&seen)).await;
     let connectors = BTreeMap::from([("notes".to_owned(), notes.clone())]);
     let ports = Ports {
-        recorder: ConductorRecorder::new(local(&platform)),
+        recorder: ConductorRecorder::new(local(&platform).with_key(RECORD_KEY)),
         credentials: VaultCredentials::new(local(&platform), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
     };

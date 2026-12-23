@@ -1,7 +1,8 @@
 //! Project processes: this same binary, run as `sandbox project <id>`, with the supervisor's own
-//! settings, and its project's key written to its standard input, which then closes, so the key is
-//! in no argument, environment or file. Each exits once its project has been idle a while, and
-//! dies with the supervisor.
+//! settings, and its project's keys written to its standard input, which then closes, so no key is
+//! in an argument, the environment or a file: the key that tags its kept components, then its
+//! project's own key to `conductor`. Each exits once its project has been idle a while, and dies
+//! with the supervisor.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -11,21 +12,24 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::process::{Child, Command};
 
 use super::super::ports::{PortError, Workers};
-use crate::keys::Key;
+use crate::keys::{ConductorRoot, Key, ProjectKeys};
 
 pub struct Processes {
     /// The binary each project process runs.
     program: PathBuf,
     /// The main key, of which each project process gets only its project's.
     key: Key,
+    /// `sandbox`'s key to `conductor`, of which each project process gets only its project's.
+    root: ConductorRoot,
     children: BTreeMap<String, Child>,
 }
 
 impl Processes {
-    pub const fn new(program: PathBuf, key: Key) -> Self {
+    pub const fn new(program: PathBuf, key: Key, root: ConductorRoot) -> Self {
         Self {
             program,
             key,
+            root,
             children: BTreeMap::new(),
         }
     }
@@ -56,9 +60,12 @@ impl Workers for Processes {
             .stdin
             .take()
             .ok_or_else(|| failed(&"it has no standard input"))?;
-        let key = self.key.of_project(project);
+        let keys = ProjectKeys {
+            kept: self.key.of_project(project),
+            conductor: self.root.of_project(project),
+        };
         input
-            .write_all(key.bytes())
+            .write_all(&keys.bytes())
             .await
             .map_err(|error| failed(&error))?;
         drop(input);
@@ -79,6 +86,14 @@ mod tests {
         Key::read(&[3; KEY_BYTES][..]).unwrap()
     }
 
+    fn root() -> ConductorRoot {
+        ConductorRoot::new("sandbox-work-key").unwrap()
+    }
+
+    fn processes(program: PathBuf) -> Processes {
+        Processes::new(program, main_key(), root())
+    }
+
     /// A shell script running `script`, standing in for `sandbox project <id>`: `$1` is `project`
     /// and `$2` the id.
     fn stand_in(name: &str, script: &str) -> PathBuf {
@@ -94,7 +109,7 @@ mod tests {
 
     #[tokio::test]
     async fn each_project_runs_in_a_process_of_its_own() {
-        let mut processes = Processes::new(stand_in("sleep", "sleep 30"), main_key());
+        let mut processes = processes(stand_in("sleep", "sleep 30"));
         processes.start(FIRST).await.unwrap();
         processes.start(SECOND).await.unwrap();
         let ids: Vec<Option<u32>> = processes.children.values().map(Child::id).collect();
@@ -108,7 +123,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_process_that_exited_is_forgotten() {
-        let mut processes = Processes::new(stand_in("exit", "exit 0"), main_key());
+        let mut processes = processes(stand_in("exit", "exit 0"));
         processes.start(FIRST).await.unwrap();
         processes
             .children
@@ -127,14 +142,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_key_reaches_a_project_process_only_on_its_standard_input() {
+    async fn the_keys_reach_a_project_process_only_on_its_standard_input() {
         let folder = std::env::temp_dir().join(format!("xor-processes-key-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let script = format!(
             "cat > {0}/input; echo \"$*\" > {0}/arguments; env > {0}/environment",
             folder.display()
         );
-        let mut processes = Processes::new(stand_in("key", &script), main_key());
+        let mut processes = processes(stand_in("key", &script));
         processes.start(FIRST).await.unwrap();
         processes
             .children
@@ -143,22 +158,25 @@ mod tests {
             .wait()
             .await
             .unwrap();
-        let key = main_key().of_project(FIRST);
-        assert_eq!(received(&folder, "input"), key.bytes());
+        let (kept, conductor) = (main_key().of_project(FIRST), root().of_project(FIRST));
+        let mut input = kept.bytes().to_vec();
+        input.extend_from_slice(conductor.bytes());
+        assert_eq!(received(&folder, "input"), input);
         assert_eq!(
             received(&folder, "arguments"),
             format!("project {FIRST}\n").as_bytes()
         );
-        let hex = key
-            .bytes()
-            .iter()
-            .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
         let environment = received(&folder, "environment");
-        assert!(
-            !environment
-                .windows(KEY_BYTES)
-                .any(|bytes| bytes == key.bytes())
-        );
-        assert!(!String::from_utf8_lossy(&environment).contains(&hex));
+        let shown = String::from_utf8_lossy(&environment).into_owned();
+        for key in [&kept, &conductor] {
+            let hex = crate::digest::hex(key.bytes());
+            assert!(
+                !environment
+                    .windows(KEY_BYTES)
+                    .any(|bytes| bytes == key.bytes())
+            );
+            assert!(!shown.contains(&hex) && !shown.contains(&key.bearer()));
+        }
+        assert!(!shown.contains("sandbox-work-key"));
     }
 }

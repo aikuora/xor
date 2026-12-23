@@ -9,6 +9,7 @@ use protocol::{COMPONENT_MAX_BYTES, COMPONENT_MEDIA_TYPE};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use crate::callers::testing::keyed;
 use crate::database::testing::database;
 use crate::identity::tests::governed::component;
 use crate::{internal_api, platform};
@@ -166,7 +167,7 @@ async fn a_component_whose_bytes_stop_coming_is_refused_as_unread_in_postgres() 
         .header(CONTENT_TYPE, COMPONENT_MEDIA_TYPE)
         .body(Body::from_stream(futures_util::stream::iter(pieces)))
         .unwrap();
-    let internal = internal_api(platform::without_vault(&database.app));
+    let internal = keyed(internal_api(platform::without_vault(&database.app)));
     let answer = internal.oneshot(request).await.unwrap();
     let status = answer.status().as_u16();
     let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();

@@ -13,14 +13,19 @@ connection. It serves flow 1, the governed write, and the deploy's build.
 ## How it works
 
 `sandbox`'s main process asks `conductor`'s internal listener (`XOR_SANDBOX_CONDUCTOR_URL`) which
-projects have work, every `XOR_SANDBOX_POLL_MILLIS` (100 by default), and starts one process per
+projects have work, with `sandbox`'s key to `conductor`, which it alone reads, from the file
+`XOR_SANDBOX_CONDUCTOR_KEY_FILE`, every `XOR_SANDBOX_POLL_MILLIS` (100 by default), and starts one process per
 project with work and none running: `sandbox project <id>`, the same binary with the same settings,
 so no two projects' runs or builds share a process, its memory or its folder. At start, before any
 project process, it empties `XOR_SANDBOX_COMPILED`, every project's folder and file, and refuses to
-start if it cannot; then it draws a key of 32 bytes from `/dev/urandom`. Each project process gets only its project's key, the
-HMAC-SHA256 of the project's id under that key, written to its standard input, which then closes,
-never through an argument, the environment or a file. A project process reads exactly those 32
-bytes before anything else and refuses to start without them.
+start if it cannot; then it draws a key of 32 bytes from `/dev/urandom`. Each project process gets
+only its project's keys, written to its standard input, which then closes, never through an
+argument, the environment or a file: the key that tags its kept components, the HMAC-SHA256 of the
+project's id under the drawn key, then its project's own key to `conductor`, the HMAC-SHA256 of the
+project's id, as text, under `sandbox`'s key to `conductor`. A project process reads exactly those
+64 bytes before anything else and refuses to start without them, and sends its project's own key,
+in unpadded base64url, as the bearer credential of every call of the work API, which `conductor`
+takes on no other project's routes.
 
 A project process asks `conductor` for its project's runs while it can admit one more, and for its
 next build when none is under way. It runs each run as a task of its own and reports its result as
@@ -142,7 +147,7 @@ runs, and the next process compiles it again. After `sandbox` restarts, every pr
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,
-writing its project's key to it; an id that is not a UUID starts nothing, since it becomes an
+writing its project's keys to it; an id that is not a UUID starts nothing, since it becomes an
 argument. The processes die with it. Interface: `supervise`, `Ports`, and the adapters
 `ConductorIndex` and `Processes`.
 
@@ -170,6 +175,7 @@ ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `b
 Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
 `wasmtime::component::bindgen!`, so a mismatch fails its build. Consumes the
 [work](../../contracts/internal/work.openapi.json) API, its call route and its components included,
+the list of projects with work with `sandbox`'s key and each project's routes with its own key,
 and `egress`'s `POST /v1/calls` of the
 [signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
@@ -208,7 +214,7 @@ kept for the project's earlier component
 restarted (`a_file_kept_before_a_restart_under_another_main_key_is_not_loaded`), and the emptying
 itself (`everything_kept_before_a_start_is_gone_once_the_folder_is_emptied` and
 `a_start_whose_folder_cannot_be_emptied_fails`), not that the start calls it; the key's path has
-`the_key_reaches_a_project_process_only_on_its_standard_input` in
+`the_keys_reach_a_project_process_only_on_its_standard_input` in
 `src/supervisor/adapters/processes.rs`. A run that would load a component its version's build did
 not keep has its tests in `src/runs/adapters/component/tests/versions.rs`: bytes whose SHA-256 is
 not the one the run's version keeps

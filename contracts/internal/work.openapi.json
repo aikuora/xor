@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/builds/next": {
@@ -39,6 +39,26 @@
           "204": {
             "description": "No version is building."
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The project id is malformed.",
             "content": {
@@ -49,7 +69,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/builds/{version_id}": {
@@ -100,6 +125,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "No such version is building, or the component kept for it does not have the SHA-256 the result names.",
             "content": {
@@ -110,7 +155,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/builds/{version_id}/component": {
@@ -157,6 +207,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "No such version is building.",
             "content": {
@@ -187,7 +257,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/runs/{run_id}/calls": {
@@ -245,6 +320,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The project id or the run id is not a UUID.",
             "content": {
@@ -255,7 +350,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
@@ -306,6 +406,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The run is not running, or it reports `waiting` with no call that waits for its approval.",
             "content": {
@@ -316,7 +436,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/versions/{version_id}/component": {
@@ -350,6 +475,26 @@
               "application/wasm": {}
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No active version keeps a component by that id.",
             "content": {
@@ -360,7 +505,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/projects/{project_id}/work": {
@@ -392,6 +542,26 @@
           "204": {
             "description": "No run is queued."
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The project id is not a UUID.",
             "content": {
@@ -402,7 +572,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "project": []
+          }
+        ]
       }
     },
     "/internal/v1/work/projects": {
@@ -419,8 +594,33 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `egress`'s, or a project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "sandbox": []
+          }
+        ]
       }
     }
   },
@@ -915,6 +1115,18 @@
             "tool": "add_note"
           }
         ]
+      }
+    },
+    "securitySchemes": {
+      "project": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take."
+      },
+      "sandbox": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The key of `sandbox`'s pair with conductor, which only `sandbox`'s main process holds."
       }
     }
   }

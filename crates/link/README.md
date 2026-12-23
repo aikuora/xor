@@ -48,7 +48,9 @@ path, such as `http://notes:8080`, every path of that host is below it, so `link
 the paths a caller sends. `send` sends an `Outgoing`: a method, a path, an
 optional bearer credential and an optional JSON body; `send_idempotent` sends one with an
 `Idempotency-Key` header too, as `egress` names a run's call by its step. `put` puts bytes that are not JSON as the
-media type the caller names, as `sandbox` sends a component. `post_form` posts form fields as
+media type the caller names, as `sandbox` sends a component. `with_key` gives a client the key of
+the pair of units it calls with, sent as the bearer credential of every request that names none of
+its own, streamed or put ones too; the client never prints it. `post_form` posts form fields as
 `application/x-www-form-urlencoded` with an optional HTTP Basic pair (`Basic`), as an OAuth token
 endpoint takes a grant: `link` form-encodes the client's id and secret, then sends them as the
 Basic pair of RFC 7617, as RFC 6749 section 2.3.1 says, so the caller hands them over as they are.

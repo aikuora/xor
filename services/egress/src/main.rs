@@ -13,11 +13,11 @@ mod oidc;
 
 use std::sync::Arc;
 
-use axum::Router;
+use axum::{Router, middleware};
 use link::{Authority, Identity, Link, TlsListener};
 use tokio::net::TcpListener;
 
-use crate::api::Outbound;
+use crate::api::{Caller, Outbound};
 use crate::config::Config;
 use calls::{ConductorRecorder, Connectors, EgressPorts, VaultCredentials};
 use models::{ANSWER_LIMITS, CallModel, ConductorRecords, ModelPorts, RigProviders, VaultKeys};
@@ -29,14 +29,16 @@ fn call_api(ports: EgressPorts) -> Router {
     routes.with_state(Arc::new(ports))
 }
 
-/// The outbound requests API, reaching the OIDC providers through `oidc` and the model providers
-/// through `models`.
-fn outbound_api(oidc: OidcPorts, models: ModelPorts) -> Router {
+/// The outbound requests API, only for `caller`, reaching the OIDC providers through `oidc` and
+/// the model providers through `models`.
+fn outbound_api(oidc: OidcPorts, models: ModelPorts, caller: Caller) -> Router {
     let (routes, _) = api::outbound().split_for_parts();
-    routes.with_state(Outbound {
-        oidc: Arc::new(oidc),
-        models: Arc::new(models),
-    })
+    routes
+        .route_layer(middleware::from_fn_with_state(Arc::new(caller), api::admit))
+        .with_state(Outbound {
+            oidc: Arc::new(oidc),
+            models: Arc::new(models),
+        })
 }
 
 /// `conductor` and `vault`, each reached through one client trusting only the installation's
@@ -62,7 +64,7 @@ fn units(config: &Config) -> anyhow::Result<Units> {
     let authority = Authority::read(&config.authority)?;
     let reach = |base: &str| Link::internal(base, &authority);
     Ok(Units {
-        conductor: reach(&config.conductor_url)?,
+        conductor: reach(&config.conductor_url)?.with_key(&config.conductor_key),
         vault: reach(&config.vault_url)?,
     })
 }
@@ -85,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
     let oidc = Oidc::new(&config.providers, oidc_ports);
     let models = model_ports(&config, &units)?;
     let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);
-    axum::serve(listener, call_api(ports).merge(outbound_api(oidc, models))).await?;
+    let outbound = outbound_api(oidc, models, config.caller);
+    axum::serve(listener, call_api(ports).merge(outbound)).await?;
     Ok(())
 }

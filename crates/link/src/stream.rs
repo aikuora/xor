@@ -111,8 +111,7 @@ impl Link {
         let method = Method::from_bytes(request.method.as_bytes())
             .map_err(|_| ClientError::InvalidMethod(request.method.to_owned()))?;
         let sending = self
-            .http
-            .request(method, self.url(request.path)?)
+            .keyed(self.http.request(method, self.url(request.path)?))
             .headers(request.headers)
             .timeout(limits.total.saturating_add(CLIENT_TIMER_SLACK))
             .body(request.body)

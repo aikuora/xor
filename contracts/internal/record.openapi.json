@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Record before sending",
-    "description": "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201.",
+    "description": "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/internal/v1/model-calls": {
@@ -45,6 +45,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, or a project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Refused, and recorded with its session and why: the session step is not the current model step of a running turn of the session, the provider and model are not the newest version's for the agent, the provider's key is not live for its name and kind, or the session step is recorded already.",
             "content": {
@@ -55,7 +75,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "egress": []
+          }
+        ]
       }
     },
     "/internal/v1/records": {
@@ -83,6 +108,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, or a project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, or the request is no step the call route let out: none, one that waits for its approval, one rejected or whose approval expired, one already sent, or one whose sequence, endpoint or facts differ from the body's; a refusal a revocation caused is recorded with the run and the revocation, and any other with the person the run acts for, within the record's cap, past which the same answer comes and no entry is kept.",
             "content": {
@@ -93,7 +138,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "egress": []
+          }
+        ]
       }
     },
     "/internal/v1/records/{entry_id}/outcome": {
@@ -144,6 +194,26 @@
               }
             }
           },
+          "401": {
+            "description": "No key, or one that is no caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another caller's key: `sandbox`'s, or a project's own key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No call of the outcome's kind is recorded as that entry in that project.",
             "content": {
@@ -164,7 +234,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "egress": []
+          }
+        ]
       }
     }
   },
@@ -926,6 +1001,13 @@
             "output_tokens": 300
           }
         ]
+      }
+    },
+    "securitySchemes": {
+      "egress": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The key of `egress`'s pair with conductor."
       }
     }
   }

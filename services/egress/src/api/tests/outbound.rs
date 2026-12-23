@@ -22,7 +22,8 @@ use tokio::net::TcpListener;
 
 use link::Url;
 
-use super::model_calls::unreached;
+use super::model_calls::{CALL_MODEL, unreached};
+use super::{OUTBOUND_KEY, RECORD_KEY, caller};
 use crate::oidc::{self, Clock, Moment, Oidc, Ports, ProviderLinks, Reach, VaultSecrets};
 use crate::outbound_api;
 
@@ -203,17 +204,26 @@ pub async fn egress(providers: &[(&str, &str)], vault: &str, clock: &FakeClock) 
 }
 
 /// egress configured with `reaches`, issuer to where it is reached, and `vault` at `vault`, on its
-/// clock.
+/// clock, asked as `conductor` asks it.
 pub async fn reached(reaches: BTreeMap<String, Reach>, vault: &str, clock: &FakeClock) -> Served {
+    unkeyed(reaches, vault, clock).await.with_key(OUTBOUND_KEY)
+}
+
+/// egress as `reached` serves it, asked with no key but the one each call names.
+async fn unkeyed(reaches: BTreeMap<String, Reach>, vault: &str, clock: &FakeClock) -> Served {
     let providers = oidc::providers(&reaches).unwrap();
     let ports = Ports {
         sites: ProviderLinks::new(&providers).unwrap(),
         secrets: VaultSecrets::new(super::local(vault), VAULT_KEY),
         clock: Box::new(clock.clone()) as Box<dyn Clock>,
     };
-    Served::start(outbound_api(Oidc::new(&providers, ports), unreached()))
-        .await
-        .unwrap()
+    Served::start(outbound_api(
+        Oidc::new(&providers, ports),
+        unreached(),
+        caller(),
+    ))
+    .await
+    .unwrap()
 }
 
 /// egress with one provider, `ISSUER` at a fake publishing `document`.
@@ -266,6 +276,38 @@ pub fn exchange(project: &str) -> Value {
 
 pub fn ok() -> (StatusCode, Value) {
     (StatusCode::OK, token_response())
+}
+
+#[tokio::test]
+async fn only_conductor_s_key_opens_the_outbound_requests_before_anything_is_read() {
+    let (base, fake) = provider(document(ISSUER), ok()).await;
+    let reaches = BTreeMap::from([(ISSUER.to_owned(), Reach::Base(base))]);
+    let egress = unkeyed(reaches, &vault().await, &FakeClock::default()).await;
+    let asked = json!({"issuer": ISSUER, "kid": "one"});
+    for (operation, body) in [
+        (&PROVIDER, asked.clone()),
+        (&TOKEN, exchange(PROJECT)),
+        (&CALL_MODEL, json!({})),
+    ] {
+        for (key, status) in [
+            (None, 401),
+            (Some("nope"), 401),
+            (Some(RECORD_KEY), 403),
+            (Some(VAULT_KEY), 403),
+        ] {
+            let answer = egress
+                .call_as(operation, &[], key, Some(&body))
+                .await
+                .unwrap();
+            assert_eq!(answer.status, status, "{} with {key:?}", operation.path);
+        }
+    }
+    assert!(fake.seen().is_empty());
+    let answer = egress
+        .call_as(&PROVIDER, &[], Some(OUTBOUND_KEY), Some(&asked))
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 200);
 }
 
 #[tokio::test]

@@ -3,12 +3,14 @@
 //! the component each build sends and keeps with its version.
 
 mod components;
+mod isolation;
 
 use protocol::COMPONENT_MEDIA_TYPE;
 use schema::{Operation, Served};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::callers::testing::keyed;
 use crate::database::testing::{Database, database, sha256};
 use crate::governance::{Approved, approve_changes};
 use crate::identity::tests::governed::component;
@@ -97,7 +99,7 @@ async fn deployer(database: &Database) -> Deployer {
     let platform = Served::start(platform_api(platform::without_vault(&database.app)))
         .await
         .unwrap();
-    let internal = Served::start(internal_api(platform::without_vault(&database.app)))
+    let internal = Served::start(keyed(internal_api(platform::without_vault(&database.app))))
         .await
         .unwrap();
     let new = json!({"name": "acme-notes", "oidc": [

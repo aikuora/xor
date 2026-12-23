@@ -57,6 +57,7 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     path = "/v1/models/calls",
     operation_id = "callModel",
     request_body = ModelCallRequest,
+    security(("conductor" = [])),
     responses(
         (status = 200, description = "Recorded and sent: the answer, one line per piece of text and per tool chosen, as the provider writes them, then `end` or `failed`; the model's reasoning is never a line. A line is held back only while a form of the key may run across it, at most 64 KiB.", content_type = "application/x-ndjson", body = ModelLine),
         (status = 400, description = "Not of the contract's form: an id, a session step, a name, a model's id or a limit is outside it, or the conversation is not one a model can answer; nothing is recorded or sent.", body = Error),
@@ -64,6 +65,8 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
         (status = 409, description = "conductor refused to record the model call; nothing is sent.", body = Error),
         (status = 413, description = "Over 8 MiB.", body = Error),
         (status = 502, description = "conductor could not be reached to record the model call; nothing is sent.", body = Error),
+        (status = 401, description = "No key, or one that is not conductor's; nothing is read or sent.", body = Error),
+        (status = 403, description = "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.", body = Error),
     ),
 )]
 async fn call_handler(
