@@ -1,6 +1,6 @@
 //! Conductor's configuration, read from the environment and checked before anything starts.
 
-mod team;
+mod trust;
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -32,7 +32,6 @@ const RECORD_KEY_FILE: &str = "XOR_CONDUCTOR_RECORD_KEY_FILE";
 const PUBLIC_URL: &str = "XOR_CONDUCTOR_PUBLIC_URL";
 const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
 const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
-const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
 const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
 const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
@@ -57,8 +56,6 @@ const TOKEN_KEYS: &str =
 /// What egress's time to read a model's answer must be, the same as egress's own setting.
 const MODEL_CALL: &str = "a duration such as 90s or 10m, positive and at most 600s, egress's own";
 const OWN_KEY: &str = "the path of a file holding a key of its own pair, not `sandbox`'s";
-/// The one value that lets a project trust an `http://localhost` issuer.
-const ALLOWED: &str = "true";
 const HOSTS_ON_THIS_MACHINE: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const DEFAULT_PLATFORM_ADDRESS: SocketAddr = every_interface(8080);
 const DEFAULT_INTERNAL_ADDRESS: SocketAddr = every_interface(8081);
@@ -152,7 +149,7 @@ impl ServeConfig {
         let (tls, callers) = internal(settings)?;
         let (console, governing) = governors(settings)?;
         let (approvals, retention) = waits(settings)?;
-        let (issuers, team, engine) = trusted(settings)?;
+        let (issuers, team, engine) = trust::trusted(settings)?;
         Ok(Self {
             database_url,
             platform_address,
@@ -388,24 +385,6 @@ fn retention(
     }
 }
 
-/// The issuers a project may trust, the team issuer, and the engine's own key, which signs in there.
-fn trusted(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<(Issuers, Option<Provider>, EngineKey), SettingError> {
-    let issuers = issuers(settings)?;
-    let team = team::team_issuer(settings, issuers)?;
-    Ok((issuers, team, team::engine_key(settings)?))
-}
-
-/// Local issuers only when the operator of a platform on one machine sets `true`.
-fn issuers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Issuers, SettingError> {
-    match settings.optional(LOCAL_ISSUERS).as_deref() {
-        None => Ok(Issuers::Https),
-        Some(ALLOWED) => Ok(Issuers::Local),
-        Some(_) => Err(invalid(LOCAL_ISSUERS, "`true`, or unset")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,7 +453,7 @@ mod tests {
             (SANDBOX_KEY_FILE, sandbox.as_str()),
             (RECORD_KEY_FILE, record.as_str()),
             (REQUEST_KEYS_FILE, request_keys.as_str()),
-            (team::ENGINE_KEY_FILE, engine_key.as_str()),
+            (trust::ENGINE_KEY_FILE, engine_key.as_str()),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -506,14 +485,17 @@ mod tests {
     fn the_team_issuer_is_an_issuer_a_project_may_trust_with_the_engines_client_id() {
         let named = |issuer: &str| format!(r#"{{"issuer": "{issuer}", "client_id": "xor"}}"#);
         let https = named("https://team.acme.example");
-        let read = ServeConfig::read(&complete(&[(team::TEAM_ISSUER, https.as_str())])).unwrap();
+        let read = ServeConfig::read(&complete(&[(trust::TEAM_ISSUER, https.as_str())])).unwrap();
         let team = read.team.unwrap();
         assert_eq!(
             (team.issuer.as_str(), team.client_id.as_str()),
             ("https://team.acme.example", "xor")
         );
         let local = named("http://localhost:5560");
-        let allowed = [(team::TEAM_ISSUER, local.as_str()), (LOCAL_ISSUERS, "true")];
+        let allowed = [
+            (trust::TEAM_ISSUER, local.as_str()),
+            (trust::LOCAL_ISSUERS, "true"),
+        ];
         assert!(
             ServeConfig::read(&complete(&allowed))
                 .unwrap()
@@ -531,7 +513,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    ServeConfig::read(&complete(&[(team::TEAM_ISSUER, refused)])),
+                    ServeConfig::read(&complete(&[(trust::TEAM_ISSUER, refused)])),
                     Err(SettingError::Invalid { .. })
                 ),
                 "{refused}"
@@ -545,7 +527,7 @@ mod tests {
         for path in [two.as_str(), key_file().as_str()] {
             assert!(
                 matches!(
-                    ServeConfig::read(&complete(&[(team::ENGINE_KEY_FILE, path)])),
+                    ServeConfig::read(&complete(&[(trust::ENGINE_KEY_FILE, path)])),
                     Err(SettingError::Invalid { .. })
                 ),
                 "{path}"
@@ -797,13 +779,13 @@ mod tests {
 
     #[test]
     fn local_issuers_are_allowed_only_when_set_to_true() {
-        let local = ServeConfig::read(&complete(&[(LOCAL_ISSUERS, "true")])).unwrap();
+        let local = ServeConfig::read(&complete(&[(trust::LOCAL_ISSUERS, "true")])).unwrap();
         assert_eq!(local.issuers, Issuers::Local);
-        let unset = ServeConfig::read(&complete(&[(LOCAL_ISSUERS, "")])).unwrap();
+        let unset = ServeConfig::read(&complete(&[(trust::LOCAL_ISSUERS, "")])).unwrap();
         assert_eq!(unset.issuers, Issuers::Https);
         for text in ["yes", "1", "TRUE"] {
             assert!(
-                ServeConfig::read(&complete(&[(LOCAL_ISSUERS, text)])).is_err(),
+                ServeConfig::read(&complete(&[(trust::LOCAL_ISSUERS, text)])).is_err(),
                 "{text}"
             );
         }
