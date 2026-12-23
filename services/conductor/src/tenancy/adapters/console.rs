@@ -15,7 +15,7 @@ use crate::http::{PlatformError, internal};
 use crate::identity::Governor;
 use crate::platform::Platform;
 
-use super::super::application::{apps, trusted_issuers};
+use super::super::application::{app_issuers, apps};
 use super::super::domain::App;
 
 /// An app of an issuer: its client id there, the person who added it, and when.
@@ -90,7 +90,7 @@ async fn apps_handler(
     Governor(admin): Governor,
 ) -> Result<Json<AppsBody>, Response> {
     let project = &admin.project;
-    let issuers = trusted_issuers(&platform.tenancy, project)
+    let issuers = app_issuers(&platform.tenancy, project)
         .await
         .map_err(|_| internal())?;
     let listed = apps(&platform.tenancy, project)

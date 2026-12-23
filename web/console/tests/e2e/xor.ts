@@ -1,13 +1,26 @@
 // `xor`, the CLI `moon run repo:e2e` builds as target/debug/xor, run in a scratch folder with its
 // configuration there too; the operator credential `xor login` keeps in the system's keychain, under
-// the stack's address, new each run, is removed by `xor logout` when the test ends.
+// the stack's address, new each run, is removed by `xor logout` when the test ends. It also deploys
+// a copy of the example whose tool says something else, for the measurement of a component
+// compiled again; the copy is outside the repository's workspace, which resolves the example's
+// SDK, so it links the repository's SDK itself.
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { expect } from "vite-plus/test";
 
 import { ROOT } from "../../../../services/conductor/tests/e2e/stack.ts";
 
 const BINARY = join(ROOT, "target", "debug", "xor");
+/** Where the copy of the example is made, and what it leaves out: what its install and its build
+ * make. */
+const SCRATCH = join(ROOT, "target", "e2e");
+const MADE = /(^|\/)(node_modules|\.xor)(\/|$)/;
+/** The example's tool whose words the newer version changes, those words, and theirs in it. */
+const TOOL = join("tools", "add-note.ts");
+const SAID = "the notes API answered";
+const SAID_NEWER = "the notes API refused the note, answering";
 
 export class Xor {
   readonly folder: string;
@@ -86,4 +99,38 @@ function idOf(kept: unknown, platform: string): string {
     }
   }
   throw new Error(`project.json keeps no project for ${platform}`);
+}
+
+/** A copy of `example` in a new folder, which links the repository's SDK and installs the rest
+ * from pnpm's store as the workspace does, asking the registry only for what the store lacks. */
+async function copied(example: string): Promise<string> {
+  await mkdir(SCRATCH, { recursive: true });
+  const copy = await mkdtemp(join(SCRATCH, "notes-changed-"));
+  await cp(example, copy, {
+    recursive: true,
+    filter: (source) => !MADE.test(source.slice(example.length)),
+  });
+  const manifest = join(copy, "package.json");
+  const declared = JSON.parse(await readFile(manifest, "utf8")) as {
+    dependencies: Record<string, string>;
+  };
+  declared.dependencies["@aikuora/xor"] = `link:${join(ROOT, "sdk", "typescript")}`;
+  await writeFile(manifest, JSON.stringify(declared));
+  await writeFile(join(copy, ".npmrc"), "prefer-offline=true\n");
+  return copy;
+}
+
+/** Deploys a copy of the example whose tool's code says something else, its declarations the
+ * same, as a new version of `project` that waits for no project admin. */
+export async function changedDeployed(xor: Xor, example: string, project: string): Promise<void> {
+  const copy = await copied(example);
+  try {
+    const tool = join(copy, TOOL);
+    const code = await readFile(tool, "utf8");
+    expect(code).toContain(SAID);
+    await writeFile(tool, code.replace(SAID, SAID_NEWER));
+    expect(await xor.deploy(copy, project)).toContain("No change waits for a project admin.");
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
 }

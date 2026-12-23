@@ -29,6 +29,15 @@ pub async fn remove_app(
     store.remove_app(work, project, app).await
 }
 
+/// The issuers whose apps `project` lists: its own trusted providers, where its end users sign in,
+/// which a team project keeps apart from the team issuer its project admins sign in at.
+pub async fn app_issuers(
+    store: &impl TenancyStore,
+    project: &ProjectId,
+) -> Result<Vec<String>, StoreError> {
+    store.issuers(project).await
+}
+
 /// The apps `project` lists, by issuer then client id.
 pub async fn apps(store: &impl TenancyStore, project: &ProjectId) -> Result<Vec<App>, StoreError> {
     store.apps(project).await

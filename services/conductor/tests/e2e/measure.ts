@@ -1,4 +1,4 @@
-// What console's end-to-end test measures on demand, with XOR_E2E_MEASURE=1, beside the time the
+// What the end-to-end tests measure on demand, with XOR_E2E_MEASURE=1, beside the time the
 // platform adds per tool call a session's model asks for (`latency.ts`):
 // - the time a token exchange takes, from the test app sending the provider's ID token with its
 //   secret to holding the platform token, conductor's round trip to egress for the key set
@@ -8,16 +8,16 @@
 //   to the write's step saved, and from the app's answer approving it to the call reaching the
 //   notes API, each including the platform token's check, and the second the replay's start;
 // - the time a project process spends compiling a component again when the runs of two versions
-//   alternate across its restarts, since its folder keeps only the file it kept last: a deploy of
-//   a copy of the example whose tool's words differ, then, each after the process idled out, a
-//   read of the newer version and the replay of a write asked under the older one, twice. The
-//   copy is outside the repository's workspace, which resolves the example's SDK, so it links the
-//   repository's SDK itself.
+//   alternate across its restarts, since its folder keeps only the file it kept last: a newer
+//   version whose tool's words differ, which the caller deploys, then, each after the process
+//   idled out, a read of the newer version and the replay of a write asked under the older one,
+//   twice;
+// - the time from an approval's entry committed, taken as the moment its answer reaches the app,
+//   to its event's arrival on the operator's open stream, 50 approved at once, both on the host's
+//   clock.
 // Times from the host's clock are moved to the clock of Docker's machine, which the database and
 // the notes API share, by the offset that a read of the notes API with the shortest round trip
 // gives.
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 import { expect } from "vite-plus/test";
@@ -26,11 +26,10 @@ import { AGENT } from "./agents.ts";
 import type { Agents } from "./agents.ts";
 import type { TestApp } from "./app.ts";
 import { text } from "./calls.ts";
+import type { Follower } from "./feed.ts";
 import { spread } from "./latency.ts";
 import type { Spread } from "./latency.ts";
-import { ROOT } from "../../../../services/conductor/tests/e2e/stack.ts";
 import { Talk, ended } from "./talk.ts";
-import type { Xor } from "./xor.ts";
 
 /** How many exchanges are timed, one after another, so each is timed alone. */
 const EXCHANGES = 50;
@@ -41,14 +40,6 @@ const PROBES = 10;
 /** How long `sandbox`'s process of the project may take to exit once its work ends: past its 30
  * seconds idle with a poll to spare. */
 const IDLED_WITHIN = 90_000;
-/** Where the copy of the example is made, and what it leaves out: what its install and its build
- * make. */
-const SCRATCH = join(ROOT, "target", "e2e");
-const MADE = /(^|\/)(node_modules|\.xor)(\/|$)/;
-/** The example's tool whose words the newer version changes, those words, and theirs in it. */
-const TOOL = join("tools", "add-note.ts");
-const SAID = "the notes API answered";
-const SAID_NEWER = "the notes API refused the note, answering";
 
 /** The time of each of `EXCHANGES` exchanges the test app makes one after another, in
  * milliseconds. */
@@ -206,40 +197,6 @@ export async function writes(on: Agents): Promise<{ cold: Written; warm: Written
   return { cold, warm };
 }
 
-/** A copy of `example` in a new folder, which links the repository's SDK and installs the rest
- * from pnpm's store as the workspace does, asking the registry only for what the store lacks. */
-async function copied(example: string): Promise<string> {
-  await mkdir(SCRATCH, { recursive: true });
-  const copy = await mkdtemp(join(SCRATCH, "notes-changed-"));
-  await cp(example, copy, {
-    recursive: true,
-    filter: (source) => !MADE.test(source.slice(example.length)),
-  });
-  const manifest = join(copy, "package.json");
-  const declared = JSON.parse(await readFile(manifest, "utf8")) as {
-    dependencies: Record<string, string>;
-  };
-  declared.dependencies["@aikuora/xor"] = `link:${join(ROOT, "sdk", "typescript")}`;
-  await writeFile(manifest, JSON.stringify(declared));
-  await writeFile(join(copy, ".npmrc"), "prefer-offline=true\n");
-  return copy;
-}
-
-/** Deploys a copy of the example whose tool's code says something else, its declarations the
- * same, as a new version of `project` that waits for no project admin. */
-async function changedDeployed(xor: Xor, example: string, project: string): Promise<void> {
-  const copy = await copied(example);
-  try {
-    const tool = join(copy, TOOL);
-    const code = await readFile(tool, "utf8");
-    expect(code).toContain(SAID);
-    await writeFile(tool, code.replace(SAID, SAID_NEWER));
-    expect(await xor.deploy(copy, project)).toContain("No change waits for a project admin.");
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-  }
-}
-
 /** A run's version and `sandbox`'s start of its tool, in milliseconds. */
 async function startupOf(on: Agents, where: string): Promise<{ version: string; ms: number }> {
   const row = await on.stack.sql(
@@ -274,14 +231,15 @@ async function olderReplay(
 }
 
 /** `sandbox`'s start of each run while the runs of two versions alternate across the process's
- * restarts, each compiling its component again, in milliseconds. */
-export async function recompiles(on: Agents, xor: Xor, example: string): Promise<Spread> {
+ * restarts, each compiling its component again, in milliseconds; `changed` deploys the newer
+ * version, its tool's words changed and its declarations the same, so it waits for no one. */
+export async function recompiles(on: Agents, changed: () => Promise<void>): Promise<Spread> {
   const asked = await Promise.all(
     ["first", "second"].map((which) => on.api.addNote(`asked before a deploy, ${which}`)),
   );
   const ids = asked.map((answer) => text(answer.body, "id"));
   const approvals = await Promise.all(ids.map((id) => on.api.waiting(id)));
-  await changedDeployed(xor, example, on.api.project);
+  await changed();
   const runs = [];
   for (const [index, id] of ids.entries()) {
     runs.push(await newerRead(on), await olderReplay(on, id, approvals[index]));
@@ -290,4 +248,30 @@ export async function recompiles(on: Agents, xor: Xor, example: string): Promise
   expect(new Set(versions).size).toBe(2);
   expect(versions.filter((_, index) => index % 2 === 0)).toEqual([versions[0], versions[0]]);
   return spread(runs.map((run) => run.ms));
+}
+
+/** The time from each of 50 approvals answered at once to its `approval.approved` event's arrival
+ * on `follower`, in milliseconds. */
+export async function arrivals(on: Agents, follower: Follower): Promise<Spread> {
+  const asked = await Promise.all(
+    Array.from({ length: AT_ONCE }, (_, index) => on.api.addNote(`followed ${index + 1}`)),
+  );
+  const ids = asked.map((answer) => text(answer.body, "id"));
+  const approvals = await Promise.all(ids.map((id) => on.api.waiting(id)));
+  const answered = await Promise.all(
+    approvals.map(async (approval) => {
+      if (approval === undefined) throw new Error("a write never waited for its approval");
+      expect((await on.api.approve(approval)).status).toBe(200);
+      return { approval, at: Date.now() };
+    }),
+  );
+  const lags = await Promise.all(
+    answered.map(async ({ approval, at }) => {
+      const approved = ({ type, data }: { type: string; data: { approval?: string | null } }) =>
+        type === "xor.approval.approved" && data.approval === approval;
+      return (await follower.until(approved)).at - at;
+    }),
+  );
+  for (const id of ids) expect((await on.api.finished(id)).state).toBe("succeeded");
+  return spread(lags);
 }

@@ -9,7 +9,7 @@ mod providers;
 pub use admins::{
     is_project_admin, is_team_project, keep_claim, open_invitation, redeem, trusted_issuers,
 };
-pub use apps::{add_app, app_added, apps, authenticated_app, remove_app};
+pub use apps::{add_app, app_added, app_issuers, apps, authenticated_app, remove_app};
 pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
 use crate::database::StoreError;

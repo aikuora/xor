@@ -50,9 +50,11 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 
 `moon run repo:e2e` runs three tests, one after the other, each on the local stack in Docker under
 a Compose project of its own, removed when it ends: deploys of the deploy test's own project
-(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); the engine's own deploys
-of its fixtures through the operation and deploy APIs (`services/conductor/tests/e2e`, below); and
-a project admin governing a deployed project in `console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
+(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); the engine's own flows
+through its APIs alone, a deploy of its fixtures, and a team project and an invitation project
+governed, their agent used by an end user and the feed followed by the operator
+(`services/conductor/tests/e2e`, below); and
+a project admin governing a deployed project in `console` while an app talks to its agent through the platform API's sessions, at the test model provider,
 and an end user approves and rejects its writes in the notes web app
 (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
 [`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
@@ -65,9 +67,12 @@ container configuration, database row, session event, record content, run input,
 prompt the model received.
 
 `services/conductor/tests/e2e` is the pnpm package `e2e`, run by Vitest through Vite+ with no
-SDK, example, CLI or browser. Its clients of the operation and deploy APIs are generated with orval,
-and the project format's types with json-schema-to-typescript, from the contracts
-(`repo:e2e-generate`, never committed). A fixture, in `fixtures/`, is a manifest of the project
+SDK, example, CLI or browser. Its clients of the platform, governance, operation, deploy and events
+APIs are generated with orval, and the project format's types with json-schema-to-typescript, from
+the contracts (`repo:e2e-generate`, never committed). It also holds the helpers that need no
+browser, which `console`'s test imports from it: the stack, the walls and their probe, the search
+for secrets, the agent's sessions, the test model, the test app's token exchange, the usage, the
+notes' turns and the measurements. A fixture, in `fixtures/`, is a manifest of the project
 format and the plain JavaScript of one object with a function per tool; the harness (`bundle.ts`)
 writes it as the one ES module the deploy API takes, which imports only the connector's `call`.
 `deploys.test.ts` starts the stack under `xor-e2e-<pid>`: the operator creates a project trusting
@@ -75,5 +80,20 @@ the stack's Dex, sealing Dex's client secret for `vault` itself with HPKE, as `x
 does; it gets a deploy credential and uploads the notes fixture, whose version runs with its changes
 waiting and keeps exactly the fixture's manifest, compared in SQL as JSON; and once those changes
 are approved, which the test writes as the Grants an approval writes, an unchanged second deploy has
-nothing waiting. Alone, against a stack it starts itself, it runs with
-`pnpm --filter e2e run e2e` after `moon run repo:e2e-generate`.
+nothing waiting. `flows.test.ts` then starts the stack under `xor-e2e-flows-<pid>`, with the
+governance client it drives registered (`XOR_CONDUCTOR_GOVERNANCE_CLIENTS`, through the package's
+Compose overlay): the operator creates a team project and makes two people of the team issuer its
+project admins, who sign in as that client with PKCE, the redirect read and never followed, and turn
+the review setting on; a deploy naming the first admin, which only the second may approve, and one
+naming no one, which needs both; the first enters both keys, sealed in the test with HPKE, and adds
+the test app, whose end user asks the agent for a write that waits with its tree and leaves once
+approved, recorded first, and leaves nothing when the record store refuses or the end user rejects;
+the operator follows the feed in `seq` order, its stream cut and resumed after `Last-Event-ID`; an
+invitation project is governed through Dex's login form, posted over HTTP; the walls, a client
+reconnecting, `conductor` and `egress` lost mid-answer, the metering and both keys revoked follow;
+and two searches end it, one for every secret, governance tokens, codes, PKCE verifiers and the
+engine's client assertions among them, in every log, row, answer, prompt and event, and one for any
+note text, issuer, subject or email in the feed's events and the operation API's answers. With
+`XOR_E2E_MEASURE=1` it writes its measurements to `target/e2e/flows/`. The files run one after
+another. Alone, against stacks they start themselves, they run with `pnpm --filter e2e run e2e`
+after `moon run repo:e2e-generate`, or one of them with its file's name after it.

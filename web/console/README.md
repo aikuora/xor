@@ -110,7 +110,12 @@ sessions lasting 60 seconds and `egress` reading a model's answer for 45 seconds
 it after the CLI's deploy test and the engine's own (`services/conductor/tests/e2e`), whose stack
 helper it shares, with `console`'s build, the notes web app's build,
 `target/debug/xor`, the SDK's build and Playwright's Chromium (`moon run repo:browsers`); alone,
-against a stack it starts itself, it runs with `pnpm --filter console run e2e`. It:
+against a stack it starts itself, it runs with `pnpm --filter console run e2e`. Its helpers that
+need no browser are that package's, which the engine's own test shares: `agents.ts`, `talk.ts`,
+`sessions.ts`, `model.ts`, `calls.ts`, `app.ts`, `usage.ts`, `walls.ts` with `probe.mjs`,
+`search.ts`, `latency.ts`, `measure.ts`, and the turns and notes of `notes.ts`; `browser.ts`, the
+chat of `notes.ts`, and `xor.ts`, which also deploys the changed copy of the example the
+measurement compiles again, stay here. It:
 
 1. signs `xor` in, creates a project trusting the stack's Dex with the client secret on standard
    input, and deploys `examples/notes`, which says its model provider `anthropic` needs a key and
@@ -129,8 +134,8 @@ against a stack it starts itself, it runs with `pnpm --filter console run e2e`. 
    that key, as the note the API keeps says, and the call's answer does not show it;
 7. enters a key made for the run for the provider `anthropic`, signing in again, sealed in the
    page; a third deploy no longer says it needs a key;
-8. talks to the agent `assistant` through `@aikuora/xor/client`, each answer scripted at the test
-   model provider with the usage it reports (`agents.ts`, `talk.ts`, `model.ts`): `add a note`
+8. talks to the agent `assistant` through the platform API's sessions, each answer scripted at
+   the test model provider with the usage it reports (`agents.ts`, `talk.ts`, `model.ts`): `add a note`
    picks `add_note`, which waits for its approval until the platform API gives it, and the turn
    ends answered with the note kept; `list my notes` runs `list_notes` at once; in another session,
    a model a note tells to write asks for `add_note`, which still waits, and nothing is written; a

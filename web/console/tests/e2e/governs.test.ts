@@ -11,7 +11,8 @@
 // authority alone, `sandbox`'s network reaching no store, and a project's process walled from
 // another's and from `sandbox`'s main process (`walls.ts`). The project admin enters the model
 // provider's key the same way, and an app
-// talks to the agent through `@aikuora/xor/client`, at the test model provider (`agents.ts`). The
+// talks to the agent through the platform API's sessions, at the test model provider (`agents.ts`,
+// with the other helpers that need no browser, in the engine's end-to-end package). The
 // project admin then adds the notes app on the Apps page, and the test gives it the secret the
 // page showed once, through `run.sh app-secret`; in Chromium, the end user signs in to the app
 // through Dex, asks the agent for a note, sees the write's exact effect in the chat, and approves
@@ -37,21 +38,20 @@ import { createHash, randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { client } from "@aikuora/xor/client";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { standard } from "../../../../examples/notes/xor/models/standard.ts";
-import * as agents from "./agents.ts";
-import type { Agents } from "./agents.ts";
-import { TestApp } from "./app.ts";
+import * as agents from "../../../../services/conductor/tests/e2e/agents.ts";
+import type { Agents } from "../../../../services/conductor/tests/e2e/agents.ts";
+import { TestApp } from "../../../../services/conductor/tests/e2e/app.ts";
 import { POLICY, SESSION_COOKIE, TOKEN, Watch, atDex, readable } from "./browser.ts";
 import type { DexUser, Person } from "./browser.ts";
-import { Platform, notesWith, text } from "./calls.ts";
-import { measured } from "./latency.ts";
-import { exchanges, recompiles, writes } from "./measure.ts";
-import { TestModel } from "./model.ts";
+import { Platform, notesWith, text } from "../../../../services/conductor/tests/e2e/calls.ts";
+import { measured } from "../../../../services/conductor/tests/e2e/latency.ts";
+import { exchanges, recompiles, writes } from "../../../../services/conductor/tests/e2e/measure.ts";
+import { TestModel } from "../../../../services/conductor/tests/e2e/model.ts";
 import * as notesApp from "./notes.ts";
 import type { NotesApp } from "./notes.ts";
 import {
@@ -62,14 +62,19 @@ import {
   signingKeyForms,
   signingKeyId,
   stackKeys,
-} from "./search.ts";
-import type { Sought } from "./search.ts";
+} from "../../../../services/conductor/tests/e2e/search.ts";
+import type { Sought } from "../../../../services/conductor/tests/e2e/search.ts";
+import { client } from "../../../../services/conductor/tests/e2e/sessions.ts";
 import { ROOT, Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
 import type { Printed } from "../../../../services/conductor/tests/e2e/stack.ts";
-import { Talk } from "./talk.ts";
-import * as usage from "./usage.ts";
-import { onlyTls, processesWalled, sandboxWalled } from "./walls.ts";
-import { Xor } from "./xor.ts";
+import { Talk } from "../../../../services/conductor/tests/e2e/talk.ts";
+import * as usage from "../../../../services/conductor/tests/e2e/usage.ts";
+import {
+  onlyTls,
+  processesWalled,
+  sandboxWalled,
+} from "../../../../services/conductor/tests/e2e/walls.ts";
+import { Xor, changedDeployed } from "./xor.ts";
 
 /** How long the stack's console sessions last: past the flow from the invitation to signing out. */
 const LIFETIME_SECONDS = 60;
@@ -868,7 +873,9 @@ describe("console", () => {
       const { agents: agentRun } = agentSide();
       const exchange = await exchanges(on.app);
       const approved = await writes(agentRun);
-      const recompiled = await recompiles(agentRun, on.xor, EXAMPLE);
+      const recompiled = await recompiles(agentRun, () =>
+        changedDeployed(on.xor, EXAMPLE, on.api.project),
+      );
       const { upMs, appMs } = on.started;
       await written("measured.json", { exchange, writes: approved, recompiled, upMs, appMs });
     },
