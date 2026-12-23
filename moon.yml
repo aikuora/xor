@@ -239,10 +239,11 @@ tasks:
 
   # Unit tests, the contract tests and the checks' fixture tests; the catalog's tests and the
   # units' tests in PostgreSQL or OpenBao, named `..._in_postgres` or `..._in_openbao`, need
-  # containers and run apart. The
+  # containers and run apart. `cli`'s end-to-end test is left out by its test's name, since a filter on
+  # its binary's name is refused on a copy of the repository without `cli`. The
   # contracts are inputs, so a hand edit of one reruns the test that compares it with the code.
   test:
-    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
+    command: "sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(=projects_are_created_and_deployed) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'contracts/**/*', 'tools/checks/tests/**/*', 'deny.toml', '.jscpd.json', 'release-please-config.json', '.prototools']
 
   # Writes every generated contract from the code of the unit that owns it: each unit's
@@ -292,7 +293,7 @@ tasks:
 
   # Line coverage of every test, measured nightly.
   coverage:
-    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not binary(~e2e) and not test(~in_postgres) and not test(~in_openbao)'"
+    command: "sh tools/cargo.sh llvm-cov nextest --workspace --locked --no-tests=pass -E 'not binary(~catalog) and not test(=projects_are_created_and_deployed) and not test(~in_postgres) and not test(~in_openbao)'"
     inputs: ['@group(rust)', 'tools/checks/tests/**/*']
     options:
       runInCI: false
