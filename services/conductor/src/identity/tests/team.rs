@@ -2,19 +2,23 @@
 //! issuer alone for its admins' sign-ins, and takes its admins from its role claim. Each sign-in
 //! there exchanges its code with a client assertion signed with the engine's own key, which the
 //! operation API answers, and keeps the person's claimed row while the claim names the project,
-//! dropping it once one does not. An invitation project never takes the team issuer's claim.
+//! dropping it once one does not. An invitation project never takes the team issuer's claim. A
+//! team project's own trusted providers are where its end users sign in, so its admins find the
+//! apps added there listed, though they sign in at the team issuer.
 
 use jsonwebtoken::jwk::{Jwk, ThumbprintHash};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::{Value, json};
 
-use crate::ids::ProjectId;
+use crate::database::Work;
+use crate::ids::{PersonId, ProjectId};
 use crate::platform::testing::{TEAM_CLIENT, TEAM_ISSUER, team};
-use crate::tenancy::project_admins;
+use crate::tenancy::{add_app, project_admins};
 
 use super::clients::{CLI, STATE, VERIFIER};
+use super::exchange::APP;
 use super::{
-    Answer, Call, ISSUER, Platformed, Started, platformed, platformed_with, query_value,
+    Answer, CLIENT, Call, ISSUER, Platformed, Started, platformed, platformed_with, query_value,
     session_cookie,
 };
 
@@ -22,6 +26,7 @@ pub const MEMBER: &str = "team-member-1";
 const STRANGER: &str = "team-stranger-7";
 const OPERATION: &str = "external/operation.openapi.json";
 const ENGINE_KEY: &str = "/v1/engine/key";
+const APPS: &str = "/v1/projects/{project_id}/apps";
 
 /// A platform on an engine whose team issuer is the tests', whose `project` is a team project the
 /// operator made, and the invitation project made before it.
@@ -433,4 +438,53 @@ async fn an_invitation_project_takes_its_admins_from_its_invitation_even_at_the_
     }
     assert_eq!(platform.count("claimed_admin").await, 0);
     assert_eq!(platform.count("project_admin").await, 1);
+}
+
+#[tokio::test]
+async fn a_team_projects_apps_are_listed_at_its_own_providers_in_postgres() {
+    let (teamed, _) = teamed().await;
+    let own = json!({"name": "acme-apps", "team": true, "oidc": [
+        {"issuer": ISSUER, "client_id": CLIENT}
+    ]});
+    let made = teamed.make(&own).await;
+    assert_eq!(made.status, 201, "{}", String::from_utf8_lossy(&made.body));
+    let platform = Platformed {
+        project: made.json()["id"].as_str().unwrap().to_owned(),
+        ..teamed
+    };
+    let token = platform.team_token(MEMBER).await;
+    let admin: String = sqlx::query_scalar(
+        "SELECT id::text FROM person WHERE project_id = $1::uuid AND issuer = $2 AND subject = $3",
+    )
+    .bind(&platform.project)
+    .bind(TEAM_ISSUER)
+    .bind(MEMBER)
+    .fetch_one(&platform.database.admin)
+    .await
+    .unwrap();
+    // The app is added at the project's own provider, where its end users sign in.
+    let project = ProjectId::parse(&platform.project).unwrap();
+    let person = PersonId::parse(&admin).unwrap();
+    let mut work = Work::begin(&platform.database.app, &project).await.unwrap();
+    let added = add_app(
+        &platform.platform.tenancy,
+        &mut work,
+        (&project, &person),
+        (ISSUER, APP),
+    )
+    .await;
+    assert!(added.unwrap().is_ok());
+    work.commit().await.unwrap();
+    let read = Call::new("GET", APPS, &[&platform.project]).with_token(&token);
+    let listed = platform.send(read).await;
+    assert_eq!(listed.status, 200);
+    let issuers = listed.json()["issuers"].clone();
+    // The team issuer, where the admin signs in, is no provider of the project's apps.
+    assert_eq!(issuers.as_array().unwrap().len(), 1, "{issuers}");
+    assert_eq!(issuers[0]["issuer"], ISSUER);
+    let app = &issuers[0]["apps"][0];
+    assert_eq!(
+        (&app["client_id"], &app["added_by"]),
+        (&json!(APP), &json!(admin))
+    );
 }
