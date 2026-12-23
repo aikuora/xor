@@ -68,9 +68,9 @@ tasks:
   # The SDK is built first, its types generated from the WIT, the project format and the platform
   # API so they cannot drift, and the end-to-end project and every example, its apps included, are
   # checked against what it built; then
-  # console, against the platform API's client generated from its contract, and the engine's
-  # end-to-end test with its notes API, against the clients and types generated from the contracts
-  # it uses.
+  # console, against the platform API's client generated from the frozen copy it was written for,
+  # and the engine's end-to-end test with its notes API, against the clients and types generated
+  # from the contracts it uses.
   typecheck:
     script: |
       pnpm --filter @aikuora/xor --silent run build
@@ -94,6 +94,7 @@ tasks:
       - 'contracts/external/operation.openapi.json'
       - 'contracts/external/deploy.openapi.json'
       - 'contracts/external/sealed.schema.json'
+      - 'web/console/contract/platform.openapi.json'
       - '**/package.json'
 
   # The SDK's tests, with Vitest through Vite+, on the types and the session client generated as
@@ -111,13 +112,15 @@ tasks:
       - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
 
-  # console's client of the platform API, generated from the contract once for every task that
-  # reads it, since orval empties its folder before writing and two runs at once would race.
+  # console's client of the platform API, generated from the frozen copy of the contract console
+  # was written for once for every task that reads it, since orval empties its folder before
+  # writing and two runs at once would race.
   console-generate:
     command: 'pnpm --filter console --silent run generate'
     inputs:
       - 'web/console/orval.config.ts'
-      - 'contracts/external/platform.openapi.json'
+      - 'web/console/contract/platform.openapi.json'
+      - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
     outputs: ['web/console/src/api/generated/**/*']
 
@@ -142,7 +145,6 @@ tasks:
       - 'web/console/**/*'
       - '!web/console/dist/**/*'
       - '!web/console/src/api/generated/**/*'
-      - 'contracts/external/platform.openapi.json'
       - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
 
@@ -154,7 +156,6 @@ tasks:
       - 'web/console/**/*'
       - '!web/console/dist/**/*'
       - '!web/console/src/api/generated/**/*'
-      - 'contracts/external/platform.openapi.json'
       - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
     outputs: ['web/console/dist/**/*']

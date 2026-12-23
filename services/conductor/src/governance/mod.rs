@@ -11,6 +11,7 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
+pub use adapters::console::router as governance_router;
 pub use adapters::http::router as platform_router;
 pub use adapters::postgres::{PgGovernance, endpoint_of};
 pub use adapters::sweep::serve_expiry;

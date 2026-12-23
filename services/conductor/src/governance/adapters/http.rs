@@ -71,7 +71,6 @@ pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(read_handler))
         .routes(routes!(answer_handler))
-        .merge(super::console::router())
 }
 
 fn body(approval: &ApprovalId, shown: ShownApproval) -> Response {

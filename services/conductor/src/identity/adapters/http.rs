@@ -1,4 +1,4 @@
-//! The platform API's routes for `console`'s sign-in: a project's issuers, starting a sign-in, the
+//! The governance API's routes for `console`'s sign-in: a project's issuers, starting a sign-in, the
 //! provider's callback, the session's person and signing out. The browser holds two cookies, each
 //! `<project id>.<random value>`: `__Host-xor_sign_in` while a sign-in is under way, which travels
 //! on the provider's cross-site return, and `__Host-xor_session`, which only the platform's own
@@ -25,6 +25,7 @@ use super::super::application::{
     CallbackRefusal, Landing, Returned, StartRefusal, callback, providers, sign_out, start,
 };
 use super::super::domain::Cookie;
+use super::super::ports::Binding;
 use super::answers::{
     SESSION_COOKIE, SIGN_IN_COOKIE, console_body, ports, project_admin, set_cookie, start_refusal,
     started,
@@ -106,7 +107,7 @@ pub struct CallbackQuery {
     pub code: Option<String>,
 }
 
-/// The platform API's routes for `console`'s sign-in, sessions and admin acts.
+/// The governance API's routes for the sign-in, sessions and admin acts.
 pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(providers_handler))
@@ -115,7 +116,7 @@ pub fn router() -> OpenApiRouter<Platform> {
         .routes(routes!(session_handler))
         .routes(routes!(sign_out_handler))
         .merge(super::acts::router())
-        .merge(super::tokens::router())
+        .merge(super::governed::router())
 }
 
 /// The issuers a person may sign in to the project's console through, without a session and
@@ -202,7 +203,7 @@ async fn sign_in_handler(
     }
 }
 
-/// A refusal's reason, which `console` shows.
+/// A refusal's reason, which `console` shows and a governance client is told.
 fn reason(refusal: &CallbackRefusal) -> &'static str {
     match refusal {
         CallbackRefusal::SignIn => "sign-in",
@@ -213,18 +214,32 @@ fn reason(refusal: &CallbackRefusal) -> &'static str {
     }
 }
 
+/// Where a governance client's sign-in sends the browser back: to its redirect address with the
+/// one-time code and the client's `state`, or with `error=access_denied`, the reason and its
+/// `state`.
+fn client_location(client: &Binding, landing: &Result<Landing, CallbackRefusal>) -> Option<String> {
+    match landing {
+        Ok(Landing::Code(code)) => {
+            let pairs = [("code", code.as_str()), ("state", client.state.as_str())];
+            super::governed::back(&client.redirect_uri, &pairs)
+        }
+        Ok(_) => super::governed::denied(client, "sign-in"),
+        Err(refusal) => super::governed::denied(client, reason(refusal)),
+    }
+}
+
 /// Where the provider sends the browser back: the sign-in the browser's sign-in cookie holds is
 /// completed, and the browser goes on to the project's console, with a session cookie when one
-/// opened, or the reason it was refused.
+/// opened, or the reason it was refused; a governance client's sign-in goes back to the client.
 #[utoipa::path(
     get,
     path = "/v1/sign-in/callback",
     operation_id = "completeSignIn",
     params(CallbackQuery),
     responses(
-        (status = 303, description = "Completed or refused: to `/console/{project}/`, with `?act=<id>` once an act's sign-in counted, or `?refused=<reason>`.",
+        (status = 303, description = "Completed or refused: to `/console/{project}/`, with `?act=<id>` once an act's sign-in counted, or `?refused=<reason>`; for a governance client's sign-in, to its redirect address with `code` and its `state`, or with `error=access_denied`, `reason` and its `state`. A reason is `sign-in`, `provider`, `not-admin`, `limited` or `act`.",
             headers(
-                ("Location" = String, description = "The project's console."),
+                ("Location" = String, description = "The project's console, or the governance client's redirect address."),
                 ("Set-Cookie" = String, description = "`__Host-xor_sign_in` removed, and `__Host-xor_session` once a session opened."),
             )),
         (status = 400, description = "No sign-in cookie of this platform.", body = PlatformError),
@@ -247,7 +262,33 @@ async fn callback_handler(
         state: returned.state.as_deref().unwrap_or_default(),
         code: returned.code.as_deref(),
     };
-    let location = match callback(&ports(&platform), &platform.console, &held, &back).await {
+    let completed = callback(&ports(&platform), &platform.console, &held, &back).await;
+    let location = if let Some(client) = &completed.client {
+        match client_location(client, &completed.landing) {
+            Some(location) => location,
+            None => return internal(),
+        }
+    } else {
+        console_location(&platform, page, &mut cookies, completed.landing)
+    };
+    let headers = cookies.into_iter().map(|value| (SET_COOKIE, value));
+    (
+        StatusCode::SEE_OTHER,
+        AppendHeaders(headers),
+        [(LOCATION, location)],
+    )
+        .into_response()
+}
+
+/// Where a console's sign-in sends the browser back: its project's console page, with the session
+/// cookie when one opened.
+fn console_location(
+    platform: &Platform,
+    page: String,
+    cookies: &mut Vec<String>,
+    landing: Result<Landing, CallbackRefusal>,
+) -> String {
+    match landing {
         Ok(Landing::Session(session)) => {
             let lifetime = platform.console.lifetime.seconds();
             cookies.push(set_cookie(
@@ -259,15 +300,10 @@ async fn callback_handler(
             page
         }
         Ok(Landing::Act(act)) => format!("{page}?act={act}"),
+        // A console's sign-in never ends with a client's code.
+        Ok(Landing::Code(_)) => page,
         Err(refusal) => format!("{page}?refused={}", reason(&refusal)),
-    };
-    let headers = cookies.into_iter().map(|value| (SET_COOKIE, value));
-    (
-        StatusCode::SEE_OTHER,
-        AppendHeaders(headers),
-        [(LOCATION, location)],
-    )
-        .into_response()
+    }
 }
 
 /// The session's person and project.
@@ -296,14 +332,14 @@ async fn session_handler(
     else {
         return internal();
     };
-    let person = admin.session.person;
+    let person = admin.person;
     Json(SessionBody {
         project_id: admin.project.to_string(),
         project_name,
         person_id: person.id.to_string(),
         issuer: person.issuer,
         subject: person.subject,
-        expires_at: admin.session.expires_at,
+        expires_at: admin.expires_at,
     })
     .into_response()
 }

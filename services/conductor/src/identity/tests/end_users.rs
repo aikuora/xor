@@ -87,7 +87,7 @@ fn refused_or_not_found(answer: &Answer) {
 }
 
 /// `token` with its part `index` read as JSON and changed by `change`, its signature kept.
-fn altered(token: &str, index: usize, change: impl FnOnce(&mut Value)) -> String {
+pub(super) fn altered(token: &str, index: usize, change: impl FnOnce(&mut Value)) -> String {
     let mut parts: Vec<String> = token.split('.').map(str::to_owned).collect();
     let mut value = part(token, index);
     change(&mut value);
@@ -111,12 +111,13 @@ fn signed(
             id: "c4f1b0de-7a28-4f4e-9a55-1b0c2d3e4f50".to_owned(),
             issued,
             expires,
+            auth_time: None,
         })
         .unwrap()
 }
 
 /// The keys of `lines`, signing tokens that last the default lifetime.
-fn signing(lines: &[&str]) -> Signing {
+pub(super) fn signing(lines: &[&str]) -> Signing {
     Signing {
         keys: keys(lines),
         lifetime: TokenLifetime::default(),
@@ -163,17 +164,15 @@ async fn a_platform_token_altered_in_its_header_claims_or_signature_is_refused_i
     assert!(platform.counts(&token).await);
 }
 
-#[tokio::test]
-async fn a_platform_token_with_alg_none_or_an_algorithm_switched_to_hs256_is_refused_in_postgres() {
-    let platform = platformed().await;
-    let token = platform.fresh_token(END_USER).await;
-    let header = part(&token, 0);
+/// `token` forged with its key id kept: with `alg` none and no signature, and signed HS256 with
+/// the platform's public key as the secret, as a check that took the header's word would accept.
+pub(super) async fn forged(platform: &Platformed, token: &str) -> [String; 2] {
+    let header = part(token, 0);
     let none = format!(
         "{}.{}.",
         encoded(&json!({"alg": "none", "typ": "at+jwt", "kid": header["kid"]})),
         token.split('.').nth(1).unwrap()
     );
-    assert!(!platform.counts(&none).await);
     let keys = platform.send(Call::new("GET", "/v1/token/keys", &[])).await;
     let public = keys.json()["keys"][0]["x"].as_str().unwrap().to_owned();
     let switched = Header {
@@ -182,8 +181,17 @@ async fn a_platform_token_with_alg_none_or_an_algorithm_switched_to_hs256_is_ref
         ..Header::new(Algorithm::HS256)
     };
     let symmetric = EncodingKey::from_secret(public.as_bytes()).unwrap();
-    let hs256 = jsonwebtoken::encode(&switched, &part(&token, 1), &symmetric).unwrap();
-    assert!(!platform.counts(&hs256).await);
+    let hs256 = jsonwebtoken::encode(&switched, &part(token, 1), &symmetric).unwrap();
+    [none, hs256]
+}
+
+#[tokio::test]
+async fn a_platform_token_with_alg_none_or_an_algorithm_switched_to_hs256_is_refused_in_postgres() {
+    let platform = platformed().await;
+    let token = platform.fresh_token(END_USER).await;
+    for refused in forged(&platform, &token).await {
+        assert!(!platform.counts(&refused).await, "{refused}");
+    }
 }
 
 #[tokio::test]

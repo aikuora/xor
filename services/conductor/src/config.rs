@@ -9,7 +9,9 @@ use protocol::RequestKeys;
 
 use crate::callers::Callers;
 use crate::governance::ApprovalLifetime;
-use crate::identity::{Address, Console, Lifetime, Signing, TokenKeys, TokenLifetime};
+use crate::identity::{
+    Address, Console, Governing, Lifetime, Signing, TokenKeys, TokenLifetime, read_clients,
+};
 use crate::record::ModelCallTime;
 use crate::tenancy::Issuers;
 
@@ -30,6 +32,8 @@ const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
 const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
 const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
+const GOVERNANCE_CLIENTS: &str = "XOR_CONDUCTOR_GOVERNANCE_CLIENTS";
+const GOVERNANCE_TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_GOVERNANCE_TOKEN_LIFETIME";
 const REQUEST_KEYS_FILE: &str = "XOR_CONDUCTOR_REQUEST_KEYS_FILE";
 const APPROVAL_LIFETIME: &str = "XOR_CONDUCTOR_APPROVAL_LIFETIME";
 const TLS_CERT_FILE: &str = "XOR_CONDUCTOR_TLS_CERT_FILE";
@@ -41,6 +45,7 @@ const PUBLIC: &str = "the platform's https origin, or an http one on localhost, 
 const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
 const TOKEN: &str = "a duration such as 90s, 15m or 1h, positive and at most 1h";
 const APPROVAL: &str = "a duration such as 15m or 24h, positive and at most 168h";
+const CLIENTS: &str = "a JSON list of {\"id\", \"redirect_uris\", \"origins\"}: each id 1 to 64 of a-z, 0-9 and -, once; at least one redirect address, https or http on 127.0.0.1 or [::1], without a fragment; each origin https, or http on this machine, with nothing after its port";
 const TOKEN_KEYS: &str =
     "a file of one or two lines, each an Ed25519 private key in PKCS#8, in base64";
 /// What egress's time to read a model's answer must be, the same as egress's own setting.
@@ -78,6 +83,9 @@ pub struct ServeConfig {
     pub model_calls: ModelCallTime,
     /// The keys platform tokens are signed with, read from their file, and how long each lasts.
     pub signing: Signing,
+    /// The governance clients the installer registered, none when unset, and how long each
+    /// governance token lasts.
+    pub governing: Governing,
     /// The keys signed requests are signed with, read from their file: the first signs.
     pub requests: RequestKeys,
     /// How long an approval waits for its answer before it expires.
@@ -112,6 +120,7 @@ impl fmt::Debug for ServeConfig {
             .field("issuers", &self.issuers)
             .field("model_calls", &self.model_calls)
             .field("token_lifetime", &self.signing.lifetime)
+            .field("governing", &self.governing)
             .field("approvals", &self.approvals)
             .field("tls", &self.tls)
             .finish_non_exhaustive()
@@ -127,6 +136,7 @@ impl ServeConfig {
         let ((vault_url, vault_key), (egress_url, outbound_key)) = units(settings)?;
         let (signing, requests) = signing_keys(settings)?;
         let (tls, callers) = internal(settings)?;
+        let (console, governing) = governors(settings)?;
         Ok(Self {
             database_url,
             platform_address,
@@ -135,11 +145,12 @@ impl ServeConfig {
             vault_key,
             egress_url,
             outbound_key,
-            console: console(settings)?,
+            console,
             console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
             issuers: issuers(settings)?,
             model_calls: model_calls(settings)?,
             signing,
+            governing,
             requests,
             approvals: approvals(settings)?,
             tls,
@@ -284,6 +295,31 @@ fn signing(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Signi
         }
     };
     Ok(Signing { keys, lifetime })
+}
+
+/// How a project admin governs: in console, and through the governance clients.
+fn governors(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(Console, Governing), SettingError> {
+    Ok((console(settings)?, governing(settings)?))
+}
+
+/// The governance clients the installer lists, none when unset, and how long each governance token
+/// lasts, 15 minutes when unset.
+fn governing(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Governing, SettingError> {
+    let clients = match settings.optional(GOVERNANCE_CLIENTS) {
+        None => crate::identity::Clients::default(),
+        Some(text) => read_clients(&text).map_err(|_| invalid(GOVERNANCE_CLIENTS, CLIENTS))?,
+    };
+    let lifetime = match settings.seconds(GOVERNANCE_TOKEN_LIFETIME, TOKEN)? {
+        None => TokenLifetime::default(),
+        Some(seconds) => {
+            TokenLifetime::new(seconds).ok_or_else(|| invalid(GOVERNANCE_TOKEN_LIFETIME, TOKEN))?
+        }
+    };
+    Ok(Governing { clients, lifetime })
 }
 
 /// The keys conductor signs platform tokens with, and those it signs requests with.
@@ -433,6 +469,38 @@ mod tests {
                 invalid(APPROVAL_LIFETIME, APPROVAL),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn governance_clients_are_read_from_their_list_and_none_are_registered_unset() {
+        let unset = ServeConfig::read(&complete(&[])).unwrap();
+        assert_eq!(unset.governing.clients, crate::identity::Clients::default());
+        assert_eq!(unset.governing.lifetime.seconds(), 900);
+        let listed = r#"[{"id": "xor-cli", "redirect_uris": ["http://127.0.0.1/callback"]}]"#;
+        let lasting = (GOVERNANCE_TOKEN_LIFETIME, "5m");
+        let config =
+            ServeConfig::read(&complete(&[(GOVERNANCE_CLIENTS, listed), lasting])).unwrap();
+        assert!(config.governing.clients.client("xor-cli").is_some());
+        assert_eq!(config.governing.lifetime.seconds(), 300);
+        let refused = [
+            (
+                GOVERNANCE_CLIENTS,
+                listed.replace("xor-cli", "Xor"),
+                CLIENTS,
+            ),
+            (
+                GOVERNANCE_CLIENTS,
+                listed.replace("127.0.0.1", "xor.example"),
+                CLIENTS,
+            ),
+            (GOVERNANCE_CLIENTS, "xor-cli".to_owned(), CLIENTS),
+            (GOVERNANCE_TOKEN_LIFETIME, "0s".to_owned(), TOKEN),
+            (GOVERNANCE_TOKEN_LIFETIME, "2h".to_owned(), TOKEN),
+        ];
+        for (name, text, expected) in refused {
+            let read = ServeConfig::read(&complete(&[(name, text.as_str())]));
+            assert_eq!(read.unwrap_err(), invalid(name, expected), "{text}");
         }
     }
 

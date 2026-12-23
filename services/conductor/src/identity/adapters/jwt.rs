@@ -94,7 +94,7 @@ impl TokenKeys {
     }
 }
 
-/// A platform token's claims as they are written (RFC 9068).
+/// A token's claims as they are written (RFC 9068).
 #[derive(Serialize, Deserialize)]
 struct Written {
     iss: String,
@@ -104,6 +104,8 @@ struct Written {
     jti: String,
     iat: i64,
     exp: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth_time: Option<i64>,
 }
 
 /// A validation of only `algorithm`, of `issuer` and `audience`, leaving times to the database.
@@ -133,6 +135,7 @@ impl Signer for TokenKeys {
             jti: claims.id.clone(),
             iat: claims.issued,
             exp: claims.expires,
+            auth_time: claims.auth_time,
         };
         jsonwebtoken::encode(&header, &written, &key.signing).map_err(|_| Unsigned)
     }
@@ -158,6 +161,7 @@ impl Signer for TokenKeys {
             id: read.jti,
             issued: read.iat,
             expires: read.exp,
+            auth_time: read.auth_time,
         })
     }
 

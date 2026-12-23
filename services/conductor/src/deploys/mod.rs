@@ -10,7 +10,7 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::console::router as platform_router;
+pub use adapters::console::router as governance_router;
 pub use adapters::http::router as deploy_router;
 pub use adapters::postgres::PgDeploys;
 #[cfg(test)]

@@ -1,13 +1,19 @@
 //! What every HTTP adapter of conductor shares: the error answers, the bearer credential, the
-//! request of a run's call, the limit on the size of any request body it reads, and what every
+//! request of a run's call, the limit on the size of any request body it reads, what every
 //! request of `console` that changes something must be: from the platform's own origin, with a
-//! JSON body.
+//! JSON body, and the governance API's cross-origin answers.
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Request, State};
+use axum::http::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    ACCESS_CONTROL_MAX_AGE, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_TYPE, COOKIE,
+    ORIGIN, VARY,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -15,6 +21,7 @@ use utoipa::ToSchema;
 use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 
 use crate::governance::{Endpoint, Method};
+use crate::identity::Clients;
 use crate::ids::{ProjectId, RunId, StepId};
 
 /// The largest request body conductor reads; anything larger is refused before it is parsed.
@@ -234,6 +241,15 @@ pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
             "the request does not come from the platform's own console",
         ));
     }
+    json_typed(headers)
+}
+
+/// That a request's body is JSON, which no plain form can send.
+///
+/// # Errors
+///
+/// 415 when its body is not JSON.
+pub fn json_typed(headers: &HeaderMap) -> Result<(), Response> {
     let json = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -247,6 +263,58 @@ pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
             "the body must be application/json",
         ))
     }
+}
+
+/// The governance API's cross-origin answers. A preflight from an origin a registered governance
+/// client calls from is answered here, allowing that origin `GET` and `POST` with `authorization`
+/// and `content-type` for 600 seconds, and every other answer to it allows that origin; never
+/// with credentials, so a browser sends no cookie across origins and shows the page no answer to
+/// one. Any other origin gets no CORS header, so its page reads nothing. Every answer varies by
+/// `Origin`, so no cache gives one origin's answer to another.
+pub async fn cross_origin(
+    State(clients): State<Clients>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let origin = request
+        .headers()
+        .get(ORIGIN)
+        .filter(|value| {
+            value
+                .to_str()
+                .is_ok_and(|origin| clients.allows_origin(origin))
+        })
+        .cloned();
+    let preflight = request.method() == axum::http::Method::OPTIONS
+        && request
+            .headers()
+            .contains_key(ACCESS_CONTROL_REQUEST_METHOD);
+    let mut answer = match &origin {
+        Some(_) if preflight => preflight_answer(),
+        _ => next.run(request).await,
+    };
+    let headers = answer.headers_mut();
+    if let Some(origin) = origin {
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    headers.append(VARY, HeaderValue::from_static("origin"));
+    answer
+}
+
+/// A preflight's answer: the methods and headers a governance client's page may send.
+fn preflight_answer() -> Response {
+    let mut answer = StatusCode::NO_CONTENT.into_response();
+    let headers = answer.headers_mut();
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, POST"),
+    );
+    headers.insert(
+        ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type"),
+    );
+    headers.insert(ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    answer
 }
 
 /// A request's body as axum read it, or why it could not, for `json_body` to read.

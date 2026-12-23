@@ -4,14 +4,19 @@
 //! A fake of `vault` keeps its credential contract, and `governed` deploys versions, runs their tool
 //! calls and records their calls through conductor's own APIs. An app trades its end users' ID
 //! tokens for platform tokens in `exchange`, whose fake providers shaped as Google and as Apple sign
-//! theirs with `jsonwebtoken`; every end user's call carries one. Every answer conductor gives is
-//! checked against its contract. Each attack the security zones name has its own test, named as the
-//! attack, in `tokens`, `sign_in`, `sessions`, `acts`, `exchange`, `end_users` and `apps`, and in
-//! governance's, credentials' and the record's tests, which use this harness and `modelled`'s model
-//! providers and agents.
+//! theirs with `jsonwebtoken`; every end user's call carries one. A governance client signs a
+//! project admin in for a governance token in `clients`, has its acts performed in
+//! `client_acts`, and calls from its own origin in `cross_origin`. Every answer conductor gives is checked against its contract. Each attack the
+//! security zones name has its own test, named as the attack, in `tokens`, `sign_in`, `sessions`,
+//! `acts`, `exchange`, `end_users`, `apps`, `clients`, `client_acts` and `cross_origin`, and in governance's,
+//! credentials' and the record's tests, which use this harness and `modelled`'s model providers
+//! and agents.
 
 mod acts;
 mod apps;
+mod client_acts;
+mod clients;
+mod cross_origin;
 mod end_users;
 pub mod exchange;
 pub mod governed;
@@ -22,7 +27,7 @@ mod tokens;
 pub mod vault;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
@@ -52,6 +57,7 @@ use crate::{internal_api, platform_api};
 use self::vault::{CONDUCTOR_KEY, Vault, fake_vault};
 
 const PLATFORM: &str = "external/platform.openapi.json";
+pub const GOVERNANCE: &str = "external/governance.openapi.json";
 pub const ISSUER: &str = "https://accounts.acme.example";
 pub const OTHER_ISSUER: &str = "https://login.acme.example";
 pub const CLIENT: &str = "xor-acme";
@@ -294,6 +300,17 @@ impl<'a> Call<'a> {
     }
 }
 
+/// The contract that declares `method path`: the governance API's, or else the platform API's.
+pub fn contract_of(method: &str, path: &str) -> &'static str {
+    static GOVERNED: OnceLock<Value> = OnceLock::new();
+    let governed = GOVERNED.get_or_init(|| {
+        let text = std::fs::read_to_string(schema::contracts().join(GOVERNANCE)).unwrap();
+        serde_json::from_str(&text).unwrap()
+    });
+    let declared = governed["paths"][path].get(method.to_lowercase()).is_some();
+    if declared { GOVERNANCE } else { PLATFORM }
+}
+
 /// `path` with each `{parameter}` replaced by the next of `values`.
 fn fill(path: &str, values: &[String]) -> String {
     let mut filled = String::new();
@@ -416,9 +433,10 @@ pub fn query_value(url: &str, name: &str) -> Option<String> {
 }
 
 impl Platformed {
-    /// Sends `call` and checks its answer against the platform contract.
+    /// Sends `call` and checks its answer against the contract that declares its operation.
     pub async fn send(&self, call: Call<'_>) -> Answer {
-        self.send_to(&self.router, PLATFORM, call).await
+        let contract = contract_of(call.method, call.path);
+        self.send_to(&self.router, contract, call).await
     }
 
     /// Sends `call` to `router` and checks its answer against `contract`.

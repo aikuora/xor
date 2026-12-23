@@ -13,7 +13,7 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::console::router as platform_router;
+pub use adapters::console::router as governance_router;
 pub use adapters::http::{operated_project, router as operation_router};
 pub use adapters::postgres::PgTenancy;
 /// What signing in to a project's console asks of tenancy.
