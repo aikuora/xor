@@ -34,7 +34,7 @@ import type { Fixture } from "./bundle.ts";
 import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
 import type { Operator } from "./feed.ts";
-import { notes } from "./fixtures/notes.ts";
+import * as notes from "./fixtures/notes.ts";
 import { deployed, flow, literal, secretStored, value } from "./flow.ts";
 import type { Trusted } from "./flow.ts";
 import { readVersion } from "./generated/deploy.ts";

@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
 import type { Fixture } from "./bundle.ts";
-import { notes } from "./fixtures/notes.ts";
+import * as notes from "./fixtures/notes.ts";
 import { deployed, flow, literal, secretStored, value } from "./flow.ts";
 import type { Trusted } from "./flow.ts";
 import type { Change, Version } from "./generated/deploy.ts";
