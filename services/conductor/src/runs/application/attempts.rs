@@ -61,23 +61,40 @@ async fn wait(
     run_micros: u64,
 ) -> Result<(), FinishError> {
     let mut work = store.begin(project).await?;
-    let Some((RunState::Running, person)) = store.hold(&mut work, run).await? else {
+    let ports = (store, sessions, recorder);
+    match waited(ports, &mut work, (project, run), run_micros).await {
+        Ok(()) => Ok(work.commit().await?),
+        // The refusal held the run's row, which a hand-out right after it would skip as taken.
+        Err(refused) => {
+            work.abandon().await?;
+            Err(refused)
+        }
+    }
+}
+
+/// `wait`'s part of `work`, which holds the run's row from its start.
+async fn waited(
+    (store, sessions, recorder): (&impl RunStore, &dyn Sessions, &impl RunRecorder),
+    work: &mut Work,
+    (project, run): (&ProjectId, &RunId),
+    run_micros: u64,
+) -> Result<(), FinishError> {
+    let Some((RunState::Running, person)) = store.hold(work, run).await? else {
         return Err(FinishError::NotRunning);
     };
     let step = store
-        .waited_on(&mut work, run)
+        .waited_on(work, run)
         .await?
         .ok_or(FinishError::NoWait)?;
     let to = (step.state.run_after_wait(), run_micros);
-    let ended = go_on((store, sessions), &mut work, (project, run), to).await?;
+    let ended = go_on((store, sessions), work, (project, run), to).await?;
     // An attempt that ended at its wait is recorded waiting, however the run goes on, unless the
     // step's answer ended the run.
     let state = ended.unwrap_or(RunState::Waiting);
     let attempt = (run, person.as_ref());
     recorder
-        .record_attempt(&mut work, project, attempt, (state, run_micros))
+        .record_attempt(work, project, attempt, (state, run_micros))
         .await?;
-    work.commit().await?;
     Ok(())
 }
 
