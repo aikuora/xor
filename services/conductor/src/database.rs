@@ -69,7 +69,8 @@ async fn confined(
 
 /// Writes of several modules that commit together or not at all: one transaction confined to a
 /// project, begun by a store and handed through each module's ports, so each module still writes
-/// only its own rows. Dropped without `commit`, it writes nothing and lets go of what it holds.
+/// only its own rows. Dropped without `commit`, it writes nothing, but lets go of what it holds only
+/// once its connection is used again, maybe after its caller answered; `abandon` lets go at once.
 pub struct Work {
     transaction: Transaction<'static, Postgres>,
 }
@@ -97,9 +98,8 @@ const REFUSALS: &str = "xor.refusals";
 
 impl Work {
     pub async fn begin(pool: &PgPool, project: &ProjectId) -> Result<Self, StoreError> {
-        Ok(Self {
-            transaction: in_project(pool, project).await?,
-        })
+        let transaction = in_project(pool, project).await?;
+        Ok(Self { transaction })
     }
 
     /// Where a store writes its part of the work.
@@ -174,6 +174,10 @@ impl Work {
 
     pub async fn commit(self) -> Result<(), StoreError> {
         Ok(self.transaction.commit().await?)
+    }
+
+    pub async fn abandon(self) -> Result<(), StoreError> {
+        Ok(self.transaction.rollback().await?)
     }
 }
 

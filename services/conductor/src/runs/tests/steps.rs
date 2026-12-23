@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::database::testing::run;
 use crate::identity::tests::Platformed;
 use crate::identity::tests::exchange::END_USER;
+use crate::identity::tests::governed::governed;
 
 use super::calls::{curated, running};
 
@@ -533,4 +534,36 @@ async fn each_call_refused_at_the_call_or_record_route_is_recorded_with_its_runs
     for each in [&mine, &theirs] {
         assert_eq!(platform.recorded_sequences(each).await, Vec::<i32>::new());
     }
+}
+
+/// A report that an attempt waits, refused because the attempt already ended, holds the run's row
+/// no longer than its answer: the run, queued again by its approval, is free to take at once, and
+/// the hand-out right after the refusal, which skips rows held elsewhere, hands it out.
+#[tokio::test]
+async fn a_refused_report_lets_go_of_its_run_before_it_is_answered_in_postgres() {
+    let (platform, _) = governed().await;
+    let run = platform.tool_call("add_note").await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(platform.hand_out().await.unwrap()["run_id"], run.as_str());
+    let decided = platform.ask_call(&run, 1, "notes.create").await.json();
+    assert_eq!(decided, json!({"decision": "wait"}));
+    let approval: String =
+        sqlx::query_scalar("SELECT approval_id::text FROM step WHERE run_id = $1::uuid")
+            .bind(&run)
+            .fetch_one(&platform.database.admin)
+            .await
+            .unwrap();
+    assert_eq!(platform.approve_run(&approval).await.status, 200);
+    assert_eq!(platform.finish(&run, "waiting").await.status, 204);
+    assert_eq!(platform.finish(&run, "waiting").await.status, 409);
+    let free: Option<String> =
+        sqlx::query_scalar("SELECT state FROM run WHERE id = $1::uuid FOR UPDATE NOWAIT")
+            .bind(&run)
+            .fetch_optional(&platform.database.admin)
+            .await
+            .unwrap();
+    assert_eq!(free.as_deref(), Some("queued"));
+    assert_eq!(platform.hand_out().await.unwrap()["run_id"], run.as_str());
 }
