@@ -29,10 +29,11 @@ services:
       interval: 1s
       retries: 60
 
-  # Makes the installation's authority, each server's certificate and key, and conductor's request
-  # keys into the project's `keys` folder, once: `run.sh up` runs it as this machine's user before
-  # anything starts, and a folder that already holds an authority is left as it is. In a profile of
-  # its own, so nothing else starts it.
+  # Makes the installation's authority, each server's certificate and key, conductor's request keys
+  # and the engine's own key into the project's `keys` folder, once: `run.sh up` runs it as this
+  # machine's user before anything starts, and a folder that already holds an authority is left as
+  # it is, but for the engine's key when it has none. In a profile of its own, so nothing else
+  # starts it.
   keys:
     build:
       context: .

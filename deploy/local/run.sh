@@ -22,7 +22,7 @@
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set. Each project
 # keeps its own files in target/local/<project>/, removed with it: the service keys, the key
 # conductor signs platform tokens with, the installation's authority with each server's certificate
-# and key and conductor's request keys in `keys/`, the notes API key a project admin enters in
+# and key, conductor's request keys and the engine's own key in `keys/`, the notes API key a project admin enters in
 # console, Dex's configuration with the client secrets and the test users' passwords, the notes
 # app's project and secret, and the three host ports a browser needs fixed, since Dex's
 # configuration names them: the platform listener's, Dex's and the notes app's.
@@ -115,15 +115,16 @@ token_keys() {
   chmod 0644 "$secrets/token-keys"
 }
 
-# The installation's authority, each server's certificate and key, and conductor's request keys,
-# made once per Compose project by `tools/keys`, in an image the Dockerfile builds as it builds the
-# test model provider, run as this machine's user so the files are this user's. The authority's
-# private key is never written, so once they are made it signs nothing else; removing the folder
-# makes a new set at the next start. The containers' users read them through Compose's secrets,
+# The installation's authority, each server's certificate and key, conductor's request keys and
+# the engine's own key, made once per Compose project by `tools/keys`, in an image the Dockerfile
+# builds as it builds the test model provider, run as this machine's user so the files are this
+# user's. The authority's private key is never written, so once they are made it signs nothing
+# else; removing the folder makes a new set at the next start, and a set made before the engine
+# had its own key gets that key alone. The containers' users read them through Compose's secrets,
 # as they read the service keys.
 keys() {
   mkdir -p "$secrets/keys"
-  if [ ! -s "$secrets/keys/ca.pem" ]; then
+  if [ ! -s "$secrets/keys/ca.pem" ] || [ ! -s "$secrets/keys/engine-key" ]; then
     XOR_KEYS_USER="$(id -u):$(id -g)" COMPOSE_PROFILES=keys compose run --rm --build --no-deps keys
   fi
 }
