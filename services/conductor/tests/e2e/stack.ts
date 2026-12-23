@@ -1,11 +1,11 @@
 // The local stack of an end-to-end test: `deploy/local/run.sh` under a Compose project of the
-// test's own, with, when the test asks, a short console session, a short time for egress to read a
-// model's answer and the governance clients the installer registers, and what it printed; the
-// notes app given its secret; a unit stopped and started again; `sandbox`'s process of a project
-// gone once it idled; SQL in either database as PostgreSQL's superuser; every log, row and
-// container configuration the stack holds, with the files of the keys it made, for the search for
-// secrets; and `probe.mjs` run by Node where an attacker stands: a container of its own on one of
-// the stack's networks, or `sandbox`'s container as a user.
+// test's own, with, when the test asks, a short time for egress to read a model's answer and the
+// governance clients the installer registers, and what it printed; a unit stopped and started
+// again; `sandbox`'s process of a project gone once it idled; SQL in either database as
+// PostgreSQL's superuser; every log, row and container configuration the stack holds, with the
+// files of the keys it made, for the search for secrets; and `probe.mjs` run by Node where an
+// attacker stands: a container of its own on one of the stack's networks, or `sandbox`'s container
+// as a user.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -69,17 +69,14 @@ function printedOf(text: string): Printed {
 
 export class Stack {
   readonly name: string;
-  /** How long a console session lasts; empty, conductor's own. */
-  readonly lifetime: string;
   /** How long egress reads a model's answer, as `conductor` and `egress` are both told; empty,
    * their own. */
   readonly modelCallTime: string;
   /** The governance clients conductor is installed with, as their JSON list; empty, none. */
   readonly clients: string;
 
-  constructor(name: string, lifetime = "", modelCallTime = "", clients = "") {
+  constructor(name: string, modelCallTime = "", clients = "") {
     this.name = name;
-    this.lifetime = lifetime;
     this.modelCallTime = modelCallTime;
     this.clients = clients;
   }
@@ -89,7 +86,6 @@ export class Stack {
     const env = {
       ...process.env,
       XOR_LOCAL_PROJECT: this.name,
-      XOR_CONDUCTOR_SESSION_LIFETIME: this.lifetime,
       XOR_MODEL_CALL_TIME: this.modelCallTime,
       XOR_CONDUCTOR_GOVERNANCE_CLIENTS: this.clients,
     };
@@ -105,12 +101,6 @@ export class Stack {
   /** Starts the stack; what `run.sh up` printed, the operator's credential among it. */
   async up(): Promise<Printed> {
     return printedOf(await this.local(["up"]));
-  }
-
-  /** Gives the notes app the secret console showed when it was added to `project`, on
-   * `run.sh app-secret`'s input as a project admin gives it, and waits for the app to start. */
-  async appSecret(project: string, secret: string): Promise<void> {
-    await this.local(["app-secret", project], `${secret}\n`);
   }
 
   /** The file conductor reads the keys it signs platform tokens with from, as `up` wrote it. */

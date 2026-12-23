@@ -56,10 +56,6 @@ jobs:
           save-if: false
       - if: steps.compare.outputs.changed == 'true'
         run: pnpm install --frozen-lockfile
-      # console's end-to-end test drives Chromium, which needs the runner's libraries as well as the
-      # browser.
-      - if: steps.compare.outputs.changed == 'true'
-        run: pnpm --filter console exec playwright install --with-deps chromium
       # repo:coverage measures the tests' line coverage with cargo-llvm-cov.
       - if: steps.compare.outputs.changed == 'true'
         run: >-

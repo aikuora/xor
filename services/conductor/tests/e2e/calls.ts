@@ -1,6 +1,6 @@
 // What an end-to-end test asks of the platform API as the test app's end user, with the platform
-// token the app answers at each call: tool calls, approvals and sessions' events; a console
-// session read with a copied cookie and no token; and the notes API's notes.
+// token the app answers at each call: tool calls, approvals and sessions' events; and the notes
+// API's notes.
 import { setTimeout as pause } from "node:timers/promises";
 
 import type { TokenSource } from "./sessions.ts";
@@ -58,7 +58,7 @@ export function text(body: string, name: string): string {
 export class Platform {
   readonly address: string;
   readonly project: string;
-  /** The end user's current platform token, which every call but a console session's carries. */
+  /** The end user's current platform token, which every call carries. */
   readonly token: TokenSource;
   /** Every answer the test was given, for the credential search. */
   readonly answers: string[] = [];
@@ -176,24 +176,6 @@ export class Platform {
       await pause(POLL_MS);
     }
     throw new Error("the platform API did not answer again");
-  }
-
-  /** The status the console's session route answers a request that carries `cookie`, as a copy
-   * would, and no token. */
-  async sessionWith(cookie: string): Promise<number> {
-    const headers = { cookie: `__Host-xor_session=${cookie}` };
-    return (await this.kept("/session", { headers })).status;
-  }
-
-  /** Asks the session route with `cookie` until it refuses it, within `limitMs`. */
-  async refusedOnceExpired(cookie: string, limitMs: number): Promise<number> {
-    const started = Date.now();
-    while (Date.now() - started < limitMs) {
-      const status = await this.sessionWith(cookie);
-      if (status !== 200) return status;
-      await pause(POLL_MS);
-    }
-    throw new Error("the session never expired");
   }
 }
 

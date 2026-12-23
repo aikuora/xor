@@ -326,31 +326,18 @@ tasks:
       sh tools/cargo.sh nextest run --workspace --locked --no-tests=pass -E 'test(~in_postgres) or test(~in_openbao)'
     inputs: ['@group(rust)', 'services/*/migrations/**/*', 'services/*/database/**/*']
 
-  # The browser console's end-to-end test drives; Playwright keeps it in a cache of its own, so this
-  # is quick once it is there.
-  browsers:
-    command: 'pnpm --filter console exec playwright install chromium'
-    inputs: ['web/console/package.json', 'pnpm-lock.yaml']
-    options:
-      cache: false
-
-  # A deploy with the CLI, the engine's own deploy of its fixtures through its APIs, and a project
-  # admin governing a deployed project in console while an app talks to its agent and an end user
-  # acts through the notes web app, end to end, each in Docker under a Compose project of its own:
-  # the platform, the notes API and the test model provider; the CLI's stack also deploys every
-  # example, and console's test drives Chromium through Dex with console's build, the notes web
-  # app's pages and the SDK it builds. They run one after the other, since each builds the same
-  # images; the CLI's and console's `xor login` use the system's keychain.
+  # A deploy with the CLI, and the engine's own deploy of its fixtures, governed, used and followed
+  # through its APIs, end to end, each in Docker under a Compose project of its own: the platform,
+  # the notes API and the test model provider; the CLI's stack also deploys every example with the
+  # SDK `typecheck` builds. No test drives a browser. They run one after the other, since each
+  # builds the same images; the CLI's `xor login` uses the system's keychain.
   e2e:
     script: |
       set -e
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
       sh tools/cargo.sh nextest run -p cli --locked --test-threads 1 -E 'binary(~e2e)'
       pnpm --filter e2e --silent run e2e
-      sh tools/cargo.sh build -p cli --locked --bin xor
-      pnpm --filter @aikuora/xor --silent run build
-      pnpm --filter console --silent run e2e
-    deps: ['~:console-build', '~:notes-web-build', '~:browsers', '~:e2e-generate']
+    deps: ['~:typecheck', '~:e2e-generate']
     inputs:
       - '@group(rust)'
       - '**/*.ts'
@@ -367,9 +354,6 @@ tasks:
       - 'Dockerfile'
       - '.dockerignore'
       - 'deploy/local/**/*'
-      - 'web/console/**/*'
-      - '!web/console/dist/**/*'
-      - '!web/console/src/api/generated/**/*'
       - 'package.json'
       - 'pnpm-lock.yaml'
 

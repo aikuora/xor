@@ -430,7 +430,7 @@ async function written(name: string, figures: unknown): Promise<void> {
 }
 
 describe("flows", () => {
-  const stack = new Stack(`xor-e2e-flows-${process.pid}`, "", MODEL_CALL_TIME, CLIENTS);
+  const stack = new Stack(`xor-e2e-flows-${process.pid}`, MODEL_CALL_TIME, CLIENTS);
   let run: Run | undefined;
   const { step, measure } = flow(() => run);
 

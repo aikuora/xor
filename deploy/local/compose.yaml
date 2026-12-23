@@ -5,7 +5,7 @@
 # unless XOR_EGRESS_MODEL_PROVIDERS is given, empty for each kind's official address.
 # And the notes example's web app, which an end user signs in to at Dex and talks to the agent
 # through. A browser must reach the platform listener, Dex, the app and the test issuer at addresses
-# fixed in Dex's configuration (its issuer, the console's sign-in callback and the app's) and in the
+# fixed in Dex's configuration (its issuer, the platform's sign-in callback and the app's) and in the
 # team issuer's setting, so `deploy/local/run.sh` takes those four host ports once per Compose
 # project, keeps them in XOR_SECRETS_DIR beside Dex's configuration, which it writes, and passes
 # them here; Docker still picks every other host port. Compose reads every path from the first file's folder, the
@@ -103,10 +103,8 @@ services:
       XOR_CONDUCTOR_PUBLIC_URL: http://localhost:${XOR_PLATFORM_PORT:-}
       # The test issuer as the team issuer, on its kept port, with the engine's client id there.
       XOR_CONDUCTOR_TEAM_ISSUER: '{"issuer": "http://localhost:${XOR_ISSUER_PORT:-}", "client_id": "xor"}'
-      # 12 hours when unset; the end-to-end test of console shortens it to see a session expire.
-      XOR_CONDUCTOR_SESSION_LIFETIME: ${XOR_CONDUCTOR_SESSION_LIFETIME:-}
       # How long egress reads a model's answer, the same in both: 600 seconds when unset; the
-      # end-to-end test of console shortens it to see a lost call asked again.
+      # engine's end-to-end test shortens it to see a lost call asked again.
       XOR_CONDUCTOR_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
 
   egress:
@@ -125,7 +123,7 @@ services:
   # The notes example's web app, run as its server runs anywhere, by Node from the built pages, the
   # SDK of this commit and the installed packages, read-only, with nothing else of the repository.
   # It starts once `run.sh app-secret` gave it its project and the secret the project admin was
-  # shown when they added it in console, so it is in a profile of its own.
+  # shown when they added it through a governance client, so it is in a profile of its own.
   app:
     image: node:26.15.0-trixie-slim
     profiles: [app]

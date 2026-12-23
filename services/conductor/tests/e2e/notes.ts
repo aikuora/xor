@@ -1,29 +1,17 @@
 // The end user's notes as conductor keeps their turns and the notes API keeps the notes: the turn a
-// message started, read in conductor's database; a write that waits with its exact effect in the
-// tree the session's event carries, nothing reaching the notes API meanwhile; and that turn's end
-// once the write was approved, the note kept once, or rejected, nothing sent.
+// message started, read in conductor's database, and a write that waits with its exact effect in
+// the tree the session's event carries, nothing reaching the notes API meanwhile.
 import { expect } from "vite-plus/test";
 
-import { notesIn, notesWith } from "./calls.ts";
+import { notesWith } from "./calls.ts";
 import type { Stack } from "./stack.ts";
 
 /** How long a state may take to reach the database. */
 const STEP_MS = 30_000;
-/** How long a turn may take to reach its approval or its end, its tool's run included. */
-const TURN_MS = 120_000;
 /** The notes connector's host, as the notes fixture declares it. */
 const HOST = "api.notes.example";
 /** The description the notes fixture gives `add_note`, the text its tree shows beside the effect. */
 const DESCRIPTION = "Adds a note with the given text";
-/** The events of a turn whose write waited for its approval and was then answered. */
-const ANSWERED_WRITE = [
-  "message",
-  "tool_call",
-  "tool_waiting",
-  "tool_result",
-  "answer",
-  "turn_ended",
-];
 
 /** Where an end user's turns and notes are read: the stack and their project, and the notes
  * API's address with the key a project admin entered for it. */
@@ -60,14 +48,6 @@ export function one(turn: Turn, type: string): Record<string, unknown> {
   const found = turn.events.find((event) => event.type === type);
   if (found === undefined) throw new Error(`the turn has no ${type}: ${JSON.stringify(turn)}`);
   return found;
-}
-
-/** Waits until the turn `message` started ended; the turn then. */
-export async function ended(kept: Kept, message: string): Promise<Turn> {
-  await expect
-    .poll(async () => (await turnOf(kept, message)).events.at(-1)?.type, { timeout: TURN_MS })
-    .toBe("turn_ended");
-  return turnOf(kept, message);
 }
 
 /** The state of the project's newest `table` row that `where` picks. */
@@ -107,41 +87,4 @@ export async function waitsWithItsTree(
   await expect.poll(() => stateOf(kept, "run", session), { timeout: STEP_MS }).toBe("waiting");
   const itself = `id = '${turn.session}'`;
   await expect.poll(() => stateOf(kept, "session", itself), { timeout: STEP_MS }).toBe("waiting");
-}
-
-/** Criteria 2 and 3: once the write `message` asked to note `text` was approved, the turn ends
- * answered with the tool's result, the notes API keeps the note once, and the agent's answer
- * carries that result: the answer's text. */
-export async function approvedOnce(kept: Kept, message: string, text: string): Promise<string> {
-  const turn = await ended(kept, message);
-  expect(turn.events.map((event) => event.type)).toEqual(ANSWERED_WRITE);
-  expect(one(turn, "tool_call")).toMatchObject({ tool: "add_note", input: { text } });
-  const result = one(turn, "tool_result");
-  expect(result).toMatchObject({ state: "succeeded", output: { created: text } });
-  expect(one(turn, "turn_ended")).toMatchObject({ reason: "answered" });
-  const notes = await notesWith(kept.notes, kept.notesKey, text);
-  expect(notes.map((each) => each.text)).toEqual([text]);
-  const answer = String(one(turn, "answer").text);
-  expect(answer).toContain(JSON.stringify(result.output));
-  return answer;
-}
-
-/** Criterion 2: once the write `message` asked was rejected, the turn ends answered with the
- * tool's result failed as rejected, which the agent's answer carries, and the notes API keeps no
- * note more than `before`: the answer's text. */
-export async function rejectedUnsent(
-  kept: Kept,
-  message: string,
-  before: unknown[],
-): Promise<string> {
-  const turn = await ended(kept, message);
-  expect(turn.events.map((event) => event.type)).toEqual(ANSWERED_WRITE);
-  const result = one(turn, "tool_result");
-  expect(result).toMatchObject({ state: "failed", error: { code: "rejected" } });
-  expect(result).not.toHaveProperty("output");
-  expect(one(turn, "turn_ended")).toMatchObject({ reason: "answered" });
-  const answer = String(one(turn, "answer").text);
-  expect(answer).toContain(JSON.stringify(result.error));
-  expect(await notesIn(kept.notes, kept.notesKey)).toEqual(before);
-  return answer;
 }

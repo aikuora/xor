@@ -82,7 +82,7 @@ is the one `xor projects create` printed, also kept in `xor/.xor/project.json`.
 ## On this repository's local run
 
 `moon run local:up` prints the platform's address, how to sign in, the notes API's key and a model
-provider's key to enter in `console`. Every model call there reaches the test model provider, which
+provider's key to enter through a governance client, since the engine serves no page. Every model call there reaches the test model provider, which
 accepts any key and, with nothing scripted, answers from the last message: `add a note <text>` asks
 for `add_note` with that text, `list my notes` for `list_notes`, and a tool's result is answered
 with its text. After `xor login --operator <platform>`, from this folder, which holds `xor/`:
@@ -92,12 +92,13 @@ xor projects create notes --oidc <issuer> --client-id xor-console
 xor deploy
 ```
 
-Then, in `console`, approve the version and enter both keys. To talk to Anthropic itself, start the
+Then, through a governance client, approve the version and enter both keys. To talk to Anthropic itself, start the
 run with `XOR_EGRESS_MODEL_PROVIDERS= moon run local:up` and enter a real key instead.
 
-`moon run local:up` builds the web app's pages and also prints the app's address and its client id
-at Dex, `notes-web`. In `console`, add that client id to the project's apps and copy the secret it
-shows once; then, from the repository's root, give it to the app, which starts for that project:
+`moon run local:up` also prints the app's address and its client id at Dex, `notes-web`. Through a
+governance client, add that client id to the project's apps and copy the secret it shows once;
+then, from the repository's root, give it to the app, which builds its pages and starts for that
+project:
 
 ```sh
 sh deploy/local/run.sh app-secret <project id>
