@@ -28,7 +28,7 @@ process's user with mode 0700, only the folder and never what an earlier process
 folder that is a link; it makes the process a home of its own user in `XOR_SANDBOX_HOMES`, mode
 0700, as its `HOME`, `TMPDIR` and working folder, where a build's Node keeps its cache, and removes
 it once the process exited. It passes a project process only the settings it reads, its home and
-its folders: `XOR_SANDBOX_CONDUCTOR_URL`, `XOR_SANDBOX_EGRESS_URL`, `XOR_SANDBOX_COMPILED`,
+its folders: `XOR_SANDBOX_CONDUCTOR_URL`, `XOR_SANDBOX_EGRESS_URL`, `XOR_SANDBOX_CA_FILE`, `XOR_SANDBOX_COMPILED`,
 `XOR_SANDBOX_POLL_MILLIS`, `XOR_SANDBOX_NODE`, `XOR_SANDBOX_COMPILER`, `XOR_SANDBOX_WIT`,
 `XOR_SANDBOX_PROJECT_RUNS` and `XOR_SANDBOX_PROJECT_MEMORY_MIB` when set. `sandbox`'s key to
 `conductor` is mounted in a folder only root reaches (`/var/lib/xor/keys/` in the image), and

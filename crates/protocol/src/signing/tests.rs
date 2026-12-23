@@ -383,9 +383,10 @@ fn a_rotation_in_three_deploys_refuses_no_valid_request() {
     }
 }
 
-/// Measures signing and checking, the work `conductor` adds to each call that needs a credential.
+/// Measures signing and checking, the work `conductor` adds to each call that needs a credential,
+/// against a bound that holds even unoptimized, as tests build them.
 #[test]
-fn signing_and_checking_a_request_take_well_under_a_millisecond() {
+fn signing_and_checking_a_request_each_take_under_five_milliseconds_unoptimized() {
     const TIMES: u32 = 500;
     let (keys, checkers) = pair();
     let started = Instant::now();

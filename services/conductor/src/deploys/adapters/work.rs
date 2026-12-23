@@ -71,8 +71,8 @@ async fn projects_handler(State(platform): State<Platform>) -> Response {
         (status = 200, description = "The version and its bundle.", body = protocol::Build),
         (status = 204, description = "No version is building."),
         (status = 404, description = "The project id is malformed.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn next_handler(State(platform): State<Platform>, Path(project): Path<String>) -> Response {
@@ -108,8 +108,8 @@ async fn next_handler(State(platform): State<Platform>, Path(project): Path<Stri
         (status = 204, description = "Kept."),
         (status = 400, description = "Not exactly one of a manifest with its component's SHA-256 and a refusal, or one over its limit.", body = protocol::Error),
         (status = 409, description = "No such version is building, or the component kept for it does not have the SHA-256 the result names.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn finish_handler(
@@ -180,8 +180,8 @@ fn reported(body: BuildResult) -> Option<Result<Built, String>> {
         (status = 409, description = "No such version is building.", body = protocol::Error),
         (status = 413, description = "The component is larger than 64 MiB.", body = protocol::Error),
         (status = 415, description = "The body is not `application/wasm`.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn keep_component_handler(
@@ -238,8 +238,8 @@ async fn keep_component_handler(
     responses(
         (status = 200, description = "The component's bytes.", content(("application/wasm"))),
         (status = 404, description = "No active version keeps a component by that id.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn component_handler(

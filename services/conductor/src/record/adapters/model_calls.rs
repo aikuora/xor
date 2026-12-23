@@ -77,10 +77,9 @@ fn parse(asked: &ModelCallRecord) -> Option<(ProjectId, ModelCall, String)> {
     responses(
         (status = 201, description = "Recorded: the model call may leave.", body = protocol::Recorded),
         (status = 400, description = "Not of the contract's form: an id, a session step, a name, a model's id or a hash is malformed; nothing is recorded.", body = protocol::Error),
-        (status = 403, description = "Refused: the request is not one conductor signed for this model call, naming its project, session, session step, provider and model, within its time; nothing is recorded.", body = protocol::Error),
+        (status = 403, description = "Another caller's key, `sandbox`'s or a project's own; or a request that is not one conductor signed for this model call, naming its project, session, session step, provider and model, within its time. Nothing is recorded.", body = protocol::Error),
         (status = 409, description = "Refused, and recorded with its session and why: the session step is not the current model step of a running turn of the session, the provider and model are not the newest version's for the agent, the provider's key is not live for its name and kind, or the session step is recorded already.", body = protocol::Error),
         (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, or a project's own key.", body = protocol::Error),
     ),
 )]
 async fn model_call_handler(

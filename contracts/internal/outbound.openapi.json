@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.5.1"
   },
   "paths": {
     "/v1/models/calls": {
@@ -56,7 +56,7 @@
             }
           },
           "403": {
-            "description": "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.",
+            "description": "The key of another of egress's pairs, never conductor's to egress; or a request that is not one conductor signed for this model call, with a key egress knows, within its time, naming its project, session, session step, provider and model. Nothing is recorded or sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -252,7 +252,7 @@
             }
           },
           "403": {
-            "description": "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.",
+            "description": "The key of another of egress's pairs, never conductor's to egress; or a request that is not one conductor signed for this code exchange, with a key egress knows, within its time, naming its project and issuer. Nothing is asked of vault or the provider.",
             "content": {
               "application/json": {
                 "schema": {

@@ -26,8 +26,9 @@ callers by the service keys in the files `XOR_VAULT_CONDUCTOR_KEY_FILE` and
 `conductor` signed, checked with the one or two public keys in the file
 `XOR_VAULT_REQUEST_KEYS_FILE`, for the purpose asked, within its 120 seconds and 30 of leeway, and
 takes the project, and the connector, model provider or issuer, only from its claims. It spends
-each request once, in `spent_request`, in the transaction that opens the credential, and forgets
-first its project's requests no check could accept any more. It reads no credential from its
+each request once, in `spent_request`, in the transaction that reads the sealed credential, before
+OpenBao opens it, so a request whose opening then fails stays spent; that transaction first forgets
+its project's requests no check could accept any more. It reads no credential from its
 configuration: each one it opens is sealed. It refuses to start when a setting is missing or invalid.
 
 ```mermaid
