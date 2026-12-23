@@ -1,7 +1,8 @@
-// A session with an agent as an app holds it through `@aikuora/xor/client`: each message sent,
-// and the session's stream read until the test saw what it waits for, every durable event kept
-// once, by its sequence, with every live piece and the text of everything the stream gave.
-import type { Client, LiveText, SessionEvent, Streamed } from "@aikuora/xor/client";
+// A session with an agent as an app holds it through the platform API's sessions: each message
+// sent, and the session's stream read until the test saw what it waits for, every durable event
+// kept once, by its sequence, with every live piece and the text of everything the stream gave.
+import type { LiveText, SessionEvent } from "./generated/platform.ts";
+import type { Client, Streamed } from "./sessions.ts";
 
 /** How long a turn may take to reach what the test waits for, a lost model call's wait included. */
 const TURN_MS = 5 * 60_000;

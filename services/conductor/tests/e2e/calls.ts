@@ -1,10 +1,9 @@
-// What console's end-to-end test asks outside the browser: tool calls, approvals and sessions'
-// events through the platform API as the test app's end user, with the platform token the app
-// answers at each call; a console session read with a copied cookie and no token; and the notes
-// API's notes.
+// What an end-to-end test asks of the platform API as the test app's end user, with the platform
+// token the app answers at each call: tool calls, approvals and sessions' events; a console
+// session read with a copied cookie and no token; and the notes API's notes.
 import { setTimeout as pause } from "node:timers/promises";
 
-import type { TokenSource } from "@aikuora/xor/client";
+import type { TokenSource } from "./sessions.ts";
 
 /** How often a state is asked again, and for how long, before the test gives up on it. */
 const POLL_MS = 250;

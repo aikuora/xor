@@ -52,7 +52,7 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 a Compose project of its own, removed when it ends: deploys of the deploy test's own project
 (`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); the engine's own deploys
 of its fixtures through the operation and deploy APIs (`services/conductor/tests/e2e`, below); and
-a project admin governing a deployed project in `console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
+a project admin governing a deployed project in `console` while an app talks to its agent through the platform API's sessions, at the test model provider,
 and an end user approves and rejects its writes in the notes web app
 (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
 [`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
@@ -65,9 +65,12 @@ container configuration, database row, session event, record content, run input,
 prompt the model received.
 
 `services/conductor/tests/e2e` is the pnpm package `e2e`, run by Vitest through Vite+ with no
-SDK, example, CLI or browser. Its clients of the operation and deploy APIs are generated with orval,
-and the project format's types with json-schema-to-typescript, from the contracts
-(`repo:e2e-generate`, never committed). A fixture, in `fixtures/`, is a manifest of the project
+SDK, example, CLI or browser. Its clients of the platform, governance, operation, deploy and events
+APIs are generated with orval, and the project format's types with json-schema-to-typescript, from
+the contracts (`repo:e2e-generate`, never committed). It also holds the helpers that need no
+browser, which `console`'s test imports from it: the stack, the walls and their probe, the search
+for secrets, the agent's sessions, the test model, the test app's token exchange, the usage, the
+notes' turns and the measurements. A fixture, in `fixtures/`, is a manifest of the project
 format and the plain JavaScript of one object with a function per tool; the harness (`bundle.ts`)
 writes it as the one ES module the deploy API takes, which imports only the connector's `call`.
 `deploys.test.ts` starts the stack under `xor-e2e-<pid>`: the operator creates a project trusting

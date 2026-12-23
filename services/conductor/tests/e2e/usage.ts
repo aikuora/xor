@@ -5,7 +5,7 @@
 // asked.
 import { expect } from "vite-plus/test";
 
-import type { Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
+import type { Stack } from "./stack.ts";
 
 /** The record's entries of a run's start and of how each of its attempts or the run ended. */
 const RUN_ENTRIES = "('run.started', 'run.waiting', 'run.finished')";

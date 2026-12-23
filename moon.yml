@@ -91,8 +91,10 @@ tasks:
       - 'contracts/external/tool.wit'
       - 'contracts/external/project.schema.json'
       - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/governance.openapi.json'
       - 'contracts/external/operation.openapi.json'
       - 'contracts/external/deploy.openapi.json'
+      - 'contracts/external/events.openapi.json'
       - 'contracts/external/sealed.schema.json'
       - 'web/console/contract/platform.openapi.json'
       - '**/package.json'
@@ -124,14 +126,18 @@ tasks:
       - 'pnpm-lock.yaml'
     outputs: ['web/console/src/api/generated/**/*']
 
-  # The engine's end-to-end test's clients of the operation and deploy APIs and the project format's
-  # types, generated from the contracts once for every task that reads them, as console's are.
+  # The engine's end-to-end test's clients of the platform, governance, operation, deploy and events
+  # APIs and the project format's types, generated from the contracts once for every task that reads
+  # them, as console's are.
   e2e-generate:
     command: 'pnpm --filter e2e --silent run generate'
     inputs:
       - 'services/conductor/tests/e2e/orval.config.ts'
+      - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/governance.openapi.json'
       - 'contracts/external/operation.openapi.json'
       - 'contracts/external/deploy.openapi.json'
+      - 'contracts/external/events.openapi.json'
       - 'contracts/external/sealed.schema.json'
       - 'contracts/external/project.schema.json'
       - 'pnpm-lock.yaml'

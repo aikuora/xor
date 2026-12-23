@@ -6,12 +6,11 @@
 // manifest; once those changes are approved, an unchanged second deploy has nothing waiting. Each
 // step is a test of its own, named for the user it acts as, and goes on from where the one before
 // left the stack. `moon run repo:e2e` runs it; it needs Docker.
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
-import { bundle } from "./bundle.ts";
 import type { Fixture } from "./bundle.ts";
 import { notes } from "./fixtures/notes.ts";
-import { readVersion, uploadVersion } from "./generated/deploy.ts";
+import { deployed, flow, literal, value } from "./flow.ts";
 import type { Change, Version } from "./generated/deploy.ts";
 import {
   createDeployCredential,
@@ -21,12 +20,6 @@ import {
 } from "./generated/operation.ts";
 import { sealed } from "./seal.ts";
 import { Stack } from "./stack.ts";
-import type { Printed } from "./stack.ts";
-
-/** How long a version may take to build: compiled with ComponentizeJS and its manifest read. */
-const BUILD_MS = 120_000;
-/** How often to read a building version again. */
-const LOOK_MS = 500;
 
 /** What version 1 of the notes fixture asks a project admin to approve: everything it declares
  * that its tools call. */
@@ -65,17 +58,6 @@ interface Run {
   deployer?: string;
 }
 
-function value(printed: Printed, label: string): string {
-  const found = printed.get(label);
-  if (found === undefined) throw new Error(`run.sh up printed no ${label}`);
-  return found;
-}
-
-/** `text` as a literal of PostgreSQL's SQL. */
-function literal(text: string): string {
-  return `'${text.replaceAll("'", "''")}'`;
-}
-
 /** The project, once the step that creates it passed. */
 function projectOf(run: Run): string {
   if (run.project === undefined) throw new Error("no project yet");
@@ -89,25 +71,9 @@ function made(run: Run): { project: string; deployer: string } {
 }
 
 /** Uploads `fixture`'s bundle with the deploy credential, and reads its version once built. */
-async function deployed(run: Run, fixture: Fixture): Promise<Version> {
+function uploaded(run: Run, fixture: Fixture): Promise<Version> {
   const { project, deployer } = made(run);
-  const by = { platform: run.platform, bearer: deployer };
-  const uploaded = await uploadVersion(project, { bundle: bundle(fixture) }, by);
-  if (uploaded.status !== 202) throw new Error(`uploadVersion answered ${uploaded.status}`);
-  let read: Version | undefined;
-  await expect
-    .poll(
-      async () => {
-        const answer = await readVersion(project, uploaded.data.version, by);
-        if (answer.status !== 200) throw new Error(`readVersion answered ${answer.status}`);
-        read = answer.data;
-        return read.state;
-      },
-      { timeout: BUILD_MS, interval: LOOK_MS },
-    )
-    .not.toBe("building");
-  if (read === undefined) throw new Error("the version was never read");
-  return read;
+  return deployed({ platform: run.platform, project, credential: deployer }, fixture);
 }
 
 /** Approves version `number`'s changes as a project admin would, by writing, as the superuser, the
@@ -154,7 +120,7 @@ async function approved(run: Run, fixture: Fixture, number: number): Promise<voi
 describe("deploys", () => {
   const stack = new Stack(`xor-e2e-${process.pid}`);
   let run: Run | undefined;
-  let failed: string | undefined;
+  const { step } = flow(() => run);
 
   beforeAll(async () => {
     const printed = await stack.up();
@@ -174,21 +140,6 @@ describe("deploys", () => {
     await stack.down();
   });
 
-  /** One step of the flow, which goes on from where the one before left it: once a step fails,
-   * every later one fails naming it. */
-  function step(name: string, act: (run: Run) => Promise<void>): void {
-    it(name, async () => {
-      if (run === undefined) throw new Error("the stack did not start");
-      if (failed !== undefined) throw new Error(`an earlier step failed: ${failed}`);
-      try {
-        await act(run);
-      } catch (error) {
-        failed = name;
-        throw error;
-      }
-    });
-  }
-
   step(
     "the operator creates a project trusting Dex, its client secret sealed for vault",
     async (run) => {
@@ -204,7 +155,14 @@ describe("deploys", () => {
       if (sealing.status !== 200) throw new Error(`sealProviderSecret answered ${sealing.status}`);
       const stored = await storeProviderSecret(
         project,
-        { issuer, sealed: await sealed(secret, { project, issuer }, sealing.data) },
+        {
+          issuer,
+          sealed: await sealed(
+            secret,
+            { project, purpose: "oidc-client", name: issuer },
+            sealing.data,
+          ),
+        },
         as,
       );
       expect(stored.status).toBe(201);
@@ -236,7 +194,7 @@ describe("deploys", () => {
       if (issued.status !== 201)
         throw new Error(`createDeployCredential answered ${issued.status}`);
       run.deployer = issued.data.credential;
-      const first = await deployed(run, notes);
+      const first = await uploaded(run, notes);
       expect([first.version, first.state, first.refusal ?? null]).toEqual([1, "active", null]);
       expect(first.changes).toEqual(NOTES_CHANGES);
       const kept = await run.stack.sql(
@@ -252,7 +210,7 @@ describe("deploys", () => {
     "the deployer's unchanged second deploy has nothing waiting once the first is approved",
     async (run) => {
       await approved(run, notes, 1);
-      const second = await deployed(run, notes);
+      const second = await uploaded(run, notes);
       expect([second.version, second.state, second.changes]).toEqual([2, "active", []]);
     },
   );

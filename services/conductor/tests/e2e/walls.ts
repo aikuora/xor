@@ -6,7 +6,7 @@
 // `sandbox`'s main process and key.
 import { expect } from "vite-plus/test";
 
-import type { Check, Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
+import type { Check, Stack } from "./stack.ts";
 
 /** Each TLS listener of a unit or a store, by the network its peers reach it on. */
 const LISTENERS = [

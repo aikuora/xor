@@ -1,19 +1,19 @@
-// The example's agent, end to end, once its provider's key is entered: a session through
-// `@aikuora/xor/client` adds a note, whose write waits for its approval, and lists the notes at
-// once; a model told by a note to write still waits for an approval; a client reconnects mid-answer;
-// `conductor` stops while a model call streams, and the resumed turn reads the answer `egress`
-// recorded; `egress` stops while another streams, and the call is marked uncertain and asked again;
-// usage matches the record; and once the key is revoked, nothing leaves with it. Every answer is
-// scripted at the test model provider with what it reports, so usage is known.
-import type { Client } from "@aikuora/xor/client";
+// The notes project's agent, end to end, once its provider's key is entered: a session through
+// the platform API's sessions adds a note, whose write waits for its approval, and lists the notes
+// at once; a model told by a note to write still waits for an approval; a client reconnects
+// mid-answer; `conductor` stops while a model call streams, and the resumed turn reads the answer
+// `egress` recorded; `egress` stops while another streams, and the call is marked uncertain and
+// asked again; usage matches the record; and once the key is revoked, nothing leaves with it.
+// Every answer is scripted at the test model provider with what it reports, so usage is known.
 import { expect } from "vite-plus/test";
 
 import { Platform, approveNode, notesWith } from "./calls.ts";
 import type { Answer, TestModel, Usage } from "./model.ts";
-import type { Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
+import type { Client } from "./sessions.ts";
+import type { Stack } from "./stack.ts";
 import { Talk, ended, isA } from "./talk.ts";
 
-/** The example's agent. */
+/** The notes project's agent. */
 export const AGENT = "assistant";
 /** A first piece of text long enough to be shown at once: `egress` holds back the end of what a
  * model wrote until it is sure no form of the key runs across it. */
