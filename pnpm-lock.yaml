@@ -330,12 +330,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
-  services/sandbox/compiler:
-    dependencies:
-      '@bytecodealliance/componentize-js':
-        specifier: 0.25.0
-        version: 0.25.0
-
   web/console:
     dependencies:
       '@aikuora/ui':

@@ -1,0 +1,7 @@
+# The compiler is a workspace of its own, apart from the repository's, so sandbox's image installs
+# it from this lockfile alone, with no other package's manifest.
+# Fixed versions of the componentize toolchain's own dependencies, which carry advisories at the
+# versions ComponentizeJS 0.25.0 and the jco it brings ask for.
+overrides:
+  tar: 8.1.7
+  minimatch: 11.0.12

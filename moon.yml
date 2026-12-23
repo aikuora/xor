@@ -331,6 +331,7 @@ tasks:
       - 'services/*/migrations/**/*'
       - 'services/*/database/**/*'
       - 'services/conductor/tests/e2e/**/*'
+      - 'services/sandbox/compiler/**/*'
       - 'examples/**/*'
       - 'sdk/typescript/**/*'
       - 'cli/**/*'
