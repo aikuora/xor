@@ -404,7 +404,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   providers it trusts, each an `https://` issuer, or an `http://localhost` one where the operator
   set `XOR_CONDUCTOR_LOCAL_ISSUERS`, and the platform's client id there (1 to 255 printable
   characters without whitespace), set only then, and the invitation of its first project admin,
-  whose path is that admin's page of `console`, `/console/<project>/invitations/<token>`. A team
+  whose token the operation API answers and a governance client passes to `authorize`. A team
   project, made only on an engine with a team issuer (`422` otherwise), is governed by the
   builder's team: it may trust no provider of its own, at most 8 for its apps' end users, gets no
   invitation, and its admins sign in at the team issuer alone, with the engine's client id there;

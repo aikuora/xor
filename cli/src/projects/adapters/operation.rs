@@ -132,10 +132,7 @@ mod tests {
         let example = schemas["Project"]["examples"][0].clone();
         let body: ProjectBody = serde_json::from_value(example).unwrap();
         assert!(super::super::super::domain::is_project_id(&body.id));
-        assert!(
-            body.invitation
-                .starts_with(&format!("/console/{}/invitations/", body.id))
-        );
+        assert!(protocol::is_uuid(&body.invitation));
         let new = &schemas["NewProject"]["examples"][0];
         let providers: Vec<(String, String)> = new["oidc"]
             .as_array()

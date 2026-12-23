@@ -1,15 +1,13 @@
 //! Tenancy's rules, without I/O: what a project's name and its trusted identity providers may be,
 //! and whether the team governs it, when a provider's client secret may be sealed, stored or used
-//! to sign in, how long a deploy credential lasts and whom it may name, where an invitation is
-//! redeemed, and the apps a project trusts.
+//! to sign in, how long a deploy credential lasts and whom it may name, and the apps a project
+//! trusts.
 
 mod apps;
 mod providers;
 
 pub use apps::{App, AppRefusal, AppSecret, is_app};
 pub use providers::{Issuers, Provider, ProviderClient, SecretRefusal, SecretState, is_issuer};
-
-use crate::ids::ProjectId;
 
 /// How long a deploy credential lets a builder deploy, in seconds.
 pub const DEPLOY_CREDENTIAL_SECONDS: i32 = 3600;
@@ -112,12 +110,6 @@ impl NewProject {
             team,
         })
     }
-}
-
-/// The path of an invitation, which the platform's address precedes: a page of the project's
-/// console, which finds the invitation inside the project.
-pub fn invitation_path(project: &ProjectId, token: &str) -> String {
-    format!("/console/{project}/invitations/{token}")
 }
 
 #[cfg(test)]

@@ -906,7 +906,7 @@
       },
       "Project": {
         "type": "object",
-        "description": "A project just made, and, unless the team governs it, the path of its first project admin's\ninvitation, a page of the project's console below the platform's address; the invitation is\nshown only now.",
+        "description": "A project just made, and, unless the team governs it, its first project admin's invitation: the\ntoken a governance client passes to `authorize`, whose sign-in redeems it; the invitation is\nshown only now.",
         "required": [
           "id"
         ],
@@ -920,13 +920,14 @@
               "string",
               "null"
             ],
+            "format": "uuid",
             "description": "Absent for a team project, which has no invitation."
           }
         },
         "examples": [
           {
             "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+            "invitation": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
           },
           {
             "id": "6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55"

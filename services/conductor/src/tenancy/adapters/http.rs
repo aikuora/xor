@@ -22,7 +22,6 @@ use crate::platform::Platform;
 use super::super::application::{
     ProjectAsked, TenancyError, create_project, issue_deploy_credential, operator, owned,
 };
-use super::super::domain::invitation_path;
 use super::providers;
 
 /// An identity provider a project trusts: its issuer, and the platform's client id there.
@@ -70,14 +69,14 @@ pub struct NewProjectBody {
     pub team: bool,
 }
 
-/// A project just made, and, unless the team governs it, the path of its first project admin's
-/// invitation, a page of the project's console below the platform's address; the invitation is
+/// A project just made, and, unless the team governs it, its first project admin's invitation: the
+/// token a governance client passes to `authorize`, whose sign-in redeems it; the invitation is
 /// shown only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Project, examples(
     json!({
         "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-        "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+        "invitation": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
     }),
     json!({"id": "6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55"})
 ))]
@@ -86,6 +85,7 @@ pub struct ProjectBody {
     pub id: String,
     /// Absent for a team project, which has no invitation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(format = "uuid")]
     pub invitation: Option<String>,
 }
 
@@ -240,8 +240,7 @@ async fn create_handler(
             StatusCode::CREATED,
             Json(ProjectBody {
                 id: created.project.to_string(),
-                invitation: (created.invitation_token.as_deref())
-                    .map(|token| invitation_path(&created.project, token)),
+                invitation: created.invitation_token,
             }),
         )
             .into_response(),

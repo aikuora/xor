@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::ids::ProjectId;
-
 const TICKET: &str = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
 
 fn providers(list: &[&str]) -> Vec<(String, String)> {
@@ -162,15 +160,6 @@ fn a_sign_in_needs_a_client_id_and_a_stored_secret() {
     assert_eq!(client(Some("xor"), true).for_sign_in(), Some("xor"));
     assert_eq!(client(Some("xor"), false).for_sign_in(), None);
     assert_eq!(client(None, true).for_sign_in(), None);
-}
-
-#[test]
-fn an_invitation_is_a_page_of_its_projects_console() {
-    let project = ProjectId::parse("0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01").unwrap();
-    assert_eq!(
-        invitation_path(&project, "t0k3n"),
-        "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/t0k3n"
-    );
 }
 
 #[test]
