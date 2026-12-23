@@ -8,9 +8,9 @@ use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::ADMIN;
 use crate::identity::tests::modelled::{CLAUDE, answered, call, modelled};
 use crate::identity::tests::{ISSUER, Platformed, platformed, project};
-use crate::streams::testing::{open, served};
+use crate::streams::testing::{Sse, open, served};
 
-use super::{STREAM, fed, project_of, recorded};
+use super::{STREAM, fed, number, project_of, recorded};
 
 /// Every field an event's `data` may hold.
 const DATA: [&str; 27] = [
@@ -102,6 +102,34 @@ async fn another_operators_project_is_not_found_and_its_events_are_never_shown_i
             assert_eq!(open(&base, (path, wrong), None).await.status, 401, "{path}");
         }
     }
+}
+
+/// Organization isolation attack: an operator reads another's events through the engine's stream.
+/// A stream open for a second operator sends its own project's events and none of the first
+/// operator's, which are recorded after it opened and take positions before its own newest.
+#[tokio::test]
+async fn an_engine_stream_never_sends_another_operators_events_in_postgres() {
+    let platform = platformed().await;
+    let theirs = second_operator(&platform).await;
+    fed(&platform.database).await;
+    let base = served(platform.router.clone()).await;
+    let mut stream = Sse::open(&base, (STREAM, SECOND_OPERATOR), None).await;
+    for _ in 0..3 {
+        let frame = stream.frame().await;
+        assert_eq!(project_of(&frame.data), theirs);
+    }
+    recorded(&platform.database, &platform.project, 2).await;
+    recorded(&platform.database, &theirs, 1).await;
+    fed(&platform.database).await;
+    let page = platform
+        .page(SECOND_OPERATOR, None, "?limit=500")
+        .await
+        .json();
+    let newest = page["events"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(project_of(&newest), theirs);
+    let frame = stream.frame().await;
+    assert_eq!(project_of(&frame.data), theirs);
+    assert_eq!(number(&frame.data, "position"), number(&newest, "position"));
 }
 
 /// A project's life that leaves paths, content, issuers and subjects in its record: an approved

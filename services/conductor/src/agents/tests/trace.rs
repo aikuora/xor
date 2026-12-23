@@ -114,3 +114,31 @@ async fn sessions_and_traces_are_only_for_the_operator_who_made_the_project_in_p
     call.query = "?limit=101";
     assert_eq!(agents.operate(call, Some(&operator)).await.status, 400);
 }
+
+#[tokio::test]
+async fn another_operators_sessions_and_traces_of_a_real_session_are_not_found_in_postgres() {
+    let agents = agents_platform().await;
+    let session = agents.session().await;
+    let project = agents.project().to_owned();
+    let rival = "rival-operator-credential";
+    sqlx::query(
+        "INSERT INTO operator_credential (secret_hash) VALUES (sha256(convert_to($1, 'UTF8')))",
+    )
+    .bind(rival)
+    .execute(&agents.platformed.database.admin)
+    .await
+    .unwrap();
+    let listed = agents
+        .operate(Call::new("GET", SESSIONS, &[&project]), Some(rival))
+        .await;
+    assert_eq!(listed.status, 404);
+    let traced = agents
+        .operate(Call::new("GET", TRACE, &[&project, &session]), Some(rival))
+        .await;
+    assert_eq!(traced.status, 404);
+    let own = agents.platformed.operator.clone();
+    let listed = agents
+        .operate(Call::new("GET", SESSIONS, &[&project]), Some(&own))
+        .await;
+    assert_eq!(listed.json()["sessions"][0]["id"], session.as_str());
+}
