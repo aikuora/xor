@@ -130,7 +130,7 @@ pub struct Data {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = "uuid")]
     pub session: Option<String>,
-    /// The model step of the session's turn, as `t<turn>/a<attempt>/<step>`.
+    /// The model call's step of the session's turn, as `t<turn>/a<answer>/<attempt>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_step: Option<String>,
     /// The project's version.

@@ -122,7 +122,7 @@ struct OperationDocument;
 #[openapi(
     info(
         title = "Events",
-        version = "0.2.0",
+        version = "0.3.0",
         description = "What happened in the engine, for the operator that runs it: every entry of each project's action record, once it commits, as a CloudEvents 1.0 event in structured JSON, with the entry's number in its project (`seq`) and its place in the whole engine (`position`), each a string of decimal digits. An event's `data` names only ids, kinds, outcomes, declared names, numbers and usage, never content or personal data, and holds no field its schema does not name. The operator reads the events of every project it runs by position, and one project's by `seq`, page by page or streamed as server-sent events after `Last-Event-ID`, with at most 8 streams open on a replica. Events are kept 30 days unless the operator configured otherwise; a cursor below the highest one retention deleted is answered `410` with the oldest kept, one at or above it is answered even when nothing is kept after it, and no cursor starts at the oldest event kept."
     ),
     modifiers(&OPERATOR)
