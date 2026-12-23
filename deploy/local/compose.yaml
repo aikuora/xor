@@ -106,6 +106,10 @@ services:
       # How long egress reads a model's answer, the same in both: 600 seconds when unset; the
       # engine's end-to-end test shortens it to see a lost call asked again.
       XOR_CONDUCTOR_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
+      # The governance clients the installer registers, as their JSON list, taken from the shell
+      # that starts the run when it sets them; when it does not, conductor has none, so a project
+      # admin cannot sign in.
+      XOR_CONDUCTOR_GOVERNANCE_CLIENTS:
 
   egress:
     environment:

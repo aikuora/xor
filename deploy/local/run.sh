@@ -43,7 +43,10 @@
 # refused. A project trusts this Dex with
 #   xor projects create <name> --oidc <issuer> --client-id xor-console
 # and the client secret at its prompt; the invitation it prints is the token a governance client
-# signs the project admin in with. The engine serves no page. A project's runs load the component
+# signs the project admin in with. conductor registers a governance client only when the run starts
+# with one, as in
+#   XOR_CONDUCTOR_GOVERNANCE_CLIENTS='[{"id":"cli","redirect_uris":["http://127.0.0.1/callback"]}]' moon run local:up
+# whose loopback address matches any port. The engine serves no page. A project's runs load the component
 # its deploy's build kept. XOR_MODEL_CALL_TIME, when set, is how long egress reads a model's
 # answer, as the engine's end-to-end test shortens it. Every model call reaches the test model provider, which accepts any key;
 # with XOR_EGRESS_MODEL_PROVIDERS set to nothing, each kind's official address instead, with the

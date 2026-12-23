@@ -1,8 +1,8 @@
 # The end-to-end tests' external system over the platform's compose.yaml: the notes API, which
 # egress reaches as the `notes` connector. Its one key comes from `deploy/local/run.sh`, which makes
-# one per Compose project; a project admin enters it in console, and vault's configuration never
-# holds it. And the governance clients a test's stack installs conductor with, none unless it
-# names them. Compose reads every path from the first file's folder, the repository's root.
+# one per Compose project; a project admin enters it through a governance client, and vault's
+# configuration never holds it. Compose reads every path from the first file's folder, the
+# repository's root.
 
 services:
   notes:
@@ -20,7 +20,3 @@ services:
     environment:
       XOR_EGRESS_CONNECTORS: '{"notes": "http://notes:8080"}'
     depends_on: [notes]
-
-  conductor:
-    environment:
-      XOR_CONDUCTOR_GOVERNANCE_CLIENTS: ${XOR_CONDUCTOR_GOVERNANCE_CLIENTS:-}
