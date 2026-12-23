@@ -6,6 +6,7 @@ pub mod clients;
 mod codes;
 pub mod egress;
 mod end_users;
+pub mod engine;
 pub mod governed;
 mod governed_bodies;
 pub mod http;

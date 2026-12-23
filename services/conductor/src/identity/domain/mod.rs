@@ -1,12 +1,13 @@
 //! Identity's rules, without I/O: what a browser's cookie holds, what a sign-in is for, how long a
 //! sign-in and a session last, how many refused sign-ins a person may leave in the record, when
 //! an admin act may be performed and what it is about, what the token exchange trades and issues,
-//! the governance clients the installer registered, and what a client's sign-in carries and
-//! trades.
+//! the governance clients the installer registered, what a client's sign-in carries and trades,
+//! and which projects the team issuer's role claim names.
 
 mod acts;
 mod clients;
 mod codes;
+mod team;
 mod tokens;
 
 pub use acts::{Act, ActKind, ActRefusal, ActState, Target};
@@ -14,6 +15,7 @@ pub use clients::{Client, Clients, Redirect, Requested};
 pub use codes::{
     CODE_SECONDS, challenge_of, code_grant, governance_audience, is_challenge, is_state,
 };
+pub use team::claims_project;
 pub use tokens::{
     ACCESS_TOKEN_TYPE, AppCredentials, GRANT_TYPE, ID_TOKEN_TYPE, OAuthError, PLATFORM_TOKEN_TYPE,
     PlatformClaims, ProviderClaims, Standing, TokenLifetime, after_sign_out, audience, expiry,

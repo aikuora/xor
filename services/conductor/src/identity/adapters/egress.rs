@@ -1,6 +1,7 @@
 //! `egress`'s outbound requests API, the only way conductor reaches an OIDC provider: a provider's
-//! key set, with its authorization endpoint when one may sign in through it, and the code exchange
-//! with the project's client secret, which `egress` opens and conductor never sees, asked with the
+//! key set, with its authorization and token endpoints when one may sign in through it, and the
+//! code exchange with the project's client secret, which `egress` opens and conductor never sees,
+//! or, at the team issuer, with a client assertion signed with the engine's own key, asked with the
 //! request conductor signs for that exchange.
 
 use link::Link;
@@ -12,6 +13,7 @@ use serde_json::Value;
 use crate::requests::Requests;
 
 use super::super::ports::{Discovered, EgressError, Exchange, Providers, Tokens};
+use super::engine::EngineKey;
 
 const PROVIDER: &str = "/v1/oidc/provider";
 const TOKEN: &str = "/v1/oidc/token";
@@ -25,12 +27,18 @@ const REFUSED: u16 = 422;
 pub struct EgressApi {
     client: Link,
     requests: Requests,
+    engine: EngineKey,
 }
 
 impl EgressApi {
-    /// `egress` through `client`, each code exchange asked with a request signed by `requests`.
-    pub fn new(client: Link, requests: Requests) -> Self {
-        Self { client, requests }
+    /// `egress` through `client`, each code exchange asked with a request signed by `requests`, and
+    /// at the team issuer with a client assertion `engine` signs.
+    pub fn new(client: Link, requests: Requests, engine: EngineKey) -> Self {
+        Self {
+            client,
+            requests,
+            engine,
+        }
     }
 }
 
@@ -73,6 +81,7 @@ impl Providers for EgressApi {
         let provider: OidcProvider = answer.json().map_err(|_| EgressError::Unavailable)?;
         Ok(Discovered {
             authorization_endpoint: provider.authorization_endpoint,
+            token_endpoint: provider.token_endpoint,
             key_set: provider.key_set,
         })
     }
@@ -85,6 +94,14 @@ impl Providers for EgressApi {
             .requests
             .sign(exchange.project, purpose)
             .map_err(|_| EgressError::Unavailable)?;
+        let client_assertion = exchange
+            .assertion_audience
+            .map(|audience| {
+                let now = protocol::unix_now();
+                self.engine.assertion(exchange.client_id, audience, now)
+            })
+            .transpose()
+            .map_err(|_| EgressError::Unavailable)?;
         let asked = OidcTokenRequest {
             project_id: exchange.project.to_string(),
             issuer: exchange.issuer.to_owned(),
@@ -93,6 +110,7 @@ impl Providers for EgressApi {
             verifier: exchange.verifier.to_owned(),
             redirect_uri: exchange.redirect_uri.to_owned(),
             request,
+            client_assertion,
         };
         let answer = self
             .client

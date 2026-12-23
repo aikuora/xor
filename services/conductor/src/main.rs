@@ -132,7 +132,7 @@ fn units(
             Link::internal(&config.vault_url, &authority)?,
             &config.vault_key,
         ),
-        egress: identity::EgressApi::new(egress.clone(), requests.clone()),
+        egress: identity::EgressApi::new(egress.clone(), requests.clone(), config.engine.clone()),
         models: agents::EgressModels::new(egress, config.model_calls, requests.clone()),
     })
 }
@@ -152,6 +152,8 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let configured = platform::Configured {
         console: config.console,
         issuers: config.issuers,
+        team: config.team,
+        engine: config.engine,
         signing: config.signing,
         governing: config.governing,
         requests,

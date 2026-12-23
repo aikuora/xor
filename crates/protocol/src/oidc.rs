@@ -1,7 +1,8 @@
 //! The wire types of the outbound requests contract's OIDC routes: what `conductor` asks `egress`
 //! about one of a project's trusted providers, and the code exchange it asks `egress` to make with
-//! the project's client secret, which only `egress` opens. The provider's key set and token
-//! response travel as the JSON objects the provider answered.
+//! the project's client secret, which only `egress` opens, or with a client assertion `conductor`
+//! signed. The provider's key set and token response travel as the JSON objects the provider
+//! answered.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -18,6 +19,8 @@ pub const REDIRECT_URI_MAX_CHARS: usize = 2048;
 /// The shortest and the longest PKCE code verifier, as RFC 7636 bounds it.
 pub const VERIFIER_MIN_CHARS: usize = 43;
 pub const VERIFIER_MAX_CHARS: usize = 128;
+/// The longest client assertion `conductor` may send.
+pub const CLIENT_ASSERTION_MAX_CHARS: usize = 4096;
 
 /// The issuer every example names.
 const ISSUER: &str = "https://accounts.acme.example";
@@ -41,12 +44,14 @@ pub struct OidcProviderRequest {
 }
 
 /// A trusted provider as `conductor` needs it: the key set to verify its ID tokens against, and,
-/// for a provider a project admin may sign in through, where to send their browser.
+/// for a provider a project admin may sign in through, where to send their browser and the token
+/// endpoint a client assertion names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(
     json!({
         "authorization_endpoint": "https://accounts.acme.example/authorize",
+        "token_endpoint": "https://accounts.acme.example/token",
         "key_set": {"keys": [{
             "kty": "RSA",
             "kid": "2026-12-key",
@@ -64,14 +69,20 @@ pub struct OidcProvider {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = "uri")]
     pub authorization_endpoint: Option<String>,
+    /// The provider's token endpoint, as its discovery document names it, at its issuer's origin,
+    /// which a client assertion names as its audience; absent when the authorization endpoint is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(format = "uri")]
+    pub token_endpoint: Option<String>,
     /// The provider's JSON Web Key Set, as it published it.
     #[schema(value_type = Object)]
     pub key_set: Map<String, Value>,
 }
 
 /// A code exchange `conductor` asks for: the project whose client secret `egress` opens from
-/// `vault`, the provider, the client id, what the sign-in's callback brought, and the request
-/// `conductor` signed for it.
+/// `vault`, the provider, the client id, what the sign-in's callback brought, the request
+/// `conductor` signed for it, and, at a provider that takes one, the client assertion `conductor`
+/// signed in place of the client secret.
 // It never derives `Debug`, so its code and verifier cannot be printed.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +112,12 @@ pub struct OidcTokenRequest {
     /// The request `conductor` signed for this exchange, whose claims name its project and issuer.
     #[schema(schema_with = crate::signed_request)]
     pub request: String,
+    /// A client assertion (RFC 7523) `conductor` signed with the engine's own key for the
+    /// provider's token endpoint, sent as `private_key_jwt` in place of a client secret, so
+    /// `egress` asks `vault` nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 1, max_length = 4096)]
+    pub client_assertion: Option<String>,
 }
 
 /// The provider's token response, as it answered it.

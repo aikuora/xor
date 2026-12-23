@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Outbound requests",
-    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress. Each code exchange and model call carries the request conductor signed for it, which egress checks before anything else, refusing one whose project, provider, model or issuer differs from the body's.",
+    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization and token endpoints when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress, or with a client assertion conductor signed in its place, for which egress asks vault nothing; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress. Each code exchange and model call carries the request conductor signed for it, which egress checks before anything else, refusing one whose project, provider, model or issuer differs from the body's.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.1"
+    "version": "0.6.0"
   },
   "paths": {
     "/v1/models/calls": {
@@ -115,7 +115,7 @@
     },
     "/v1/oidc/provider": {
       "post": {
-        "summary": "A trusted provider's key set, and its authorization endpoint when a project admin may sign in\nthrough it, read at its configured base URL, or its key set at its configured origin.",
+        "summary": "A trusted provider's key set, and its authorization and token endpoints when a project admin\nmay sign in through it, read at its configured base URL, or its key set at its configured\norigin.",
         "operationId": "readProvider",
         "requestBody": {
           "content": {
@@ -129,7 +129,7 @@
         },
         "responses": {
           "200": {
-            "description": "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.",
+            "description": "The provider's key set, and its authorization and token endpoints for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -208,7 +208,7 @@
     },
     "/v1/oidc/token": {
       "post": {
-        "summary": "Exchanges an authorization code at the provider's token endpoint, with the project's client\nsecret from `vault`, and answers the provider's token response.",
+        "summary": "Exchanges an authorization code at the provider's token endpoint, with the client assertion\n`conductor` signed when it gives one, or else with the project's client secret from `vault`, and\nanswers the provider's token response.",
         "operationId": "exchangeCode",
         "requestBody": {
           "content": {
@@ -222,7 +222,7 @@
         },
         "responses": {
           "200": {
-            "description": "The provider's token response.",
+            "description": "The provider's token response. With a client assertion, the grant carries `client_id`, `client_assertion_type` and the assertion, no client secret and no `Authorization`, and nothing is asked of vault.",
             "content": {
               "application/json": {
                 "schema": {
@@ -848,7 +848,7 @@
       },
       "OidcProvider": {
         "type": "object",
-        "description": "A trusted provider as `conductor` needs it: the key set to verify its ID tokens against, and,\nfor a provider a project admin may sign in through, where to send their browser.",
+        "description": "A trusted provider as `conductor` needs it: the key set to verify its ID tokens against, and,\nfor a provider a project admin may sign in through, where to send their browser and the token\nendpoint a client assertion names.",
         "required": [
           "key_set"
         ],
@@ -864,6 +864,14 @@
           "key_set": {
             "type": "object",
             "description": "The provider's JSON Web Key Set, as it published it."
+          },
+          "token_endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "The provider's token endpoint, as its discovery document names it, at its issuer's origin,\nwhich a client assertion names as its audience; absent when the authorization endpoint is."
           }
         },
         "additionalProperties": false,
@@ -881,7 +889,8 @@
                   "use": "sig"
                 }
               ]
-            }
+            },
+            "token_endpoint": "https://accounts.acme.example/token"
           },
           {
             "key_set": {
@@ -955,7 +964,7 @@
       },
       "OidcTokenRequest": {
         "type": "object",
-        "description": "A code exchange `conductor` asks for: the project whose client secret `egress` opens from\n`vault`, the provider, the client id, what the sign-in's callback brought, and the request\n`conductor` signed for it.",
+        "description": "A code exchange `conductor` asks for: the project whose client secret `egress` opens from\n`vault`, the provider, the client id, what the sign-in's callback brought, the request\n`conductor` signed for it, and, at a provider that takes one, the client assertion `conductor`\nsigned in place of the client secret.",
         "required": [
           "project_id",
           "issuer",
@@ -966,6 +975,15 @@
           "request"
         ],
         "properties": {
+          "client_assertion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A client assertion (RFC 7523) `conductor` signed with the engine's own key for the\nprovider's token endpoint, sent as `private_key_jwt` in place of a client secret, so\n`egress` asks `vault` nothing.",
+            "maxLength": 4096,
+            "minLength": 1
+          },
           "client_id": {
             "type": "string",
             "maxLength": 255,

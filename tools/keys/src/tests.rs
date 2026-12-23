@@ -17,7 +17,16 @@ fn a_set_is_written_once_and_kept_after() {
         .iter()
         .flat_map(|server| [format!("{server}.pem"), format!("{server}.key")])
         .collect();
-    names.extend([AUTHORITY_FILE, REQUEST_KEYS_FILE, REQUEST_PUBLIC_KEYS_FILE].map(String::from));
+    names.extend(
+        [
+            AUTHORITY_FILE,
+            REQUEST_KEYS_FILE,
+            REQUEST_PUBLIC_KEYS_FILE,
+            ENGINE_KEY_FILE,
+            ENGINE_PUBLIC_KEY_FILE,
+        ]
+        .map(String::from),
+    );
     let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
     let before: Vec<String> = names.iter().map(|name| read(name)).collect();
     for name in &names {
@@ -54,13 +63,44 @@ fn the_authority_never_writes_its_private_key() {
     let authority = fs::read_to_string(folder.join(AUTHORITY_FILE)).unwrap();
     assert!(!authority.contains("PRIVATE KEY"));
     let keys = fs::read_dir(&folder).unwrap().count();
-    assert_eq!(keys, 2 * SERVERS.len() + 3);
+    assert_eq!(keys, 2 * SERVERS.len() + 5);
     fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
-fn a_request_key_is_ed25519_in_pkcs8_v1_with_its_public_half_in_rfc_8410() {
-    let keys = request_keys().unwrap();
+fn a_set_made_before_the_engine_key_gets_only_that_key_once() {
+    let folder = scratch("engine");
+    assert!(write(&folder).unwrap());
+    let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+    let authority = read(AUTHORITY_FILE);
+    let request = read(REQUEST_KEYS_FILE);
+    fs::remove_file(folder.join(ENGINE_KEY_FILE)).unwrap();
+    fs::remove_file(folder.join(ENGINE_PUBLIC_KEY_FILE)).unwrap();
+    assert!(write(&folder).unwrap());
+    assert_eq!(
+        (read(AUTHORITY_FILE), read(REQUEST_KEYS_FILE)),
+        (authority, request)
+    );
+    let engine = read(ENGINE_KEY_FILE);
+    let private = STANDARD.decode(engine.trim()).unwrap();
+    let public = STANDARD
+        .decode(read(ENGINE_PUBLIC_KEY_FILE).trim())
+        .unwrap();
+    assert_eq!(
+        KeyPair::try_from(private.as_slice())
+            .unwrap()
+            .subject_public_key_info(),
+        public
+    );
+    assert_ne!(engine, read(REQUEST_KEYS_FILE));
+    assert!(!write(&folder).unwrap());
+    assert_eq!(read(ENGINE_KEY_FILE), engine);
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn an_ed25519_key_is_in_pkcs8_v1_with_its_public_half_in_rfc_8410() {
+    let keys = ed25519_key().unwrap();
     let private = STANDARD.decode(&keys.private).unwrap();
     assert_eq!(private.len(), PKCS8_V1.len() + ED25519_SEED_BYTES);
     assert!(private.starts_with(&PKCS8_V1));
@@ -72,7 +112,7 @@ fn a_request_key_is_ed25519_in_pkcs8_v1_with_its_public_half_in_rfc_8410() {
     assert!(public.starts_with(&spki_prefix));
     let read = KeyPair::try_from(private.as_slice()).unwrap();
     assert_eq!(read.subject_public_key_info(), public);
-    assert_ne!(request_keys().unwrap().private, keys.private);
+    assert_ne!(ed25519_key().unwrap().private, keys.private);
 }
 
 #[test]

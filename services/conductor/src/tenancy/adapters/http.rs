@@ -16,7 +16,7 @@ use crate::ids::{OperatorId, ProjectId};
 use crate::platform::Platform;
 
 use super::super::application::{
-    TenancyError, create_project, issue_deploy_credential, operator, owned,
+    ProjectAsked, TenancyError, create_project, issue_deploy_credential, operator, owned,
 };
 use super::super::domain::invitation_path;
 use super::providers;
@@ -38,32 +38,51 @@ pub struct ProviderBody {
     pub client_id: String,
 }
 
-/// A project to make: its name and the identity providers it trusts to sign its people in, each set only now.
+/// A project to make: its name, the identity providers it trusts to sign its people in, and whether
+/// the builder's team governs it, each set only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-#[schema(as = NewProject, examples(json!({
-    "name": "acme-notes",
-    "oidc": [{"issuer": "https://accounts.acme.example", "client_id": "xor-acme-notes"}]
-})))]
+#[schema(as = NewProject, examples(
+    json!({
+        "name": "acme-notes",
+        "oidc": [{"issuer": "https://accounts.acme.example", "client_id": "xor-acme-notes"}]
+    }),
+    json!({"name": "acme-team", "team": true})
+))]
 pub struct NewProjectBody {
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
-    /// The OIDC providers the project trusts, each issuer named once.
-    #[schema(min_items = 1, max_items = 8)]
+    /// The OIDC providers the project trusts, each issuer named once: at least one for a project
+    /// whose admins redeem its invitation; any for a team project, whose providers are for its end
+    /// users alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(max_items = 8)]
     pub oidc: Vec<ProviderBody>,
+    /// Whether the builder's team governs the project: its admins sign in at the engine's team
+    /// issuer alone, are the people whose role claim names the project, and no invitation is made.
+    /// Refused on an engine without a team issuer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schema(default = false)]
+    pub team: bool,
 }
 
-/// A project just made, and the path of its first project admin's invitation, a page of the
-/// project's console below the platform's address; the invitation is shown only now.
+/// A project just made, and, unless the team governs it, the path of its first project admin's
+/// invitation, a page of the project's console below the platform's address; the invitation is
+/// shown only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = Project, examples(json!({
-    "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-    "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
-})))]
+#[schema(as = Project, examples(
+    json!({
+        "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+        "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+    }),
+    json!({"id": "6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55"})
+))]
 pub struct ProjectBody {
     #[schema(format = "uuid")]
     pub id: String,
-    pub invitation: String,
+    /// Absent for a team project, which has no invitation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<String>,
 }
 
 /// A credential that lets a builder deploy one project until it expires, shown only now.
@@ -90,6 +109,7 @@ pub fn refusal(error: &TenancyError) -> Response {
         TenancyError::Unauthorized => StatusCode::UNAUTHORIZED,
         TenancyError::NotFound | TenancyError::Untrusted => StatusCode::NOT_FOUND,
         TenancyError::Invalid(_) => StatusCode::BAD_REQUEST,
+        TenancyError::NoTeamIssuer => StatusCode::UNPROCESSABLE_ENTITY,
         TenancyError::SecretStored | TenancyError::OtherTicket => StatusCode::CONFLICT,
         TenancyError::Vault(refused) => vault_status(*refused),
         TenancyError::Store(_) => return internal(),
@@ -147,7 +167,8 @@ pub async fn operating(platform: &Platform, headers: &HeaderMap) -> Result<Opera
         })
 }
 
-/// Makes a project for the operator, with the invitation of its first project admin.
+/// Makes a project for the operator, with the invitation of its first project admin unless the
+/// builder's team governs it.
 #[utoipa::path(
     post,
     path = "/v1/projects",
@@ -158,6 +179,7 @@ pub async fn operating(platform: &Platform, headers: &HeaderMap) -> Result<Opera
         (status = 201, description = "Made.", body = ProjectBody),
         (status = 400, description = "The name or an identity provider is not valid, or the provider is at `http://localhost` and this platform does not allow local issuers.", body = PlatformError),
         (status = 401, description = "No valid operator credential.", body = PlatformError),
+        (status = 422, description = "A team project, on an engine with no team issuer.", body = PlatformError),
     ),
 )]
 async fn create_handler(
@@ -171,20 +193,19 @@ async fn create_handler(
         .into_iter()
         .map(|provider| (provider.issuer, provider.client_id))
         .collect();
-    let made = create_project(
-        (&platform.tenancy, &platform.record),
-        secret,
-        &body.name,
-        &providers,
-        platform.issuers,
-    )
-    .await;
-    match made {
+    let asked = ProjectAsked {
+        name: &body.name,
+        providers: &providers,
+        team: body.team,
+    };
+    let stores = (&platform.tenancy, &platform.record);
+    match create_project(stores, secret, &asked, platform.issuers).await {
         Ok(created) => (
             StatusCode::CREATED,
             Json(ProjectBody {
                 id: created.project.to_string(),
-                invitation: invitation_path(&created.project, &created.invitation_token),
+                invitation: (created.invitation_token.as_deref())
+                    .map(|token| invitation_path(&created.project, token)),
             }),
         )
             .into_response(),

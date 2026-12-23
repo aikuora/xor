@@ -3,8 +3,8 @@
 # builds so a change recompiles only what it touches. Every unit is built in one cargo build, each
 # with `link`'s TLS: the units reach each other, PostgreSQL and OpenBao over TLS, trusting only the
 # installation's authority.
-# The local run's test model provider, `model`, and the tool that makes an installation's keys,
-# `keys`, have stages of their own that no unit's image builds.
+# The local run's test model provider, `model`, its test issuer, `issuer`, and the tool that makes
+# an installation's keys, `keys`, have stages of their own that no unit's image builds.
 # Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
 # argument XOR_CARGO_TARGET, which Compose sets per worktree: a build never reuses artifacts another
 # worktree compiled from other sources. The registry cache, which holds only downloaded crates, stays
@@ -65,9 +65,27 @@ COPY --from=model-build /out/model /usr/local/bin/model
 EXPOSE 8080 8081
 ENTRYPOINT ["model"]
 
-# The tool that makes an installation's authority, its servers' certificates and conductor's
-# request keys, for the local run only: built in a cargo build of its own, and copied into no
-# unit's image. It writes into the folder mounted at `/keys`, as the user who runs it.
+# The test issuer, which stands in for the team issuer, for the local run and the tests only: built
+# in a cargo build of its own, so it shares no features with a unit, and copied into no unit's
+# image.
+FROM source AS issuer-build
+ARG XOR_CARGO_TARGET=xor-cargo-target
+RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
+    cargo build --release --locked -p test-issuer \
+    && mkdir -p /out \
+    && cp target/release/issuer /out/
+
+# Its provider port and its control port.
+FROM runtime AS issuer
+COPY --from=issuer-build /out/issuer /usr/local/bin/issuer
+EXPOSE 8080 8081
+ENTRYPOINT ["issuer"]
+
+# The tool that makes an installation's authority, its servers' certificates, conductor's request
+# keys and the engine's own key, for the local run only: built in a cargo build of its own, and
+# copied into no unit's image. It writes into the folder mounted at `/keys`, as the user who runs
+# it.
 FROM source AS keys-build
 ARG XOR_CARGO_TARGET=xor-cargo-target
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \

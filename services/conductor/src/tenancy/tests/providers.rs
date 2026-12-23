@@ -374,14 +374,8 @@ async fn an_operator_replacing_a_stored_client_secret_is_refused_in_postgres() {
     assert_eq!(operator.row(ISSUER).await, (None, true));
 }
 
-/// After a project is made, the operation API offers no route that changes its trusted providers or
-/// its first project admin's invitation, only ones that read its sessions and its usage beside
-/// those that make it, its deploy credentials and its providers' secrets, and `conductor`'s
-/// database role may change only a provider's ticket and stored mark: never its issuer or client
-/// id, nor delete it.
-#[tokio::test]
-async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postgres() {
-    let operator = operator().await;
+/// Every route of the operation API, as `method path`, in order.
+fn operation_routes() -> Vec<String> {
     let contract: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../contracts/external/operation.openapi.json"
@@ -400,9 +394,22 @@ async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postg
         })
         .collect();
     routes.sort();
+    routes
+}
+
+/// After a project is made, the operation API offers no route that changes its trusted providers,
+/// its first project admin's invitation or where its admins come from, only ones that read its
+/// sessions and its usage and the engine's own public key beside those that make it, its deploy
+/// credentials and its providers' secrets, and `conductor`'s database role may change only a
+/// provider's ticket and stored mark: never its issuer or client id, nor delete it, nor move a
+/// project under the team or out of it, nor a claimed admin's row to another person.
+#[tokio::test]
+async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postgres() {
+    let operator = operator().await;
     assert_eq!(
-        routes,
+        operation_routes(),
         [
+            "get /v1/engine/key",
             "get /v1/projects/{project_id}/sessions",
             "get /v1/projects/{project_id}/sessions/{session_id}/trace",
             "get /v1/projects/{project_id}/usage",
@@ -425,6 +432,11 @@ async fn an_operator_changing_a_projects_providers_or_admins_is_refused_in_postg
         "DELETE FROM project_admin",
         "UPDATE person SET subject = 'someone-else'",
         "DELETE FROM person",
+        // The source of a project's admins is fixed when it is made.
+        "UPDATE project SET team = true",
+        "UPDATE project SET team = false",
+        "UPDATE claimed_admin SET person_id = person_id",
+        "UPDATE claimed_admin SET project_id = project_id",
     ] {
         // As `conductor` acts on a project: in a transaction scoped to it.
         let mut scoped = operator.database.app.begin().await.unwrap();

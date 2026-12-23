@@ -147,19 +147,19 @@ pub struct TokenKeyBody {
     pub kid: String,
 }
 
-fn okp() -> utoipa::openapi::schema::Object {
+pub(super) fn okp() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["OKP"])
 }
 
-fn ed25519() -> utoipa::openapi::schema::Object {
+pub(super) fn ed25519() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["Ed25519"])
 }
 
-fn eddsa() -> utoipa::openapi::schema::Object {
+pub(super) fn eddsa() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["EdDSA"])
 }
 
-fn signature() -> utoipa::openapi::schema::Object {
+pub(super) fn signature() -> utoipa::openapi::schema::Object {
     protocol::one_of(&["sig"])
 }
 

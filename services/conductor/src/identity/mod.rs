@@ -5,10 +5,12 @@
 //! end with and the governance tokens those trade for, which hold no provider token; the admin
 //! acts asked through either, each performed only after a sign-in made for it; and the token
 //! exchange, which trades an end user's ID token for a platform token every end user's route
-//! checks. `egress` reaches the providers, `openidconnect` builds each sign-in's request and
-//! verifies its ID token, `jsonwebtoken` checks an end user's ID token and signs and checks
-//! platform and governance tokens, and tenancy says who is a project admin and which apps a
-//! project lists. Its public interface is what this file re-exports.
+//! checks. A team project's admins sign in at the team issuer, with a client assertion signed with
+//! the engine's own key, whose public half the operation API answers, and its role claim says who
+//! they are. `egress` reaches the providers, `openidconnect` builds each sign-in's request and
+//! verifies its ID token, `jsonwebtoken` checks an end user's ID token, signs and checks platform
+//! and governance tokens and signs client assertions, and tenancy says who is a project admin and
+//! which apps a project lists. Its public interface is what this file re-exports.
 
 mod adapters;
 mod application;
@@ -21,6 +23,7 @@ pub use adapters::answers::{Governor, governed};
 pub use adapters::bearer::{Acting, Bearer, token_counts};
 pub use adapters::clients::read_clients;
 pub use adapters::egress::EgressApi;
+pub use adapters::engine::{EngineKey, router as operation_router};
 pub use adapters::http::{EmptyBody, router as governance_router};
 pub use adapters::jwt::TokenKeys;
 pub use adapters::postgres::PgIdentity;

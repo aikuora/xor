@@ -23,6 +23,32 @@ async fn returned(platform: &Platformed, token: impl FnOnce(Value) -> String) ->
         .await
 }
 
+/// `key`'s signature of `claims`, one of its bits flipped.
+pub fn badly_signed(key: &Key, claims: &Value) -> String {
+    let token = key.sign(claims);
+    let (signed, signature) = token.rsplit_once('.').unwrap();
+    let mut bytes = URL_SAFE_NO_PAD.decode(signature).unwrap();
+    bytes[0] ^= 1;
+    format!("{signed}.{}", URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// `claims` under `alg=none`, unsigned.
+pub fn unsigned(claims: &Value) -> String {
+    let header = json!({"alg": "none", "typ": "JWT"});
+    format!("{}.{}.", encoded(&header), encoded(claims))
+}
+
+/// `claims` signed HS256 with `key`'s public half, which anyone has, as the shared secret.
+pub fn signed_with_public_key(key: &Key, claims: &Value) -> String {
+    let header = json!({"alg": "HS256", "typ": "JWT", "kid": key.kid});
+    let signed = format!("{}.{}", encoded(&header), encoded(claims));
+    let secret = CoreHmacKey::new(key.public.to_string().into_bytes());
+    let signature = secret
+        .sign(&CoreJwsSigningAlgorithm::HmacSha256, signed.as_bytes())
+        .unwrap();
+    format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
 /// That `answer` refused the sign-in for the provider's token, and nothing came of it.
 async fn refused(platform: &Platformed, answer: &Answer) {
     assert_eq!(answer.status, 303);
@@ -58,41 +84,22 @@ async fn a_correctly_signed_token_redeems_the_invitation_in_postgres() {
 #[tokio::test]
 async fn a_token_with_a_bad_signature_is_refused_in_postgres() {
     let platform = platformed().await;
-    let answer = returned(&platform, |claims| {
-        let token = platform.key.sign(&claims);
-        let (signed, signature) = token.rsplit_once('.').unwrap();
-        let mut bytes = URL_SAFE_NO_PAD.decode(signature).unwrap();
-        bytes[0] ^= 1;
-        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(bytes))
-    })
-    .await;
+    let answer = returned(&platform, |claims| badly_signed(&platform.key, &claims)).await;
     refused(&platform, &answer).await;
 }
 
 #[tokio::test]
 async fn a_token_with_alg_none_is_refused_in_postgres() {
     let platform = platformed().await;
-    let answer = returned(&platform, |claims| {
-        let header = json!({"alg": "none", "typ": "JWT"});
-        format!("{}.{}.", encoded(&header), encoded(&claims))
-    })
-    .await;
+    let answer = returned(&platform, |claims| unsigned(&claims)).await;
     refused(&platform, &answer).await;
 }
 
 #[tokio::test]
 async fn a_token_signed_hs256_with_the_public_key_is_refused_in_postgres() {
     let platform = platformed().await;
-    let public = platform.key.public.clone();
     let answer = returned(&platform, |claims| {
-        let header = json!({"alg": "HS256", "typ": "JWT", "kid": platform.key.kid});
-        let signed = format!("{}.{}", encoded(&header), encoded(&claims));
-        // The public key, which anyone has, as the shared secret.
-        let secret = CoreHmacKey::new(public.to_string().into_bytes());
-        let signature = secret
-            .sign(&CoreJwsSigningAlgorithm::HmacSha256, signed.as_bytes())
-            .unwrap();
-        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+        signed_with_public_key(&platform.key, &claims)
     })
     .await;
     refused(&platform, &answer).await;

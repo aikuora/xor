@@ -23,8 +23,9 @@ moon run repo:check
 ```
 
 Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
-service, Dex as the test OIDC provider, the end-to-end test's notes API, the test model provider and
-the notes example's web app, isolated per worktree), print its host ports, and remove it:
+service, Dex as the test OIDC provider, the test issuer as the team issuer, the end-to-end test's
+notes API, the test model provider and the notes example's web app, isolated per worktree), print
+its host ports, and remove it:
 
 ```sh
 moon run local:up
@@ -40,11 +41,13 @@ passwords:
 `visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in, and the
 notes API key to enter in `console`, which the notes API accepts and `vault`'s configuration never
 holds; a model provider's key to enter in `console`, which the test model provider accepts, as
-it accepts any; and the notes web app's address and its client id at Dex, to add in `console`. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
-kept in `target/local/<Compose project>/`, never committed; the platform's, Dex's and the notes web
-app's host ports are kept there too, since Dex's configuration names them, and every other host port
-is left to Docker. So are the installation's authority, each server's certificate and key, made for
-its name alone, and `conductor`'s request keys, which `tools/keys` makes in `keys/` there; the units
+it accepts any; the notes web app's address and its client id at Dex, to add in `console`; and
+the team issuer's address, its control port's and the engine's client id there, `xor`. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+kept in `target/local/<Compose project>/`, never committed; the platform's, Dex's, the notes web
+app's and the test issuer's host ports are kept there too, since Dex's configuration and the team
+issuer's setting name them, and every other host port is left to Docker. So are the installation's
+authority, each server's certificate and key, made for its name alone, `conductor`'s request keys
+and the engine's own key, which `tools/keys` makes in `keys/` there; the units
 reach each other, PostgreSQL and OpenBao only over TLS 1.3, each trusting only that authority, and
 each is only on the Compose networks of the peers it reaches, which are internal, and only `egress`
 is on the network of the test external systems. Docker publishes no port from an internal network,
@@ -94,6 +97,12 @@ enter the provider's real key in `console`:
 ```sh
 XOR_EGRESS_MODEL_PROVIDERS= moon run local:up
 ```
+
+The local run's engine has a team issuer, the test issuer
+([`tools/issuer`](tools/issuer/README.md)), so a project made with `team: true` is governed by the
+builder's team: it gets no invitation, and its admins sign in there, with no password, as the
+person a sign-in's `login_hint` names, once a test has set them, with the projects they govern, on
+the control port `moon run local:ports` prints as `team-issuer-control`.
 
 Format the Rust and TypeScript code:
 

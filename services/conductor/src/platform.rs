@@ -1,7 +1,8 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
-//! run's end moves, the open streams of sessions and of the event feed, and what the operator configured for `console`, for the issuers a project may
-//! trust, for platform tokens, for governance clients and their tokens, for signed requests and
-//! for approvals, shared by every request handler.
+//! run's end moves, the open streams of sessions and of the event feed, and what the operator
+//! configured for `console`, for the issuers a project may trust and the team issuer, for platform
+//! tokens, for governance clients and their tokens, for the engine's own key, for signed requests
+//! and for approvals, shared by every request handler.
 
 use std::sync::Arc;
 
@@ -13,12 +14,12 @@ use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::events::{Feeds, PgEvents};
 use crate::governance::{ApprovalLifetime, PgGovernance};
-use crate::identity::{Console, EgressApi, Governing, PgIdentity, Signing};
+use crate::identity::{Console, EgressApi, EngineKey, Governing, PgIdentity, Signing};
 use crate::metering::PgMetering;
 use crate::record::{PgRecord, Turns};
 use crate::requests::Requests;
 use crate::runs::{PgRuns, Sessions};
-use crate::tenancy::{Issuers, PgTenancy};
+use crate::tenancy::{Issuers, PgTenancy, Provider};
 use crate::trees::PgTrees;
 use crate::vault::VaultApi;
 
@@ -58,6 +59,8 @@ pub struct Platform {
     /// The governance clients the installer registered, and how long each governance token lasts;
     /// the platform tokens' keys sign them.
     pub governing: Governing,
+    /// The engine's own key, which signs its client assertions at the team issuer.
+    pub engine: EngineKey,
     /// The keys signed requests are signed and checked with.
     pub requests: Requests,
     /// How long an approval waits for its answer.
@@ -73,12 +76,15 @@ pub struct Units {
     pub models: EgressModels,
 }
 
-/// What the operator configured: where `console` is served, the issuers a project may trust, how
-/// platform tokens and signed requests are signed, the governance clients and how long their
-/// tokens last, how long an approval waits, and the keys of the internal APIs' callers.
+/// What the operator configured: where `console` is served, the issuers a project may trust and
+/// the team issuer, how platform tokens and signed requests are signed, the governance clients and
+/// how long their tokens last, the engine's own key, how long an approval waits, and the keys of
+/// the internal APIs' callers.
 pub struct Configured {
     pub console: Console,
     pub issuers: Issuers,
+    pub team: Option<Provider>,
+    pub engine: EngineKey,
     pub signing: Signing,
     pub governing: Governing,
     pub requests: Requests,
@@ -93,7 +99,7 @@ impl Platform {
             trees: PgTrees,
             runs: PgRuns::new(pool.clone()),
             record: PgRecord::new(pool.clone()),
-            tenancy: PgTenancy::new(pool.clone()),
+            tenancy: PgTenancy::new(pool.clone()).with_team(configured.team),
             deploys: PgDeploys::new(pool.clone()),
             identity: PgIdentity::new(pool.clone()),
             credentials: PgCredentials::new(pool.clone()),
@@ -111,6 +117,7 @@ impl Platform {
             issuers: configured.issuers,
             signing: configured.signing,
             governing: configured.governing,
+            engine: configured.engine,
             requests: configured.requests,
             approvals: configured.approvals,
             callers: configured.callers,
@@ -134,11 +141,12 @@ pub mod testing {
     use crate::governance::ApprovalLifetime;
     use crate::identity::testing::key_line;
     use crate::identity::{
-        Address, Console, EgressApi, Governing, Lifetime, Signing, TokenKeys, read_clients,
+        Address, Console, EgressApi, EngineKey, Governing, Lifetime, Signing, TokenKeys,
+        read_clients,
     };
     use crate::record::ModelCallTime;
     use crate::requests::Requests;
-    use crate::tenancy::Issuers;
+    use crate::tenancy::{Issuers, Provider};
     use crate::vault::VaultApi;
 
     use super::{Configured, Platform, Units};
@@ -156,6 +164,9 @@ pub mod testing {
     const NOWHERE: &str = "http://127.0.0.1:1";
     /// The key of conductor's pair with `egress` in tests, which a fake `egress` checks.
     pub const OUTBOUND_KEY: &str = "conductor-outbound-key";
+    /// The team issuer in tests, and the engine's client id there.
+    pub const TEAM_ISSUER: &str = "https://team.acme.example";
+    pub const TEAM_CLIENT: &str = "xor";
 
     pub fn console(lifetime: Lifetime) -> Console {
         Console {
@@ -182,10 +193,38 @@ pub mod testing {
         (vault, egress): (Option<VaultApi>, Option<&str>),
         requests: Requests,
     ) -> Platform {
+        with_engine(pool, (vault, egress), requests, (None, engine()))
+    }
+
+    /// The engine's own key, made for one test.
+    pub fn engine() -> EngineKey {
+        EngineKey::read(&protocol::testing::key_line().unwrap()).unwrap()
+    }
+
+    /// The tests' team issuer, with the engine's client id there.
+    pub fn team() -> Provider {
+        Provider {
+            issuer: TEAM_ISSUER.to_owned(),
+            client_id: TEAM_CLIENT.to_owned(),
+        }
+    }
+
+    /// conductor as `with_requests` makes it, on an engine whose team issuer is `team`, or none,
+    /// with `engine` as its own key.
+    pub fn with_engine(
+        pool: &PgPool,
+        (vault, egress): (Option<VaultApi>, Option<&str>),
+        requests: Requests,
+        (team, engine): (Option<Provider>, EngineKey),
+    ) -> Platform {
         let egress = egress.unwrap_or(NOWHERE);
         let units = Units {
             vault: vault.unwrap_or_else(|| VaultApi::new(local(NOWHERE), "unused-key")),
-            egress: EgressApi::new(local(egress).with_key(OUTBOUND_KEY), requests.clone()),
+            egress: EgressApi::new(
+                local(egress).with_key(OUTBOUND_KEY),
+                requests.clone(),
+                engine.clone(),
+            ),
             models: EgressModels::new(
                 local(egress).with_key(OUTBOUND_KEY),
                 ModelCallTime::default(),
@@ -195,6 +234,8 @@ pub mod testing {
         let configured = Configured {
             console: console(Lifetime::default()),
             issuers: Issuers::Https,
+            team,
+            engine,
             signing: signing(),
             governing: governing(),
             requests,

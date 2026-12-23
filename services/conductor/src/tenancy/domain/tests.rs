@@ -24,6 +24,30 @@ fn a_named_project_trusting_https_issuers_is_accepted() {
 }
 
 #[test]
+fn a_team_project_may_trust_no_provider_and_an_invitation_one_must_trust_one() {
+    let team = NewProject::parse_team("acme", &[], Issuers::Https).unwrap();
+    assert!(team.team && team.providers.is_empty());
+    assert!(NewProject::parse("acme", &[], Issuers::Https).is_err());
+    let trusted = providers(&["https://accounts.example"]);
+    assert!(
+        !NewProject::parse("acme", &trusted, Issuers::Https)
+            .unwrap()
+            .team
+    );
+    assert!(
+        NewProject::parse_team("acme", &trusted, Issuers::Https)
+            .unwrap()
+            .team
+    );
+    let many: Vec<String> = (0..=ISSUERS_MAX)
+        .map(|at| format!("https://accounts{at}.example"))
+        .collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert!(NewProject::parse_team("acme", &providers(&many), Issuers::Https).is_err());
+    assert!(NewProject::parse_team("", &[], Issuers::Https).is_err());
+}
+
+#[test]
 fn a_bad_name_is_refused() {
     let trusted = providers(&["https://accounts.example"]);
     for name in ["", "   ", "a\u{7}b", &"x".repeat(NAME_MAX_CHARS + 1)] {

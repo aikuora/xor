@@ -6,9 +6,10 @@ recorded the call, and strikes the credential from
 what it answers, in every form an external system may echo it: raw (also in JSON that escapes `/`), base64 (also inside a Basic
 pair), percent-encoded or form-encoded, as in an error address. It serves flow 1, the governed
 write. It also reaches the OIDC providers a project trusts for `conductor`, which signs project admins
-in with them in flow 3: each provider's key set, with its authorization endpoint when a project
-admin may sign in through it, and the exchange of an authorization code with the project's client
-secret, which never leaves `egress`. And it sends an
+in with them in flow 3: each provider's key set, with its authorization and token endpoints when a
+project admin may sign in through it, and the exchange of an authorization code with the project's
+client secret, which never leaves `egress`, or with the client assertion `conductor` signed in its
+place. And it sends an
 agent session's model call to its model provider through rig, only after `conductor` recorded it,
 with the key `vault` opens for that provider, and streams the answer back line by line with the key
 struck from every line.
@@ -116,7 +117,7 @@ their path under the base URL, never at the address the document gives. For an i
 with `keys`, it believes the discovery document when its `issuer` is exactly the configured issuer
 and its `jwks_uri` has the `keys` origin, whatever origins its other endpoints have, and fetches the
 key set at the `jwks_uri`'s path at that origin, never at another address. Such a provider is
-believed only for its key set: `provider` answers no authorization endpoint for it, and `exchange`
+believed only for its key set: `provider` answers no authorization or token endpoint for it, and `exchange`
 refuses it before asking `vault`, so no project admin signs in through it and no client secret
 reaches its token endpoint. It keeps a provider's endpoints and key set 5 minutes per issuer, so a
 key the provider removed is answered for at most 5 minutes; asked with a key id the kept set lacks,
@@ -128,7 +129,11 @@ read at the edge with `link`'s `Url` (http or https only, an issuer or base with
 fragment, and a key set origin with no path either), so the domain compares origins without
 parsing. The domain reads no
 clock: the time comes through the `Clock` port, a monotonic clock in `SystemClock` and a clock the
-tests move by hand. A code exchange opens the project's client secret
+tests move by hand. A code exchange that carries a client assertion posts the authorization-code
+grant with `client_id`, `client_assertion_type`
+(`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and the assertion in the form, as
+`private_key_jwt` (RFC 7523), with no secret and no `Authorization`, and asks `vault` nothing; the
+team issuer is exchanged with so. Any other code exchange opens the project's client secret
 from `vault` (`purpose: "oidc-client"`) and posts the authorization-code grant
 (`application/x-www-form-urlencoded`, with the code, the redirect URI and the PKCE verifier) to the
 token endpoint. The client authenticates with `client_secret_basic`, the HTTP Basic pair whose id
@@ -196,9 +201,11 @@ a key or with one that is no pair's, and `403` with the key of another of `egres
 to `conductor` or to `vault`; `egress` refuses to start when that file holds one of those.
 `POST /v1/calls` takes no caller key: its request is its authority.
 `POST /v1/oidc/provider` takes `{issuer, kid?}` and answers
-`200 {authorization_endpoint?, key_set}`, with `authorization_endpoint` only for a provider a
-project admin may sign in through, and only `key_set` for one configured with `keys`;
-`POST /v1/oidc/token` takes `{project_id, issuer, client_id, code, verifier, redirect_uri}` and
+`200 {authorization_endpoint?, token_endpoint?, key_set}`, with `authorization_endpoint` and
+`token_endpoint`, as the discovery document names them, only for a provider a project admin may
+sign in through, and only `key_set` for one configured with `keys`;
+`POST /v1/oidc/token` takes `{project_id, issuer, client_id, code, verifier, redirect_uri,
+client_assertion?}` and
 answers `200 {response}`, the provider's token response. An issuer `egress` is not configured for
 is `404`, a project with no client secret for the provider `409`, the provider refusing the code
 exchange `422`, and a provider that cannot be reached or believed, or, for a code exchange, one
@@ -305,7 +312,7 @@ sequenceDiagram
     O->>P: key set at its path under the base URL, or with keys at that origin
     O->>K: keep them, 5 minutes
   end
-  O-->>H: key set, with the authorization endpoint unless configured with keys, 200
+  O-->>H: key set, with the authorization and token endpoints unless configured with keys, 200
 ```
 
 ```mermaid
@@ -314,16 +321,20 @@ sequenceDiagram
   participant O as Oidc
   participant V as VaultSecrets
   participant P as ProviderLinks
-  H->>O: exchange(project, issuer, client id, code, verifier, redirect URI)
+  H->>O: exchange(project, issuer, client id, code, verifier, redirect URI, assertion?)
   O->>O: the provider's endpoints, as above
   alt believed only for its key set
     O-->>H: 502
   end
-  O->>V: the client secret, purpose oidc-client
-  alt vault has none
-    O-->>H: 409
+  alt with a client assertion
+    O->>P: authorization-code grant with the client id and the assertion, at the token path under the base URL
+  else
+    O->>V: the client secret, purpose oidc-client
+    alt vault has none
+      O-->>H: 409
+    end
+    O->>P: authorization-code grant, form-encoded, Basic or in the form, at the token path under the base URL
   end
-  O->>P: authorization-code grant, form-encoded, Basic or in the form, at the token path under the base URL
   alt the provider refuses
     O-->>H: 422
   else the response holds the secret, or cannot be read

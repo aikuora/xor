@@ -4600,6 +4600,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-issuer"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "jsonwebtoken",
+ "rcgen",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "test-model"
 version = "0.0.0"
 dependencies = [

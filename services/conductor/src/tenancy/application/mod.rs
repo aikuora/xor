@@ -6,7 +6,9 @@ mod admins;
 mod apps;
 mod providers;
 
-pub use admins::{is_project_admin, open_invitation, redeem, trusted_issuers};
+pub use admins::{
+    is_project_admin, is_team_project, keep_claim, open_invitation, redeem, trusted_issuers,
+};
 pub use apps::{add_app, app_added, apps, authenticated_app, remove_app};
 pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
@@ -24,6 +26,8 @@ pub enum TenancyError {
     NotFound,
     #[error("{0}")]
     Invalid(String),
+    #[error("this engine has no team issuer, so the team governs no project of it")]
+    NoTeamIssuer,
     #[error("the project does not trust that identity provider")]
     Untrusted,
     #[error("the provider's client secret is stored, and is never replaced")]
@@ -64,18 +68,33 @@ pub async fn owned(
     }
 }
 
+/// What an operator asks to make: the project's name, the providers it trusts, each an issuer and
+/// the platform's client id there, and whether the builder's team governs it.
+pub struct ProjectAsked<'a> {
+    pub name: &'a str,
+    pub providers: &'a [(String, String)],
+    pub team: bool,
+}
+
 /// Makes a project for the operator whose credential `secret` is, trusting each provider, an
 /// issuer `allowed` lets it trust and the platform's client id there, recorded with the operator
-/// in the project's own transaction.
+/// in the project's own transaction; a team project only on an engine with a team issuer.
 pub async fn create_project(
     (store, recorder): (&impl TenancyStore, &impl Recorder),
     secret: &str,
-    name: &str,
-    providers: &[(String, String)],
+    asked: &ProjectAsked<'_>,
     allowed: Issuers,
 ) -> Result<Created, TenancyError> {
     let operator = operator(store, secret).await?;
-    let project = NewProject::parse(name, providers, allowed).map_err(TenancyError::Invalid)?;
+    let parsed = if asked.team {
+        if store.team_issuer().is_none() {
+            return Err(TenancyError::NoTeamIssuer);
+        }
+        NewProject::parse_team(asked.name, asked.providers, allowed)
+    } else {
+        NewProject::parse(asked.name, asked.providers, allowed)
+    };
+    let project = parsed.map_err(TenancyError::Invalid)?;
     let (mut work, created) = store.create_project(&operator, &project).await?;
     let made = (Made::Project, &operator);
     recorder
@@ -119,7 +138,8 @@ pub async fn project_name(
     store.project_name(project).await
 }
 
-/// How many project admins `project` has, counting each invited one.
+/// How many project admins `project` has by its own source: each claimed one of a team project,
+/// and each invited one of any other.
 pub async fn project_admins(
     store: &impl TenancyStore,
     project: &ProjectId,

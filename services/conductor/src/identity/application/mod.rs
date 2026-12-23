@@ -6,6 +6,7 @@
 mod acts;
 mod callback;
 mod governing;
+mod signed_in;
 mod tokens;
 
 pub use acts::{PerformRefusal, Proof, ask, perform};

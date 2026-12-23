@@ -1,6 +1,7 @@
 //! Tenancy's rules, without I/O: what a project's name and its trusted identity providers may be,
-//! when a provider's client secret may be sealed, stored or used to sign in, how long a deploy
-//! credential lasts, where an invitation is redeemed, and the apps a project trusts.
+//! and whether the team governs it, when a provider's client secret may be sealed, stored or used
+//! to sign in, how long a deploy credential lasts, where an invitation is redeemed, and the apps a
+//! project trusts.
 
 mod apps;
 mod providers;
@@ -17,20 +18,41 @@ pub const NAME_MAX_CHARS: usize = 64;
 /// The most identity providers a project trusts.
 pub const ISSUERS_MAX: usize = 8;
 
-/// A project to make: its name and the identity providers it trusts, at least one.
+/// A project to make: its name, the identity providers it trusts, and whether the builder's team
+/// governs it, taking its admins from the team issuer's role claim instead of an invitation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewProject {
     pub name: String,
     pub providers: Vec<Provider>,
+    pub team: bool,
 }
 
 impl NewProject {
-    /// Checks a name of printable characters and the providers, each issuer named once and one
-    /// `allowed` lets it trust.
+    /// Checks a name of printable characters and the providers, at least one, each issuer named
+    /// once and one `allowed` lets it trust: a project whose admins redeem its invitation.
     pub fn parse(
         name: &str,
         providers: &[(String, String)],
         allowed: Issuers,
+    ) -> Result<Self, String> {
+        Self::checked(name, providers, allowed, false)
+    }
+
+    /// Checks a team project as `parse` does, but for its providers, which may be none, since they
+    /// are for its end users and its admins sign in at the team issuer.
+    pub fn parse_team(
+        name: &str,
+        providers: &[(String, String)],
+        allowed: Issuers,
+    ) -> Result<Self, String> {
+        Self::checked(name, providers, allowed, true)
+    }
+
+    fn checked(
+        name: &str,
+        providers: &[(String, String)],
+        allowed: Issuers,
+        team: bool,
     ) -> Result<Self, String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > NAME_MAX_CHARS {
@@ -39,8 +61,9 @@ impl NewProject {
         if name.chars().any(char::is_control) {
             return Err("the name holds a control character".to_owned());
         }
-        if providers.is_empty() || providers.len() > ISSUERS_MAX {
-            return Err(format!("trust 1 to {ISSUERS_MAX} identity providers"));
+        let least = usize::from(!team);
+        if providers.len() < least || providers.len() > ISSUERS_MAX {
+            return Err(format!("trust {least} to {ISSUERS_MAX} identity providers"));
         }
         let providers = providers
             .iter()
@@ -58,6 +81,7 @@ impl NewProject {
         Ok(Self {
             name: name.to_owned(),
             providers,
+            team,
         })
     }
 }

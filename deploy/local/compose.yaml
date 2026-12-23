@@ -1,13 +1,14 @@
 # The local run's own part, over the platform's compose.yaml and the end-to-end tests' overlay:
 # Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it;
-# and the test model provider, which every model call of the kinds `anthropic` and `openai` reaches
+# the test issuer as the team issuer, which signs in the builder's team for team projects; and the
+# test model provider, which every model call of the kinds `anthropic` and `openai` reaches
 # unless XOR_EGRESS_MODEL_PROVIDERS is given, empty for each kind's official address.
 # And the notes example's web app, which an end user signs in to at Dex and talks to the agent
-# through. A browser must reach the platform listener, Dex and the app at addresses fixed in Dex's
-# configuration (its issuer, the console's sign-in callback and the app's), so
-# `deploy/local/run.sh` takes those three host ports once per Compose project, keeps them in
-# XOR_SECRETS_DIR beside Dex's configuration, which it writes, and passes them here; Docker still
-# picks every other host port. Compose reads every path from the first file's folder, the
+# through. A browser must reach the platform listener, Dex, the app and the test issuer at addresses
+# fixed in Dex's configuration (its issuer, the console's sign-in callback and the app's) and in the
+# team issuer's setting, so `deploy/local/run.sh` takes those four host ports once per Compose
+# project, keeps them in XOR_SECRETS_DIR beside Dex's configuration, which it writes, and passes
+# them here; Docker still picks every other host port. Compose reads every path from the first file's folder, the
 # repository's root.
 
 services:
@@ -29,10 +30,11 @@ services:
       interval: 1s
       retries: 60
 
-  # Makes the installation's authority, each server's certificate and key, and conductor's request
-  # keys into the project's `keys` folder, once: `run.sh up` runs it as this machine's user before
-  # anything starts, and a folder that already holds an authority is left as it is. In a profile of
-  # its own, so nothing else starts it.
+  # Makes the installation's authority, each server's certificate and key, conductor's request keys
+  # and the engine's own key into the project's `keys` folder, once: `run.sh up` runs it as this
+  # machine's user before anything starts, and a folder that already holds an authority is left as
+  # it is, but for the engine's key when it has none. In a profile of its own, so nothing else
+  # starts it.
   keys:
     build:
       context: .
@@ -46,6 +48,34 @@ services:
     network_mode: none
     volumes:
       - ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys:/keys
+
+  # The test issuer, standing in for the team issuer: it signs in, with no password, the person a
+  # sign-in's `login_hint` names, as a test sets them on its control port, with a role claim naming
+  # their projects, and takes at its token endpoint only the engine's client assertions, which it
+  # checks with the engine's public key. A browser reaches its sign-in at its issuer on this
+  # machine, on the port run.sh keeps for it, and egress reaches the rest at its name on the Compose
+  # network. Its signing key is made at each start and never written; its control port is
+  # published for a test, and `moon run local:ports` prints both.
+  issuer:
+    build:
+      context: .
+      target: issuer
+      args:
+        XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
+      labels:
+        xor.local: "true"
+    environment:
+      ISSUER_URL: http://localhost:${XOR_ISSUER_PORT:-}
+      ISSUER_CLIENT_ID: xor
+      ISSUER_ENGINE_KEY_FILE: /run/secrets/engine-public-key
+    secrets: [engine-public-key]
+    ports:
+      - "127.0.0.1:${XOR_ISSUER_PORT:-}:8080"
+      - "127.0.0.1::8081"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      retries: 60
 
   # The test model provider: Anthropic's Messages API and OpenAI's Responses API, as rig reads them,
   # answering what a test scripts, or from the last message; it accepts any key. Only its control
@@ -71,6 +101,8 @@ services:
       # issuer, such as this Dex.
       XOR_CONDUCTOR_LOCAL_ISSUERS: "true"
       XOR_CONDUCTOR_PUBLIC_URL: http://localhost:${XOR_PLATFORM_PORT:-}
+      # The test issuer as the team issuer, on its kept port, with the engine's client id there.
+      XOR_CONDUCTOR_TEAM_ISSUER: '{"issuer": "http://localhost:${XOR_ISSUER_PORT:-}", "client_id": "xor"}'
       # 12 hours when unset; the end-to-end test of console shortens it to see a session expire.
       XOR_CONDUCTOR_SESSION_LIFETIME: ${XOR_CONDUCTOR_SESSION_LIFETIME:-}
       # How long egress reads a model's answer, the same in both: 600 seconds when unset; the
@@ -79,15 +111,16 @@ services:
 
   egress:
     environment:
-      # A browser reaches Dex at its issuer on this machine, egress at its name on the Compose
-      # network; Dex answers by path, so its discovery document names the issuer either way.
-      XOR_EGRESS_PROVIDERS: '{"http://localhost:${XOR_DEX_PORT:-}/dex": "http://dex:5556"}'
+      # A browser reaches Dex and the test issuer at their issuers on this machine, egress at their
+      # names on the Compose network; each answers by path, so its discovery document names its
+      # issuer either way.
+      XOR_EGRESS_PROVIDERS: '{"http://localhost:${XOR_DEX_PORT:-}/dex": "http://dex:5556", "http://localhost:${XOR_ISSUER_PORT:-}": "http://issuer:8080"}'
       # Each kind at the test model provider, over plain HTTP on the Compose network; set to
       # nothing, egress reaches each kind's official address over TLS, with the key a project
       # admin entered.
       XOR_EGRESS_MODEL_PROVIDERS: '${XOR_EGRESS_MODEL_PROVIDERS-{"anthropic": "http://model:8080", "openai": "http://model:8080/v1"}}'
       XOR_EGRESS_MODEL_CALL_TIME: ${XOR_MODEL_CALL_TIME:-}
-    depends_on: [dex, model]
+    depends_on: [dex, issuer, model]
 
   # The notes example's web app, run as its server runs anywhere, by Node from the built pages, the
   # SDK of this commit and the installed packages, read-only, with nothing else of the repository.
@@ -126,8 +159,11 @@ services:
     depends_on: [conductor, dex]
 
 # The notes app's secret at Dex, and the one the project admin was shown, which the app reads at
-# each exchange, so `run.sh app-secret` giving it a new one takes effect at once.
+# each exchange, so `run.sh app-secret` giving it a new one takes effect at once; and the engine's
+# public key, which the test issuer checks the engine's client assertions with.
 secrets:
+  engine-public-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/engine-public-key
   notes-web-client-secret:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which writes Dex's configuration}/notes-web-secret
   notes-web-app-secret:

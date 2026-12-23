@@ -105,9 +105,11 @@ services:
       XOR_CONDUCTOR_TLS_KEY_FILE: /run/secrets/conductor-tls-key
       XOR_CONDUCTOR_CA_FILE: /run/secrets/ca
       XOR_CONDUCTOR_REQUEST_KEYS_FILE: /run/secrets/request-keys
+      XOR_CONDUCTOR_ENGINE_KEY_FILE: /run/secrets/engine-key
     # Its keys to vault, which stores each OIDC client secret it passes on sealed, and to egress;
     # the keys it knows sandbox and egress by; the keys it signs platform tokens and requests with,
-    # which no other unit holds; and its internal listener's certificate.
+    # and the engine's own key, which signs its client assertions at a team issuer, none of which
+    # another unit holds; and its internal listener's certificate.
     secrets:
       - conductor-key
       - outbound-key
@@ -115,6 +117,7 @@ services:
       - record-key
       - token-keys
       - request-keys
+      - engine-key
       - ca
       - conductor-tls-cert
       - conductor-tls-key
@@ -272,6 +275,8 @@ secrets:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/request-keys
   request-public-keys:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/request-public-keys
+  engine-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/engine-key
   ca:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/ca.pem
   conductor-tls-cert:

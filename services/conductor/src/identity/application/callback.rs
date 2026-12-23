@@ -1,15 +1,17 @@
 //! The provider's callback: the sign-in the browser's cookie holds, the code exchanged through
-//! `egress`, the ID token verified, and then the invitation redeemed, the session opened or the
-//! governance client's code issued, the person refused and recorded, or the act reauthenticated.
+//! `egress`, the ID token verified, the team issuer's role claim kept in a team project, and then
+//! the invitation redeemed, the session opened or the governance client's code issued, the person
+//! refused and recorded, or the act reauthenticated.
 
 use crate::database::StoreError;
 use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId};
 
-use super::super::domain::{ActRefusal, Cookie, Purpose, REFUSAL_PERIOD_SECONDS, refusal_recorded};
+use super::super::domain::{ActRefusal, Cookie, Purpose};
 use super::super::ports::{
-    ActClaim, ActOf, Binding, Exchange, Expected, GovernanceStore, IdentityStore, NewCode, Person,
-    Providers, Refusals, RelyingParty, Session, SignIn, Tenants, Tokens, Unverified, Verified,
+    ActClaim, ActOf, Binding, GovernanceStore, IdentityStore, NewCode, Person, Providers, Refusals,
+    RelyingParty, Session, SignIn, Tenants, Tokens, Verified,
 };
+use super::signed_in::{admit, vouched};
 use super::{Console, Ports};
 
 /// What the provider sent the browser back with.
@@ -93,7 +95,8 @@ fn refused(refusal: CallbackRefusal) -> Completed {
     }
 }
 
-/// The sign-in completed for its purpose, once the provider's code trades for an ID token.
+/// The sign-in completed for its purpose, once the provider's code trades for an ID token; in a
+/// team project, once the team issuer's role claim names the project, which is kept either way.
 async fn complete<S, P, R, T, F>(
     ports: &Ports<'_, S, P, R, T, F>,
     console: &Console,
@@ -108,7 +111,7 @@ where
     F: Refusals,
 {
     let code = code.ok_or(CallbackRefusal::Provider)?;
-    let (tokens, verified) = exchanged(ports, console, project, sign_in, code).await?;
+    let (tokens, verified, team) = vouched(ports, console, (project, sign_in), code).await?;
     let person = (sign_in.issuer.as_str(), verified.subject.as_str());
     let admitted = (project, person);
     match &sign_in.purpose {
@@ -117,7 +120,9 @@ where
         }
         Purpose::Act(act) => act_code(ports, (project, sign_in), act, &verified).await,
         Purpose::Redeem(_) | Purpose::SignIn => {
-            entered(ports, admitted, &sign_in.purpose).await?;
+            if !team {
+                entered(ports, admitted, &sign_in.purpose).await?;
+            }
             land(ports, console, (admitted, sign_in), (&tokens, &verified)).await
         }
     }
@@ -136,95 +141,6 @@ async fn entered<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
         return Ok(());
     }
     admit(ports, (project, person)).await
-}
-
-/// The provider's tokens for `code`, which `egress` exchanges with the sign-in's verifier, and
-/// what its ID token vouches for.
-async fn exchanged<S, P: Providers, R: RelyingParty, T: Tenants, F>(
-    ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
-    project: &ProjectId,
-    sign_in: &SignIn,
-    code: &str,
-) -> Result<(Tokens, Verified), CallbackRefusal> {
-    let client_id = ports
-        .tenants
-        .client(project, &sign_in.issuer)
-        .await
-        .map_err(|_| CallbackRefusal::Provider)?;
-    let redirect_uri = console.address.callback();
-    let exchange = Exchange {
-        project,
-        issuer: &sign_in.issuer,
-        client_id: &client_id,
-        code,
-        verifier: &sign_in.verifier,
-        redirect_uri: &redirect_uri,
-    };
-    let tokens = ports
-        .providers
-        .exchange(&exchange)
-        .await
-        .map_err(|_| CallbackRefusal::Provider)?;
-    let verified = verify(ports, sign_in, &client_id, &tokens.id_token).await?;
-    Ok((tokens, verified))
-}
-
-/// The ID token, verified against the issuer's key set; a key id the set lacks has `egress` asked
-/// once more with it, and is refused if it is still unknown.
-async fn verify<S, P: Providers, R: RelyingParty, T, F>(
-    ports: &Ports<'_, S, P, R, T, F>,
-    sign_in: &SignIn,
-    client_id: &str,
-    id_token: &str,
-) -> Result<Verified, CallbackRefusal> {
-    let unavailable = |_| CallbackRefusal::Provider;
-    let issuer = &sign_in.issuer;
-    let known = ports
-        .providers
-        .discover(issuer, None)
-        .await
-        .map_err(unavailable)?;
-    let expected = |key_set| Expected {
-        issuer,
-        client_id,
-        nonce: &sign_in.nonce,
-        key_set,
-    };
-    match ports.relying.verify(id_token, &expected(&known.key_set)) {
-        Err(Unverified::UnknownKey(kid)) => {
-            let again = ports
-                .providers
-                .discover(issuer, Some(&kid))
-                .await
-                .map_err(unavailable)?;
-            ports
-                .relying
-                .verify(id_token, &expected(&again.key_set))
-                .map_err(|_| CallbackRefusal::Provider)
-        }
-        verified => verified.map_err(|_| CallbackRefusal::Provider),
-    }
-}
-
-/// Someone who already is a project admin; anyone else is refused, and recorded by issuer and
-/// subject until the period's refusals are spent, without becoming a person.
-async fn admit<S, P, R, T: Tenants, F: Refusals>(
-    ports: &Ports<'_, S, P, R, T, F>,
-    (project, person): (&ProjectId, (&str, &str)),
-) -> Result<(), CallbackRefusal> {
-    if ports.tenants.is_admin(project, person).await? {
-        return Ok(());
-    }
-    let recorded = ports
-        .refusals
-        .recorded(project, person, REFUSAL_PERIOD_SECONDS)
-        .await?;
-    if !refusal_recorded(recorded) {
-        return Err(CallbackRefusal::Limited);
-    }
-    ports.refusals.record(project, person).await?;
-    Err(CallbackRefusal::NotAdmin)
 }
 
 /// Names the person a project admin with `invitation`, as a person of the project, and records the

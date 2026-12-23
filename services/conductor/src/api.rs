@@ -129,8 +129,8 @@ impl Modify for Callers {
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.4.0",
-        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
+        version = "0.5.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
     ),
     modifiers(&OPERATOR)
 )]
@@ -226,6 +226,7 @@ pub fn governance() -> OpenApiRouter<Platform> {
 pub fn operation() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(OperationDocument::openapi())
         .merge(tenancy::operation_router())
+        .merge(identity::operation_router())
         .merge(agents::operation_router())
         .merge(metering::operation_router())
 }

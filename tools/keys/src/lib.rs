@@ -1,6 +1,7 @@
 //! An installation's trust, made once: its authority, a certificate for each server's name that
-//! authority signed, and the Ed25519 key `conductor` signs requests with. The authority's private
-//! key is never written, so once the servers' certificates are signed it can sign no other.
+//! authority signed, the Ed25519 key `conductor` signs requests with, and the engine's own Ed25519
+//! key, which signs its client assertions at the team issuer. The authority's private key is never
+//! written, so once the servers' certificates are signed it can sign no other.
 
 use std::fs;
 use std::io::Write as _;
@@ -23,6 +24,10 @@ pub const AUTHORITY_FILE: &str = "ca.pem";
 pub const REQUEST_KEYS_FILE: &str = "request-keys";
 /// Its public half, which `egress` and `vault` check requests with.
 pub const REQUEST_PUBLIC_KEYS_FILE: &str = "request-public-keys";
+/// The engine's own key, as the one line `XOR_CONDUCTOR_ENGINE_KEY_FILE` holds.
+pub const ENGINE_KEY_FILE: &str = "engine-key";
+/// Its public half, which the team issuer checks the engine's client assertions with.
+pub const ENGINE_PUBLIC_KEY_FILE: &str = "engine-public-key";
 /// How long the authority and every certificate last. A leaked key is replaced by a new set,
 /// which a shorter life would not spare.
 const YEARS: i32 = 10;
@@ -61,9 +66,9 @@ pub struct Issued {
     pub key: String,
 }
 
-/// A request key's two halves, each a line in base64: the private one in PKCS#8 v1, the public
+/// An Ed25519 key's two halves, each a line in base64: the private one in PKCS#8 v1, the public
 /// one as its `SubjectPublicKeyInfo` (RFC 8410).
-pub struct RequestKeys {
+pub struct Ed25519Key {
     pub private: String,
     pub public: String,
 }
@@ -120,12 +125,13 @@ impl Authority {
     }
 }
 
-/// A new Ed25519 request key, its private half in the PKCS#8 v1 form `jsonwebtoken` reads.
+/// A new Ed25519 key, as the request key and the engine's own key are, its private half in the
+/// PKCS#8 v1 form `jsonwebtoken` reads.
 ///
 /// # Errors
 ///
 /// When the key cannot be made, or aws-lc-rs made it in another form than the one expected.
-pub fn request_keys() -> Result<RequestKeys, KeysError> {
+pub fn ed25519_key() -> Result<Ed25519Key, KeysError> {
     let made = KeyPair::generate_for(&PKCS_ED25519)?;
     let der = made.serialize_der();
     let seed = der
@@ -137,35 +143,42 @@ pub fn request_keys() -> Result<RequestKeys, KeysError> {
     if read.public_key_raw() != made.public_key_raw() {
         return Err(KeysError::Ed25519Form);
     }
-    Ok(RequestKeys {
+    Ok(Ed25519Key {
         private: STANDARD.encode(&private),
         public: STANDARD.encode(read.subject_public_key_info()),
     })
 }
 
-/// Writes a new set into `folder` unless it already holds one: whether it wrote one.
+/// Writes a new set into `folder` unless it already holds one, and the engine's own key into a set
+/// made before there was one: whether it wrote anything.
 ///
 /// # Errors
 ///
 /// When a key or a certificate cannot be made, or a file cannot be written.
 pub fn write(folder: &Path) -> Result<bool, KeysError> {
     if folder.join(AUTHORITY_FILE).exists() {
-        return Ok(false);
+        if folder.join(ENGINE_KEY_FILE).exists() {
+            return Ok(false);
+        }
+        pair(folder, (ENGINE_KEY_FILE, ENGINE_PUBLIC_KEY_FILE))?;
+        return Ok(true);
     }
     fs::create_dir_all(folder)?;
     let authority = Authority::new()?;
     certified(folder, &authority)?;
-    let keys = request_keys()?;
-    written(
-        &folder.join(REQUEST_KEYS_FILE),
-        &format!("{}\n", keys.private),
-    )?;
-    written(
-        &folder.join(REQUEST_PUBLIC_KEYS_FILE),
-        &format!("{}\n", keys.public),
-    )?;
+    pair(folder, (REQUEST_KEYS_FILE, REQUEST_PUBLIC_KEYS_FILE))?;
+    pair(folder, (ENGINE_KEY_FILE, ENGINE_PUBLIC_KEY_FILE))?;
     written(&folder.join(AUTHORITY_FILE), authority.pem())?;
     Ok(true)
+}
+
+/// A new Ed25519 key in `folder`, each half one line, its public half first, so a folder that holds
+/// the private one holds both.
+fn pair(folder: &Path, (private, public): (&str, &str)) -> Result<(), KeysError> {
+    let key = ed25519_key()?;
+    written(&folder.join(public), &format!("{}\n", key.public))?;
+    written(&folder.join(private), &format!("{}\n", key.private))?;
+    Ok(())
 }
 
 /// Each server's certificate, which `authority` signed, and its key, in `folder`.

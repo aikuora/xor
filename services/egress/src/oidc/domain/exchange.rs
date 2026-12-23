@@ -1,5 +1,6 @@
-//! A code exchange: what `conductor` gives, the client secret only egress opens, and the
-//! authorization-code grant egress posts to the provider's token endpoint with them.
+//! A code exchange: what `conductor` gives, the client secret only egress opens or the client
+//! assertion `conductor` signed, and the authorization-code grant egress posts to the provider's
+//! token endpoint with them.
 
 use std::fmt;
 
@@ -19,6 +20,8 @@ pub struct Exchange {
     pub redirect_uri: String,
     /// The request `conductor` signed for this exchange.
     pub request: String,
+    /// The client assertion `conductor` signed, sent in place of a client secret.
+    pub client_assertion: Option<String>,
 }
 
 impl Exchange {
@@ -45,6 +48,10 @@ impl Exchange {
                 protocol::VERIFIER_MAX_CHARS,
             )
             && within(&self.redirect_uri, 1, protocol::REDIRECT_URI_MAX_CHARS)
+            && self
+                .client_assertion
+                .as_deref()
+                .is_none_or(|assertion| within(assertion, 1, protocol::CLIENT_ASSERTION_MAX_CHARS))
     }
 }
 
@@ -72,6 +79,9 @@ impl fmt::Debug for ClientSecret {
     }
 }
 
+/// The type of a client assertion that is a JWT (RFC 7523, section 2.2).
+const JWT_BEARER: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+
 /// The authorization-code grant's form, and the client's id and secret when it authenticates with
 /// HTTP Basic, which `link` form-encodes into the pair as RFC 6749, section 2.3.1, says. It holds
 /// the secret, so it never shows itself in a debug form.
@@ -84,12 +94,7 @@ impl Grant {
     /// The grant of `exchange`, authenticated with `secret` as `auth` says.
     #[must_use]
     pub fn new(exchange: &Exchange, secret: &ClientSecret, auth: ClientAuth) -> Self {
-        let mut fields = vec![
-            ("grant_type", "authorization_code".to_owned()),
-            ("code", exchange.code.clone()),
-            ("redirect_uri", exchange.redirect_uri.clone()),
-            ("code_verifier", exchange.verifier.clone()),
-        ];
+        let mut fields = code_fields(exchange);
         let basic = match auth {
             ClientAuth::Basic => Some((exchange.client_id.clone(), secret.0.clone())),
             ClientAuth::Post => {
@@ -100,6 +105,33 @@ impl Grant {
         };
         Self { fields, basic }
     }
+
+    /// The grant of `exchange`, authenticated with `assertion` as `private_key_jwt` (RFC 7523,
+    /// section 2.2): the client's id and the assertion in the form, with no secret and no Basic
+    /// pair.
+    #[must_use]
+    pub fn asserted(exchange: &Exchange, assertion: &str) -> Self {
+        let mut fields = code_fields(exchange);
+        fields.extend([
+            ("client_id", exchange.client_id.clone()),
+            ("client_assertion_type", JWT_BEARER.to_owned()),
+            ("client_assertion", assertion.to_owned()),
+        ]);
+        Self {
+            fields,
+            basic: None,
+        }
+    }
+}
+
+/// The form fields every authorization-code grant of `exchange` carries.
+fn code_fields(exchange: &Exchange) -> Vec<(&'static str, String)> {
+    vec![
+        ("grant_type", "authorization_code".to_owned()),
+        ("code", exchange.code.clone()),
+        ("redirect_uri", exchange.redirect_uri.clone()),
+        ("code_verifier", exchange.verifier.clone()),
+    ]
 }
 
 impl fmt::Debug for Grant {
@@ -144,6 +176,7 @@ mod tests {
             verifier: "v".repeat(43),
             redirect_uri: "https://xor.example/callback".to_owned(),
             request: protocol::SIGNED_REQUEST_EXAMPLE.to_owned(),
+            client_assertion: None,
         }
     }
 
@@ -203,6 +236,21 @@ mod tests {
     }
 
     #[test]
+    fn an_asserted_grant_carries_the_id_and_assertion_and_no_secret() {
+        let grant = Grant::asserted(&exchange(), "the.assertion.jwt");
+        assert_eq!(grant.basic, None);
+        assert_eq!(field(&grant, "grant_type"), Some("authorization_code"));
+        assert_eq!(field(&grant, "code"), Some("the-code"));
+        assert_eq!(field(&grant, "client_id"), Some("xor console"));
+        assert_eq!(
+            field(&grant, "client_assertion_type"),
+            Some("urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+        );
+        assert_eq!(field(&grant, "client_assertion"), Some("the.assertion.jwt"));
+        assert_eq!(field(&grant, "client_secret"), None);
+    }
+
+    #[test]
     fn a_token_response_holding_the_secret_is_refused() {
         let object = |value: Value| match value {
             Value::Object(map) => map,
@@ -222,7 +270,14 @@ mod tests {
     #[test]
     fn an_exchange_is_valid_only_within_its_limits() {
         assert!(exchange().is_valid());
-        let changes: [fn(&mut Exchange); 5] = [
+        let asserted = Exchange {
+            client_assertion: Some("a".repeat(4096)),
+            ..exchange()
+        };
+        assert!(asserted.is_valid());
+        let changes: [fn(&mut Exchange); 7] = [
+            |found| found.client_assertion = Some(String::new()),
+            |found| found.client_assertion = Some("a".repeat(4097)),
             |found| found.project_id = "not-a-uuid".to_owned(),
             |found| found.client_id = String::new(),
             |found| found.verifier = "v".repeat(42),

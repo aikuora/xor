@@ -2,17 +2,50 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Operation API",
-    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
+    "/v1/engine/key": {
+      "get": {
+        "summary": "The engine's own public key, which the team issuer registers to check the engine's client\nassertions.",
+        "operationId": "readEngineKey",
+        "responses": {
+          "200": {
+            "description": "The engine's own public key, the same at every start until the operator replaces its file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
     "/v1/projects": {
       "post": {
-        "summary": "Makes a project for the operator, with the invitation of its first project admin.",
+        "summary": "Makes a project for the operator, with the invitation of its first project admin unless the\nbuilder's team governs it.",
         "operationId": "createProject",
         "requestBody": {
           "content": {
@@ -47,6 +80,16 @@
           },
           "401": {
             "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A team project, on an engine with no team issuer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -598,6 +641,61 @@
           }
         ]
       },
+      "EngineKey": {
+        "type": "object",
+        "description": "The engine's own public key (RFC 8037), named by its RFC 7638 thumbprint: what checks the client\nassertions the engine signs at the team issuer. It is no key of platform or governance tokens.",
+        "required": [
+          "kid",
+          "x",
+          "kty",
+          "alg",
+          "crv",
+          "use"
+        ],
+        "properties": {
+          "alg": {
+            "type": "string",
+            "enum": [
+              "EdDSA"
+            ]
+          },
+          "crv": {
+            "type": "string",
+            "enum": [
+              "Ed25519"
+            ]
+          },
+          "kid": {
+            "type": "string",
+            "description": "Its RFC 7638 thumbprint, the `kid` of every assertion it signs."
+          },
+          "kty": {
+            "type": "string",
+            "enum": [
+              "OKP"
+            ]
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "sig"
+            ]
+          },
+          "x": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "alg": "EdDSA",
+            "crv": "Ed25519",
+            "kid": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+            "kty": "OKP",
+            "use": "sig",
+            "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+          }
+        ]
+      },
       "Error": {
         "type": "object",
         "description": "What went wrong, in the platform API's own words.",
@@ -625,10 +723,9 @@
       },
       "NewProject": {
         "type": "object",
-        "description": "A project to make: its name and the identity providers it trusts to sign its people in, each set only now.",
+        "description": "A project to make: its name, the identity providers it trusts to sign its people in, and whether\nthe builder's team governs it, each set only now.",
         "required": [
-          "name",
-          "oidc"
+          "name"
         ],
         "properties": {
           "name": {
@@ -641,9 +738,13 @@
             "items": {
               "$ref": "#/components/schemas/TrustedProvider"
             },
-            "description": "The OIDC providers the project trusts, each issuer named once.",
-            "maxItems": 8,
-            "minItems": 1
+            "description": "The OIDC providers the project trusts, each issuer named once: at least one for a project\nwhose admins redeem its invitation; any for a team project, whose providers are for its end\nusers alone.",
+            "maxItems": 8
+          },
+          "team": {
+            "type": "boolean",
+            "description": "Whether the builder's team governs the project: its admins sign in at the engine's team\nissuer alone, are the people whose role claim names the project, and no invitation is made.\nRefused on an engine without a team issuer.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -656,6 +757,10 @@
                 "issuer": "https://accounts.acme.example"
               }
             ]
+          },
+          {
+            "name": "acme-team",
+            "team": true
           }
         ]
       },
@@ -690,10 +795,9 @@
       },
       "Project": {
         "type": "object",
-        "description": "A project just made, and the path of its first project admin's invitation, a page of the\nproject's console below the platform's address; the invitation is shown only now.",
+        "description": "A project just made, and, unless the team governs it, the path of its first project admin's\ninvitation, a page of the project's console below the platform's address; the invitation is\nshown only now.",
         "required": [
-          "id",
-          "invitation"
+          "id"
         ],
         "properties": {
           "id": {
@@ -701,13 +805,20 @@
             "format": "uuid"
           },
           "invitation": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent for a team project, which has no invitation."
           }
         },
         "examples": [
           {
             "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+          },
+          {
+            "id": "6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55"
           }
         ]
       },
