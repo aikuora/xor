@@ -19,7 +19,6 @@ use super::clients::{CLI, STATE, VERIFIER};
 use super::exchange::APP;
 use super::{
     Answer, CLIENT, Call, ISSUER, Platformed, Started, platformed, platformed_with, query_value,
-    session_cookie,
 };
 
 pub const MEMBER: &str = "team-member-1";
@@ -81,8 +80,8 @@ impl Platformed {
         self.callback(Some(started.cookie), &started.state).await
     }
 
-    /// A console's sign-in of `subject` at the team issuer, its ID token as `token` makes it of
-    /// claims naming this project.
+    /// `CLI`'s sign-in of `subject` at the team issuer, its ID token as `token` makes it of claims
+    /// naming this project: the callback's answer.
     pub async fn team_sign_in(&self, subject: &str, token: impl FnOnce(Value) -> String) -> Answer {
         let started = self.start(TEAM_ISSUER, None).await;
         self.team_returned(started, subject, token).await
@@ -173,12 +172,12 @@ async fn a_team_project_is_signed_in_to_at_the_team_issuer_alone_in_postgres() {
     );
     // No other issuer, and no invitation, since a team project writes none.
     let elsewhere = platform.start_at(&platform.project, ISSUER, None).await;
-    assert_eq!(elsewhere.status, 404);
+    assert_eq!(elsewhere.back("reason").as_deref(), Some("provider"));
     let invitation = "0f9e8d7c-6b5a-4e3d-9c2b-1a0f9e8d7c6b";
     let invited = platform
         .start_at(&platform.project, TEAM_ISSUER, Some(invitation))
         .await;
-    assert_eq!(invited.status, 404);
+    assert_eq!(invited.back("reason").as_deref(), Some("sign-in"));
     assert_eq!(platform.egress.0.lock().unwrap().exchanges.len(), 0);
     assert_eq!(platform.count("sign_in.refused").await, 0);
 }
@@ -189,8 +188,7 @@ async fn a_team_sign_in_exchanges_its_code_with_the_engines_client_assertion_in_
     let answer = platform
         .team_sign_in(MEMBER, |claims| platform.key.sign(&claims))
         .await;
-    assert_eq!(answer.location(), format!("/console/{}/", platform.project));
-    assert!(session_cookie(&answer).is_some());
+    assert!(answer.back("code").is_some(), "{}", answer.location());
     let exchange = platform.egress.0.lock().unwrap().exchanges[0].clone();
     assert_eq!(
         (&exchange["issuer"], &exchange["client_id"]),
@@ -278,12 +276,8 @@ async fn a_team_token_whose_claim_names_another_project_or_made_for_another_engi
                 platform.key.sign(&claims)
             })
             .await;
-        assert!(
-            answer.location().ends_with("?refused=not-admin"),
-            "{}",
-            answer.location()
-        );
-        assert_eq!(session_cookie(&answer), None);
+        assert_eq!(answer.back("reason").as_deref(), Some("not-admin"));
+        assert_eq!(answer.back("code"), None);
     }
     // Made for another engine: its audience is another engine's client id at the team issuer.
     let answer = platform
@@ -292,14 +286,10 @@ async fn a_team_token_whose_claim_names_another_project_or_made_for_another_engi
             platform.key.sign(&claims)
         })
         .await;
-    assert!(
-        answer.location().ends_with("?refused=provider"),
-        "{}",
-        answer.location()
-    );
+    assert_eq!(answer.back("reason").as_deref(), Some("provider"));
     assert_eq!(platform.count("claimed_admin").await, 0);
     assert_eq!(platform.count("person").await, 0);
-    assert_eq!(platform.count("console_session").await, 0);
+    assert_eq!(platform.count("code").await, 0);
 }
 
 #[tokio::test]
@@ -321,11 +311,7 @@ async fn a_team_sign_in_without_the_role_claim_for_the_project_is_refused_record
                 platform.key.sign(&claims)
             })
             .await;
-        assert!(
-            answer.location().ends_with("?refused=not-admin"),
-            "{}",
-            answer.location()
-        );
+        assert_eq!(answer.back("reason").as_deref(), Some("not-admin"));
     }
     let limited = platform
         .team_sign_in(STRANGER, |mut claims| {
@@ -333,7 +319,7 @@ async fn a_team_sign_in_without_the_role_claim_for_the_project_is_refused_record
             platform.key.sign(&claims)
         })
         .await;
-    assert!(limited.location().ends_with("?refused=limited"));
+    assert_eq!(limited.back("reason").as_deref(), Some("limited"));
     let recorded: Vec<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT issuer, subject FROM record_entry WHERE kind = 'sign_in.refused'")
             .fetch_all(&platform.database.admin)
@@ -355,18 +341,8 @@ async fn a_team_sign_in_without_the_role_claim_for_the_project_is_refused_record
 #[tokio::test]
 async fn the_admins_of_a_team_project_follow_the_role_claim_alone_in_postgres() {
     let (platform, invited) = teamed().await;
-    let named = platform
-        .team_sign_in(MEMBER, |claims| platform.key.sign(&claims))
-        .await;
-    let session = session_cookie(&named);
-    assert_eq!(
-        platform
-            .session(&platform.project, session.clone())
-            .await
-            .status,
-        200
-    );
     let token = platform.team_token(MEMBER).await;
+    assert_eq!(platform.governs(&token).await, 200);
     assert_eq!(platform.admins().await, 1);
     // The claim no longer names the project: the person is no project admin from then on.
     let dropped = platform
@@ -375,19 +351,16 @@ async fn the_admins_of_a_team_project_follow_the_role_claim_alone_in_postgres() 
             platform.key.sign(&claims)
         })
         .await;
-    assert!(dropped.location().ends_with("?refused=not-admin"));
+    assert_eq!(dropped.back("reason").as_deref(), Some("not-admin"));
     assert_eq!(platform.count("claimed_admin").await, 0);
     assert_eq!(platform.admins().await, 0);
-    assert_eq!(
-        platform.session(&platform.project, session).await.status,
-        403
-    );
     assert_eq!(platform.governs(&token).await, 403);
     // Named again, they are one again.
     let again = platform
         .team_sign_in(MEMBER, |claims| platform.key.sign(&claims))
         .await;
-    assert!(session_cookie(&again).is_some());
+    assert!(again.back("code").is_some());
+    assert_eq!(platform.governs(&token).await, 200);
     assert_eq!(platform.admins().await, 1);
 }
 
@@ -397,7 +370,7 @@ async fn an_invitation_project_takes_its_admins_from_its_invitation_even_at_the_
     let (platform, invited) = teamed().await;
     // The team issuer is no provider of the invitation project.
     let refused = platform.start_at(&invited, TEAM_ISSUER, None).await;
-    assert_eq!(refused.status, 404);
+    assert_eq!(refused.back("reason").as_deref(), Some("provider"));
     // One that lists it as its own provider admits only whom its invitation names.
     let own =
         json!({"name": "acme-own", "oidc": [{"issuer": TEAM_ISSUER, "client_id": "xor-own"}]});
@@ -423,14 +396,9 @@ async fn an_invitation_project_takes_its_admins_from_its_invitation_even_at_the_
         }
     };
     let claimed = own_returned(None).await;
-    assert!(
-        claimed.location().ends_with("?refused=not-admin"),
-        "{}",
-        claimed.location()
-    );
+    assert_eq!(claimed.back("reason").as_deref(), Some("not-admin"));
     let redeemed = own_returned(Some(invitation)).await;
-    assert_eq!(redeemed.location(), format!("/console/{project}/"));
-    assert!(session_cookie(&redeemed).is_some());
+    assert!(redeemed.back("code").is_some(), "{}", redeemed.location());
     let exchanges = platform.egress.0.lock().unwrap().exchanges.clone();
     for asked in exchanges {
         assert_eq!(asked["client_id"], "xor-own");

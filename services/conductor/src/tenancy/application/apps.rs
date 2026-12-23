@@ -1,5 +1,5 @@
-//! The apps a project trusts: added and removed as a project admin's acts, listed for console, and
-//! known at a token exchange by the secret each was given.
+//! The apps a project trusts: added and removed as a project admin's acts, listed for the
+//! governance API, and known at a token exchange by the secret each was given.
 
 use crate::database::{StoreError, Work};
 use crate::ids::{PersonId, ProjectId};

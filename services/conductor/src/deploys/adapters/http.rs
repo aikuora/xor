@@ -91,7 +91,7 @@ pub struct ReviewBody {
 }
 
 /// A model provider the version declares. It waits for no approval; a project admin enters its
-/// key in console, and a key entered under its name for another kind counts as `needed`.
+/// key as an act, and a key entered under its name for another kind counts as `needed`.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ModelProvider, examples(json!({"name": "anthropic", "kind": "anthropic", "key": "needed"})))]
 pub struct ModelProviderBody {

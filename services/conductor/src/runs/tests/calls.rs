@@ -35,14 +35,14 @@ fn curating() -> Value {
 }
 
 /// A project whose admin approved `curating`'s changes and entered `notes`' credential, and the
-/// admin's session.
+/// admin's governance token.
 pub(super) async fn curated() -> (Platformed, String) {
     let platform = crate::identity::tests::platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     platform.deploy(&curating()).await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
-    (platform, session)
+    assert_eq!(platform.approve_newest(&token).await.status, 200);
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
+    (platform, token)
 }
 
 /// A run of `curate`, queued at once and taken by `sandbox`.
@@ -125,19 +125,19 @@ pub(super) fn notes(name: &str, method: &str) -> Value {
 
 #[tokio::test]
 async fn a_tool_runs_only_while_every_endpoint_it_uses_has_a_grant_in_postgres() {
-    let (platform, session) = curated().await;
+    let (platform, token) = curated().await;
     for tool in ["curate", "list_notes"] {
         let accepted = platform.tool_call(tool).await;
         assert_eq!(accepted.status, 202);
         assert_eq!(accepted.json()["state"], "queued", "{tool}");
     }
-    let grants = platform.grants(&session).await;
+    let grants = platform.grants(&token).await;
     let list = grants
         .iter()
         .find(|grant| grant["tool"] == "curate" && grant["endpoint"] == "list")
         .unwrap();
     let revoked = platform
-        .revoke_grant(&session, list["id"].as_str().unwrap())
+        .revoke_grant(&token, list["id"].as_str().unwrap())
         .await;
     assert_eq!(revoked.status, 200);
     assert_eq!(platform.tool_call("curate").await.status, 404);
@@ -200,15 +200,15 @@ async fn a_runs_call_outside_its_uses_out_of_sequence_or_past_its_calls_is_refus
 #[tokio::test]
 async fn a_runs_call_without_a_grant_that_applies_or_with_a_revoked_credential_is_refused_twice_in_postgres()
  {
-    let (platform, session) = curated().await;
+    let (platform, token) = curated().await;
     let run = running(&platform).await;
-    let grants = platform.grants(&session).await;
+    let grants = platform.grants(&token).await;
     let list = grants
         .iter()
         .find(|grant| grant["tool"] == "curate" && grant["endpoint"] == "list")
         .unwrap();
     let revoked = platform
-        .revoke_grant(&session, list["id"].as_str().unwrap())
+        .revoke_grant(&token, list["id"].as_str().unwrap())
         .await;
     assert_eq!(revoked.status, 200);
     let read = notes("list", "GET");
@@ -216,7 +216,7 @@ async fn a_runs_call_without_a_grant_that_applies_or_with_a_revoked_credential_i
         .refused_twice(&run, (1, "notes.list"), &read, "no_grant")
         .await;
     assert_eq!(
-        platform.revoke_credential(&session, "notes").await.status,
+        platform.revoke_credential(&token, "notes").await.status,
         200
     );
     let write = notes("create", "POST");
@@ -240,7 +240,7 @@ async fn a_runs_call_without_a_grant_that_applies_or_with_a_revoked_credential_i
 #[tokio::test]
 async fn a_refusal_a_revocation_causes_at_the_call_route_is_recorded_once_with_its_run_and_the_revocation_in_postgres()
  {
-    let (platform, session) = curated().await;
+    let (platform, token) = curated().await;
     let run = running(&platform).await;
     for (asked, reason) in [
         ((1, "notes.admin"), "not_used"),
@@ -250,7 +250,7 @@ async fn a_refusal_a_revocation_causes_at_the_call_route_is_recorded_once_with_i
         assert_eq!(decided["reason"], reason, "{asked:?}");
     }
     assert_eq!(platform.entries("call.refused").await, []);
-    let revoked = platform.revoke_credential(&session, "notes").await;
+    let revoked = platform.revoke_credential(&token, "notes").await;
     assert_eq!(revoked.status, 200);
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
     for _ in 0..3 {

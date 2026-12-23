@@ -1,14 +1,15 @@
 //! Admin acts asked with a governance token: answered without a sign-in, since the client sends
 //! its person to `authorize` with the act, which signs them in again now at their own issuer; then
 //! performed once, within 5 minutes, by a governance token of the same person, with the one-time
-//! code of that sign-in through the token's client and the verifier of its challenge.
+//! code of that sign-in through the token's client and the verifier of its challenge. Only that
+//! client signs its person in for it, and no one else performs it.
 
 use serde_json::{Value, json};
 
 use super::clients::{CLI, Client, STATE, VERIFIER, WEB, asking};
 use super::governed::{ACTS, ADMIN, PERFORM};
 use super::vault::{key_id, sealed};
-use super::{Answer, Call, ISSUER, OTHER_ISSUER, Platformed, platformed, query_value};
+use super::{Call, ISSUER, Platformed, platformed, query_value};
 
 /// What entering `notes`' credential is asked with.
 fn entering() -> Value {
@@ -53,25 +54,6 @@ impl Platformed {
         }
     }
 
-    /// The callback's answer once `subject` signed in again through `client` for `act`, the
-    /// client naming another issuer than theirs, with the ID token's claims changed by `change`.
-    async fn act_returned(
-        &self,
-        (client, act): (Client, &str),
-        subject: &str,
-        change: impl FnOnce(&mut Value),
-    ) -> Answer {
-        let extra = [("issuer", OTHER_ISSUER), ("act", act)];
-        let started = self.client_start(client, &extra).await;
-        assert!(started.url.starts_with(&format!("{ISSUER}/authorize")));
-        assert_eq!(
-            query_value(&started.url, "prompt").as_deref(),
-            Some("login")
-        );
-        assert_eq!(query_value(&started.url, "max_age").as_deref(), Some("0"));
-        self.returned(started, subject, change).await
-    }
-
     /// The code `client` got back from the sign-in its person made again for `act`.
     async fn act_code(&self, client: Client, act: &str) -> String {
         let back = self.act_returned((client, act), ADMIN, |_| {}).await;
@@ -92,7 +74,7 @@ impl Platformed {
 
     /// A governance token issued to `CLI` for `subject`, named a project admin by redeeming an
     /// invitation the superuser made, through that client's sign-in.
-    async fn invited_token(&self, subject: &str) -> String {
+    pub async fn invited_token(&self, subject: &str) -> String {
         let invitation = "0f9e8d7c-6b5a-4e3d-9c2b-1a0f9e8d7c6b";
         sqlx::query(
             "INSERT INTO invitation (project_id, token_hash, role)
@@ -144,7 +126,7 @@ async fn an_act_asked_with_a_governance_token_is_performed_once_with_the_code_of
 async fn an_act_asked_with_a_governance_token_is_refused_with_the_token_alone_another_acts_or_clients_code_or_to_anyone_else_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    platform.admin(ADMIN).await;
     let cli = platform.governance_token(CLI, ADMIN).await;
     let web = platform.governance_token(WEB, ADMIN).await;
     let (first, second) = (
@@ -183,10 +165,6 @@ async fn an_act_asked_with_a_governance_token_is_refused_with_the_token_alone_an
         platform.performed_with(&other, &first_id, &payload).await,
         404
     );
-    let by_session = Call::new("POST", PERFORM, &[&project, &first_id])
-        .console_json(&payload)
-        .with_cookie(Some(session));
-    assert_eq!(platform.send(by_session).await.status, 404);
     assert_eq!(
         platform.performed_with(&cli, &first_id, &payload).await,
         200

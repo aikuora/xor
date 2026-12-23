@@ -1,8 +1,7 @@
-//! The platform API's routes for `console` about credentials: each connector with where its
-//! credential stands, and each declared model provider with where its key stands. Entering and
-//! revoking either are admin acts, asked for and performed through identity's routes, and a
-//! revocation's state is read through governance's. Each route checks the session and the
-//! project-admin role again.
+//! The governance API's routes about credentials: each connector with where its credential stands,
+//! and each declared model provider with where its key stands. Entering and revoking either are
+//! admin acts, asked for and performed through identity's routes, and a revocation's state is read
+//! through governance's. Each route checks the governance token and the project-admin role again.
 
 use axum::{
     Json,
@@ -53,7 +52,7 @@ pub struct ConnectorBody {
     /// The credential's id; for a revoked one, its revocation's.
     #[schema(required = true, format = "uuid")]
     pub credential_id: Option<String>,
-    /// The person who entered it; `null` for one entered outside console.
+    /// The person who entered it; `null` for one no project admin entered.
     #[schema(required = true, format = "uuid")]
     pub entered_by: Option<String>,
     #[schema(required = true, format = "date-time")]
@@ -165,12 +164,12 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/connectors",
     operation_id = "listConnectorCredentials",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The connectors.", body = ConnectorsBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn connectors_handler(
@@ -193,12 +192,12 @@ async fn connectors_handler(
     get,
     path = "/v1/projects/{project_id}/model-providers",
     operation_id = "listModelProviders",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The model providers.", body = ModelProvidersBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn model_providers_handler(

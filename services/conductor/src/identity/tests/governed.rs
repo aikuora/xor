@@ -1,8 +1,8 @@
 //! What a project admin governs, through conductor's own APIs as `conductor serve` serves them: a
-//! builder deploys a version, a project admin asks for an act, signs in again for it and performs
-//! it, an app asks for a tool call as its end user, `sandbox` takes its run, whose write waits for
-//! the end user's approval, and `egress` has its call recorded. Every answer is checked against its
-//! contract.
+//! builder deploys a version, a project admin asks for an act with a governance token, signs in
+//! again for it through the token's client and performs it with that sign-in's code, an app asks
+//! for a tool call as its end user, `sandbox` takes its run, whose write waits for the end user's
+//! approval, and `egress` has its call recorded. Every answer is checked against its contract.
 
 use serde_json::{Value, json};
 
@@ -11,9 +11,10 @@ use protocol::{CallClaims, Purpose, RequestPurpose};
 use crate::database::testing::sha256;
 use crate::requests::testing::signed;
 
+use super::clients::{CLI, Client, VERIFIER};
 use super::exchange::END_USER;
 use super::vault::sealed;
-use super::{Answer, Call, ISSUER, Platformed, started};
+use super::{Answer, Call, ISSUER, OTHER_ISSUER, Platformed, query_value};
 
 /// The project admin every governance test signs in as.
 pub const ADMIN: &str = "248289761001";
@@ -112,48 +113,95 @@ impl Platformed {
         self.send_to(&self.router, DEPLOY, read).await
     }
 
-    /// A console request of `session` that reads.
-    pub async fn read(&self, session: &str, path: &str, values: &[&str]) -> Answer {
-        let call = Call::new("GET", path, values).with_cookie(Some(session.to_owned()));
-        self.send(call).await
-    }
-
-    /// A console request of `session` that changes something, with `body`.
-    pub async fn change(&self, session: &str, path: &str, values: &[&str], body: &Value) -> Answer {
-        let call = Call::new("POST", path, values)
-            .console_json(body)
-            .with_cookie(Some(session.to_owned()));
-        self.send(call).await
-    }
-
-    /// Asks for the act `body` names, as `session`.
-    pub async fn ask(&self, session: &str, body: &Value) -> Answer {
-        self.change(session, ACTS, &[&self.project], body).await
-    }
-
-    /// The provider's return for the sign-in an act's `asked` answer started, made by `subject`.
-    pub async fn reauthenticate(&self, asked: &Answer, subject: &str) -> Answer {
-        let started = started(asked);
-        let claims = self.claims(ISSUER, subject, &started.nonce).await;
-        self.hands_out(self.key.sign(&claims));
-        self.callback(Some(started.cookie), &started.state).await
-    }
-
-    /// Performs `act` as `session`, with `payload`.
-    pub async fn perform(&self, session: &str, act: &str, payload: &Value) -> Answer {
-        self.change(session, PERFORM, &[&self.project, act], payload)
+    /// A governance request of `token` that reads.
+    pub async fn read(&self, token: &str, path: &str, values: &[&str]) -> Answer {
+        self.send(Call::new("GET", path, values).with_token(token))
             .await
     }
 
-    /// Asks for the act `body` names as `session`, signs in again for it as `ADMIN`, and performs
+    /// A governance request of `token` that changes something, with `body`.
+    pub async fn change(&self, token: &str, path: &str, values: &[&str], body: &Value) -> Answer {
+        let call = Call::new("POST", path, values).json(body).with_token(token);
+        self.send(call).await
+    }
+
+    /// Asks for the act `body` names, with `token`.
+    pub async fn ask(&self, token: &str, body: &Value) -> Answer {
+        self.change(token, ACTS, &[&self.project], body).await
+    }
+
+    /// The callback's answer once `subject` signed in again through `client` for `act`, the client
+    /// naming another issuer than theirs, with the ID token's claims changed by `change`: the
+    /// sign-in is made at their own issuer, and asks them to authenticate again now.
+    pub async fn act_returned(
+        &self,
+        (client, act): (Client, &str),
+        subject: &str,
+        change: impl FnOnce(&mut Value),
+    ) -> Answer {
+        let extra = [("issuer", OTHER_ISSUER), ("act", act)];
+        let started = self.client_start(client, &extra).await;
+        assert!(started.url.starts_with(&format!("{ISSUER}/authorize")));
+        assert_eq!(
+            query_value(&started.url, "prompt").as_deref(),
+            Some("login")
+        );
+        assert_eq!(query_value(&started.url, "max_age").as_deref(), Some("0"));
+        self.returned(started, subject, change).await
+    }
+
+    /// The callback's answer once `subject` signed in again through `CLI` for `act`, the claims
+    /// changed by `change`; the code it came back with, when it did, is kept for performing it.
+    pub async fn reauthenticate_with(
+        &self,
+        act: &str,
+        subject: &str,
+        change: impl FnOnce(&mut Value),
+    ) -> Answer {
+        let back = self.act_returned((CLI, act), subject, change).await;
+        if let Some(code) = back.back("code") {
+            self.act_codes.lock().unwrap().insert(act.to_owned(), code);
+        }
+        back
+    }
+
+    /// The callback's answer once `subject` signed in again through `CLI` for the act `asked`
+    /// answered.
+    pub async fn reauthenticate(&self, asked: &Answer, subject: &str) -> Answer {
+        let act = asked.json()["id"].as_str().unwrap().to_owned();
+        self.reauthenticate_with(&act, subject, |_| {}).await
+    }
+
+    /// `payload` with, when it is an object naming no code, the code `act`'s sign-in came back
+    /// with, if it did, and its verifier.
+    pub fn with_code(&self, act: &str, payload: &Value) -> Value {
+        let mut payload = payload.clone();
+        let code = self.act_codes.lock().unwrap().get(act).cloned();
+        if let (Some(code), Some(fields)) = (code, payload.as_object_mut())
+            && !fields.contains_key("code")
+        {
+            fields.insert("code".to_owned(), json!(code));
+            fields.insert("code_verifier".to_owned(), json!(VERIFIER));
+        }
+        payload
+    }
+
+    /// Performs `act` with `token` and `payload`, carrying the code of the act's sign-in.
+    pub async fn perform(&self, token: &str, act: &str, payload: &Value) -> Answer {
+        let payload = self.with_code(act, payload);
+        self.change(token, PERFORM, &[&self.project, act], &payload)
+            .await
+    }
+
+    /// Asks for the act `body` names with `token`, signs in again for it as `ADMIN`, and performs
     /// it with the payload `payload` makes of the act's answer.
     pub async fn act(
         &self,
-        session: &str,
+        token: &str,
         body: &Value,
         payload: impl FnOnce(&Value) -> Value,
     ) -> Answer {
-        let asked = self.ask(session, body).await;
+        let asked = self.ask(token, body).await;
         assert_eq!(
             asked.status,
             201,
@@ -162,13 +210,13 @@ impl Platformed {
         );
         self.reauthenticate(&asked, ADMIN).await;
         let act = asked.json();
-        self.perform(session, act["id"].as_str().unwrap(), &payload(&act))
+        self.perform(token, act["id"].as_str().unwrap(), &payload(&act))
             .await
     }
 
-    /// The version that waits, as `session` reads it.
-    pub async fn waiting(&self, session: &str) -> Value {
-        let answer = self.read(session, CHANGES, &[&self.project]).await;
+    /// The version that waits, as `token` reads it.
+    pub async fn waiting(&self, token: &str) -> Value {
+        let answer = self.read(token, CHANGES, &[&self.project]).await;
         assert_eq!(
             answer.status,
             200,
@@ -178,43 +226,43 @@ impl Platformed {
         answer.json()
     }
 
-    /// Approves the changes of the version that waits, as `session`.
-    pub async fn approve_newest(&self, session: &str) -> Answer {
-        let waiting = self.waiting(session).await;
+    /// Approves the changes of the version that waits, with `token`.
+    pub async fn approve_newest(&self, token: &str) -> Answer {
+        let waiting = self.waiting(token).await;
         let body = json!({
             "kind": "approve_changes",
             "version_id": waiting["version_id"],
             "manifest_hash": waiting["manifest_hash"]
         });
-        self.act(session, &body, |_| json!({})).await
+        self.act(token, &body, |_| json!({})).await
     }
 
     /// Enters a credential for `connector`, sealed for the key and the ticket its act answered.
-    pub async fn enter(&self, session: &str, connector: &str) -> Answer {
+    pub async fn enter(&self, token: &str, connector: &str) -> Answer {
         let body = json!({"kind": "enter_credential", "connector": connector});
-        self.act(session, &body, |act| {
+        self.act(token, &body, |act| {
             let key = act["key"].as_str().unwrap();
             json!({"sealed": sealed(key, act["ticket"].as_str().unwrap())})
         })
         .await
     }
 
-    /// Revokes `connector`'s credential, as `session`.
-    pub async fn revoke_credential(&self, session: &str, connector: &str) -> Answer {
+    /// Revokes `connector`'s credential, with `token`.
+    pub async fn revoke_credential(&self, token: &str, connector: &str) -> Answer {
         let body = json!({"kind": "revoke_credential", "connector": connector});
-        self.act(session, &body, |_| json!({})).await
+        self.act(token, &body, |_| json!({})).await
     }
 
-    /// The project's Grants, as `session` reads them.
-    pub async fn grants(&self, session: &str) -> Vec<Value> {
-        let answer = self.read(session, GRANTS, &[&self.project]).await;
+    /// The project's Grants, as `token` reads them.
+    pub async fn grants(&self, token: &str) -> Vec<Value> {
+        let answer = self.read(token, GRANTS, &[&self.project]).await;
         assert_eq!(answer.status, 200);
         answer.json()["grants"].as_array().unwrap().clone()
     }
 
-    /// Revokes the Grant `grant`, as `session`.
-    pub async fn revoke_grant(&self, session: &str, grant: &str) -> Answer {
-        self.change(session, REVOKE_GRANT, &[&self.project, grant], &json!({}))
+    /// Revokes the Grant `grant`, with `token`.
+    pub async fn revoke_grant(&self, token: &str, grant: &str) -> Answer {
+        self.change(token, REVOKE_GRANT, &[&self.project, grant], &json!({}))
             .await
     }
 
@@ -482,16 +530,16 @@ impl Platformed {
 }
 
 /// A project whose admin approved its running version's changes and entered `notes`' credential:
-/// the platform, and the admin's session.
+/// the platform, and the admin's governance token.
 pub async fn governed() -> (Platformed, String) {
     let platform = super::platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     platform
         .deploy(&notes("api.notes.example", "Adds a note."))
         .await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
-    (platform, session)
+    assert_eq!(platform.approve_newest(&token).await.status, 200);
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
+    (platform, token)
 }
 
 impl Platformed {

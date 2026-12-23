@@ -4,15 +4,15 @@
 //! A fake of `vault` keeps its credential contract, and `governed` deploys versions, runs their tool
 //! calls and records their calls through conductor's own APIs. An app trades its end users' ID
 //! tokens for platform tokens in `exchange`, whose fake providers shaped as Google and as Apple sign
-//! theirs with `jsonwebtoken`; every end user's call carries one. A governance client signs a
-//! project admin in for a governance token in `clients`, has its acts performed in
-//! `client_acts`, and calls from its own origin in `cross_origin`. A team project's admins sign in
-//! at the team issuer, which the fake plays too, in `team` and `team_tokens`. Every answer
-//! conductor gives is checked against its contract. Each attack the security zones name has its
-//! own test, named as the attack, in `tokens`, `sign_in`, `sessions`, `acts`, `exchange`,
-//! `end_users`, `apps`, `clients`, `client_acts`, `cross_origin`, `team` and `team_tokens`, and in
-//! governance's, credentials' and the record's tests, which use this harness and `modelled`'s model
-//! providers and agents.
+//! theirs with `jsonwebtoken`; every end user's call carries one. Every sign-in is a governance
+//! client's: a project admin signs in for a governance token in `clients` and `sign_in`, has acts
+//! performed in `acts` and `client_acts`, and calls from a client's own origin in `cross_origin`.
+//! A team project's admins sign in at the team issuer, which the fake plays too, in `team` and
+//! `team_tokens`. Every answer conductor gives is checked against its contract. Each attack the
+//! security zones name has its own test, named as the attack, in `tokens`, `sign_in`, `acts`,
+//! `exchange`, `end_users`, `apps`, `clients`, `client_acts`, `cross_origin`, `team` and
+//! `team_tokens`, and in governance's, credentials' and the record's tests, which use this harness
+//! and `modelled`'s model providers and agents.
 
 mod acts;
 mod apps;
@@ -23,7 +23,6 @@ mod end_users;
 pub mod exchange;
 pub mod governed;
 pub mod modelled;
-mod sessions;
 mod sign_in;
 pub mod team;
 mod team_tokens;
@@ -53,11 +52,12 @@ use tower::ServiceExt;
 use crate::callers::testing::keyed;
 use crate::database::testing::{Database, database};
 use crate::platform::Platform;
-use crate::platform::testing::{ORIGIN, TEAM_CLIENT, TEAM_ISSUER, local, with};
+use crate::platform::testing::{TEAM_CLIENT, TEAM_ISSUER, local, with};
 use crate::tenancy::{PgTenancy, install};
 use crate::vault::VaultApi;
 use crate::{internal_api, platform_api};
 
+use self::clients::{CLI, VERIFIER, asking};
 use self::vault::{CONDUCTOR_KEY, Vault, fake_vault};
 
 const PLATFORM: &str = "external/platform.openapi.json";
@@ -236,9 +236,15 @@ impl Answer {
             (!value.is_empty()).then(|| value.to_owned())
         })
     }
+
+    /// The value of `name` in the query of where it sends the browser: a client's `code`, or the
+    /// `reason` it was refused.
+    pub fn back(&self, name: &str) -> Option<String> {
+        query_value(self.location(), name)
+    }
 }
 
-/// A request to conductor's platform API, sent as a browser of `console` would.
+/// A request to conductor's APIs, as a client sends it, or a browser on a page's behalf.
 pub struct Call<'a> {
     pub method: &'a str,
     /// As the contract names it.
@@ -286,14 +292,6 @@ impl<'a> Call<'a> {
 
     /// With `body` as JSON, from no browser.
     pub fn json(mut self, body: &Value) -> Self {
-        self.content_type = Some("application/json");
-        self.body = Some(body.to_string());
-        self
-    }
-
-    /// From the platform's own console, with `body` as JSON.
-    pub fn console_json(mut self, body: &Value) -> Self {
-        self.origin = Some(ORIGIN);
         self.content_type = Some("application/json");
         self.body = Some(body.to_string());
         self
@@ -349,6 +347,8 @@ pub struct Platformed {
     pub app: Mutex<Option<String>>,
     /// Each end user's platform token, by subject, once traded.
     pub tokens: Mutex<HashMap<String, String>>,
+    /// The code each act's sign-in came back with, by act, until it is performed with it.
+    pub act_codes: Mutex<HashMap<String, String>>,
 }
 
 pub async fn platformed() -> Platformed {
@@ -386,6 +386,7 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
         platform,
         app: Mutex::default(),
         tokens: Mutex::default(),
+        act_codes: Mutex::default(),
     }
 }
 
@@ -481,25 +482,24 @@ impl Platformed {
         }
     }
 
-    /// Starts a sign-in to `project` at `issuer`, redeeming `invitation` when given.
+    /// The answer of `CLI`'s sign-in to `project` at `issuer`, redeeming `invitation` when given.
     pub async fn start_at(&self, project: &str, issuer: &str, invitation: Option<&str>) -> Answer {
-        let mut body = json!({"issuer": issuer});
+        let mut extra = vec![("issuer", issuer)];
         if let Some(token) = invitation {
-            body["invitation"] = json!(token);
+            extra.push(("invitation", token));
         }
-        let path = "/v1/projects/{project_id}/sign-in";
-        self.send(Call::new("POST", path, &[project]).console_json(&body))
-            .await
+        self.authorize_at(project, &asking(CLI, &extra)).await
     }
 
-    /// A started sign-in to this project at `issuer`.
+    /// `CLI`'s sign-in to this project started at `issuer`, as the browser goes on to the provider.
     pub async fn start(&self, issuer: &str, invitation: Option<&str>) -> Started {
         let answer = self.start_at(&self.project, issuer, invitation).await;
-        assert_eq!(
-            answer.status,
-            200,
+        assert!(
+            answer
+                .location()
+                .starts_with(&format!("{issuer}/authorize?")),
             "{}",
-            String::from_utf8_lossy(&answer.body)
+            answer.location()
         );
         started(&answer)
     }
@@ -541,7 +541,8 @@ impl Platformed {
         self.egress.0.lock().unwrap().tokens.push_back(id_token);
     }
 
-    /// A completed sign-in of `subject` at `issuer`: the callback's answer.
+    /// A completed sign-in of `subject` at `issuer` through `CLI`: the callback's answer, which sends
+    /// the browser back to the client.
     pub async fn sign_in(&self, issuer: &str, subject: &str, invitation: Option<&str>) -> Answer {
         let started = self.start(issuer, invitation).await;
         let claims = self.claims(issuer, subject, &started.nonce).await;
@@ -549,20 +550,16 @@ impl Platformed {
         self.callback(Some(started.cookie), &started.state).await
     }
 
-    /// The session cookie of a project admin who redeemed the project's invitation.
+    /// The governance token `CLI` trades for the sign-in of a project admin who redeemed the
+    /// project's invitation with it.
     pub async fn admin(&self, subject: &str) -> String {
         let answer = self
             .sign_in(ISSUER, subject, Some(&self.invitation.clone()))
             .await;
-        assert_eq!(answer.location(), format!("/console/{}/", self.project));
-        session_cookie(&answer).unwrap()
-    }
-
-    /// The answer of the session route for a browser holding `cookie`.
-    pub async fn session(&self, project: &str, cookie: Option<String>) -> Answer {
-        let path = "/v1/projects/{project_id}/session";
-        self.send(Call::new("GET", path, &[project]).with_cookie(cookie))
-            .await
+        let code = answer.back("code").unwrap();
+        let traded = self.trade_code(CLI, &code, VERIFIER).await;
+        assert_eq!(traded.status, 200);
+        traded.json()["access_token"].as_str().unwrap().to_owned()
     }
 
     /// How many rows `table` holds, as the superuser sees them.
@@ -570,7 +567,7 @@ impl Platformed {
         let query = match table {
             "person" => "SELECT count(*) FROM person",
             "project_admin" => "SELECT count(*) FROM project_admin",
-            "console_session" => "SELECT count(*) FROM console_session",
+            "code" => "SELECT count(*) FROM sign_in WHERE code_hash IS NOT NULL",
             "claimed_admin" => "SELECT count(*) FROM claimed_admin",
             _ => "SELECT count(*) FROM record_entry WHERE kind = 'sign_in.refused'",
         };
@@ -581,12 +578,9 @@ impl Platformed {
     }
 }
 
-/// The sign-in an answer started.
+/// The sign-in an answer started, sending the browser to the provider with its cookie.
 pub fn started(answer: &Answer) -> Started {
-    let url = answer.json()["authorization_url"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let url = answer.location().to_owned();
     Started {
         cookie: format!(
             "__Host-xor_sign_in={}",
@@ -596,11 +590,4 @@ pub fn started(answer: &Answer) -> Started {
         nonce: query_value(&url, "nonce").unwrap(),
         url,
     }
-}
-
-/// The session cookie a callback's answer set, as a browser sends it back.
-pub fn session_cookie(answer: &Answer) -> Option<String> {
-    answer
-        .cookie("__Host-xor_session")
-        .map(|value| format!("__Host-xor_session={value}"))
 }

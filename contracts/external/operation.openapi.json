@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "paths": {
     "/v1/engine/key": {
@@ -793,7 +793,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "description": "The refusal's case, where a client draws the cases of one status apart; most refusals name none.",
             "enum": [
               "app_listed",
               "platform_client"

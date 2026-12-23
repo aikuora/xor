@@ -17,11 +17,11 @@ use super::super::application::hand_out_work;
 async fn a_run_asked_under_one_version_uses_that_versions_component_after_a_newer_deploy_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     let manifest = notes("api.notes.example", "Adds a note.");
     platform.deploy(&manifest).await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    assert_eq!(platform.approve_newest(&token).await.status, 200);
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
     let first = platform.tool_call("add_note").await.json();
     platform.deploy(&manifest).await;
     let second = platform.tool_call("add_note").await.json();
@@ -50,12 +50,12 @@ async fn a_run_asked_under_one_version_uses_that_versions_component_after_a_newe
 async fn a_run_whose_components_sha256_cannot_be_read_stays_queued_and_counts_nothing_in_postgres()
 {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     platform
         .deploy(&notes("api.notes.example", "Adds a note."))
         .await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    assert_eq!(platform.approve_newest(&token).await.status, 200);
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
     let asked = platform.tool_call("add_note").await.json();
     let admin = &platform.database.admin;
     let usage = || async {

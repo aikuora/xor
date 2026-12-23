@@ -1,7 +1,6 @@
-//! Identity's use cases: the issuers a person may sign in through, starting a sign-in, finding a
-//! request's project admin by the session cookie, signing out, the provider's callback, admin
+//! Identity's use cases: the issuers a person may sign in through, the provider's callback, admin
 //! acts, the token exchange with the check of its platform tokens, and a governance client's
-//! sign-in, code and governance tokens.
+//! sign-in, code and governance tokens, which name a request's project admin.
 
 mod acts;
 mod callback;
@@ -10,7 +9,7 @@ mod signed_in;
 mod tokens;
 
 pub use acts::{PerformRefusal, Proof, ask, perform};
-pub use callback::{CallbackRefusal, Landing, Returned, callback};
+pub use callback::{CallbackRefusal, Completed, Returned, callback};
 pub use governing::{
     Authorize, Governing, TokenRefusal, authorize, governor, sign_out_governance, trade,
 };
@@ -19,9 +18,9 @@ pub use tokens::{
 };
 
 use crate::database::{StoreError, Work};
-use crate::ids::{GovernanceTokenId, PersonId, ProjectId, SessionId};
+use crate::ids::{GovernanceTokenId, PersonId, ProjectId};
 
-use super::domain::{Address, Cookie, Lifetime, Purpose, SIGN_IN_SECONDS};
+use super::domain::{Address, Cookie, Purpose, SIGN_IN_SECONDS};
 pub use super::ports::ApprovalMade;
 use super::ports::{
     Binding, ClientRefusal, EgressError, IdentityStore, NewSignIn, Person, Providers, Refusals,
@@ -35,13 +34,6 @@ pub struct Ports<'a, S, P, R, T, F> {
     pub relying: &'a R,
     pub tenants: &'a T,
     pub refusals: &'a F,
-}
-
-/// Where console is served and how long its sessions last, as the operator configured them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Console {
-    pub address: Address,
-    pub lifetime: Lifetime,
 }
 
 /// Why a sign-in does not start.
@@ -84,33 +76,24 @@ pub struct Started {
 
 /// Why a request has no project admin.
 #[derive(Debug, thiserror::Error)]
-pub enum SessionRefusal {
-    #[error("no governance token or session of this project that counts; sign in")]
+pub enum GovernorRefusal {
+    #[error("no governance token of this project that counts; sign in")]
     Missing,
-    #[error("only a project admin of the project uses its console")]
+    #[error("only a project admin of the project governs it")]
     NotAdmin,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
-/// What a project admin's request is made through: a console session, or a governance token a
-/// client was issued.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Through {
-    Session(SessionId),
-    Token {
-        id: GovernanceTokenId,
-        client_id: String,
-    },
-}
-
-/// A project admin of `project`, through a session or a governance token that has not expired.
+/// A project admin of `project`, through a governance token that has not expired: its id, and the
+/// client it was issued to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admin {
     pub project: ProjectId,
     pub person: Person,
-    pub through: Through,
-    /// When the session or the token expires, in RFC 3339 in UTC.
+    pub token: GovernanceTokenId,
+    pub client_id: String,
+    /// When the token expires, in RFC 3339 in UTC.
     pub expires_at: String,
 }
 
@@ -122,10 +105,10 @@ impl Admin {
 }
 
 /// Where a sign-in ends, and whom the provider should sign in: a governance client's address and
-/// what its request is bound to, and the person it names; nothing for a console's sign-in.
-#[derive(Debug, Clone, Copy, Default)]
+/// what its request is bound to, and the person it names.
+#[derive(Debug, Clone, Copy)]
 pub struct Ending<'a> {
-    pub client: Option<&'a Binding>,
+    pub client: &'a Binding,
     pub login_hint: Option<&'a str>,
 }
 
@@ -149,7 +132,7 @@ pub async fn find_person(
     Ok(store.person(work, project, person).await?.id)
 }
 
-/// The issuers a person may sign in to `project`'s console through.
+/// The issuers a project admin of `project` signs in through.
 pub async fn providers(
     tenants: &impl Tenants,
     project: &ProjectId,
@@ -157,41 +140,12 @@ pub async fn providers(
     tenants.issuers(project).await
 }
 
-/// Starts a sign-in at `project`'s provider `issuer`, redeeming the invitation whose token is
-/// `invitation` when one is given.
-pub async fn start<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
-    ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
-    project: &ProjectId,
-    issuer: &str,
-    invitation: Option<&str>,
-) -> Result<Started, StartRefusal> {
-    let purpose = match invitation {
-        Some(token) => Purpose::Redeem(
-            ports
-                .tenants
-                .open_invitation(project, token)
-                .await?
-                .ok_or(StartRefusal::Invitation)?,
-        ),
-        None => Purpose::SignIn,
-    };
-    begin(
-        ports,
-        console,
-        (project, issuer),
-        &purpose,
-        Ending::default(),
-    )
-    .await
-}
-
 /// Keeps a sign-in for `purpose`, ending as `ending` says, and builds its authorization request at
 /// the provider's endpoint, which `egress` answers; a provider `egress` answers without one,
 /// believed only for its key set, is refused as one that cannot be believed.
 async fn begin<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
+    address: &Address,
     (project, issuer): (&ProjectId, &str),
     purpose: &Purpose,
     ending: Ending<'_>,
@@ -205,7 +159,7 @@ async fn begin<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: R
     let authorization_endpoint = discovered
         .authorization_endpoint
         .ok_or(StartRefusal::Provider)?;
-    let redirect_uri = console.address.callback();
+    let redirect_uri = address.callback();
     let request = Request {
         issuer,
         client_id: &client_id,
@@ -237,43 +191,4 @@ async fn begin<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: R
             secret,
         },
     })
-}
-
-/// The project admin whose session `cookie` holds, in `project` only: a cookie of another project,
-/// or one whose project was changed, finds no one. The role is checked again on every request.
-pub async fn admin(
-    store: &impl IdentityStore,
-    tenants: &impl Tenants,
-    project: &ProjectId,
-    cookie: Option<Cookie>,
-) -> Result<Admin, SessionRefusal> {
-    let cookie = cookie
-        .filter(|cookie| cookie.project == *project)
-        .ok_or(SessionRefusal::Missing)?;
-    let session = store
-        .session(&cookie)
-        .await?
-        .ok_or(SessionRefusal::Missing)?;
-    let person = (
-        session.person.issuer.as_str(),
-        session.person.subject.as_str(),
-    );
-    if !tenants.is_admin(project, person).await? {
-        return Err(SessionRefusal::NotAdmin);
-    }
-    Ok(Admin {
-        project: project.clone(),
-        person: session.person,
-        through: Through::Session(session.id),
-        expires_at: session.expires_at,
-    })
-}
-
-/// Ends `admin`'s session, so its cookie opens nothing, copied or not; a governance token has no
-/// session to end.
-pub async fn sign_out(store: &impl IdentityStore, admin: &Admin) -> Result<(), StoreError> {
-    match &admin.through {
-        Through::Session(session) => store.end_session(&admin.project, session).await,
-        Through::Token { .. } => Ok(()),
-    }
 }

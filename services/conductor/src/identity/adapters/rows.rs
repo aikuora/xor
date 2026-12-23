@@ -1,21 +1,17 @@
-//! How identity's rows in PostgreSQL read into its domain: a sign-in and its purpose, a session,
-//! an act.
+//! How identity's rows in PostgreSQL read into its domain: a sign-in and its purpose, an act.
 
 use protocol::ProviderKind;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::database::{StoreError, unknown};
-use crate::ids::{ActId, InvitationId, PersonId, SessionId, VersionId};
+use crate::ids::{ActId, InvitationId, VersionId};
 
 use super::super::domain::{Act, ActKind, ActState, Purpose, Target};
-use super::super::ports::{Binding, Person, Session, SignIn};
-
-/// A session's columns, then its person's, with its expiry in RFC 3339.
-pub type SessionRow = (String, String, String, String, String);
+use super::super::ports::{Binding, SignIn};
 
 /// A sign-in's columns: its id, provider and authorization request, its purpose's, then its
-/// client's, all or none.
+/// client's.
 pub type SignInRow = (
     String,
     String,
@@ -24,11 +20,10 @@ pub type SignInRow = (
     String,
     Option<String>,
     Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
+    String,
+    String,
+    String,
+    String,
 );
 
 /// The sign-in a row keeps.
@@ -40,29 +35,24 @@ pub fn sign_in(row: SignInRow) -> Result<SignIn, StoreError> {
         verifier,
         name,
         invitation,
-        session,
         act,
         client_id,
-        redirect,
+        redirect_uri,
         state,
         challenge,
     ) = row;
-    let client = match (client_id, redirect, state, challenge) {
-        (Some(client_id), Some(redirect_uri), Some(state), Some(challenge)) => Some(Binding {
-            client_id,
-            redirect_uri,
-            state,
-            challenge,
-        }),
-        _ => None,
-    };
     Ok(SignIn {
         id,
         issuer,
         nonce,
         verifier,
-        purpose: purpose(&name, invitation, session, act)?,
-        client,
+        purpose: purpose(&name, invitation, act)?,
+        client: Binding {
+            client_id,
+            redirect_uri,
+            state,
+            challenge,
+        },
     })
 }
 
@@ -75,38 +65,18 @@ fn id<T>(
     parse(&text).map_err(|error| unknown(&error.0))
 }
 
-/// The purpose a sign-in's columns name: reauthenticating names the act, and the session that
-/// asked it unless a governance token did.
+/// The purpose a sign-in's columns name: reauthenticating names the act.
 fn purpose(
     name: &str,
     invitation: Option<String>,
-    session: Option<String>,
     act: Option<String>,
 ) -> Result<Purpose, StoreError> {
-    match (name, session) {
-        ("redeem", _) => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
-        ("sign_in", _) => Ok(Purpose::SignIn),
-        ("reauthenticate", None) => Ok(Purpose::Act(id(act, ActId::parse)?)),
-        ("reauthenticate", session) => Ok(Purpose::Reauthenticate {
-            session: id(session, SessionId::parse)?,
-            act: id(act, ActId::parse)?,
-        }),
-        (other, _) => Err(unknown(other)),
+    match name {
+        "redeem" => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
+        "sign_in" => Ok(Purpose::SignIn),
+        "reauthenticate" => Ok(Purpose::Act(id(act, ActId::parse)?)),
+        other => Err(unknown(other)),
     }
-}
-
-pub fn session(
-    (id, person, issuer, subject, expires_at): SessionRow,
-) -> Result<Session, StoreError> {
-    Ok(Session {
-        id: SessionId::parse(&id).map_err(|error| unknown(&error.0))?,
-        person: Person {
-            id: PersonId::parse(&person).map_err(|error| unknown(&error.0))?,
-            issuer,
-            subject,
-        },
-        expires_at,
-    })
 }
 
 /// The act a row of `act` keeps: its kind, about what it names; `None` for an act asked before

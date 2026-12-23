@@ -5,15 +5,15 @@ external call before `egress` sends it. It also makes the operator's projects wi
 providers they trust, passes each provider's client secret, sealed by the operator's tool, to
 `vault` unopened, makes the credentials that let a builder deploy a project, keeps each version a
 builder deploys with the manifest its build read, and answers what waits for a project admin. It
-signs a project's admins in to `console` at the project's OIDC providers, through `egress`, keeps
-their sessions, and serves `console`'s files; a governance client the installer registers signs
-them in the same way for a short-lived governance token. A project admin governs there: they approve a
-version's changes, which writes the Grants, enter each connector's credential, sealed in the
-browser and passed to `vault` unopened, and revoke a Grant or a credential, after which no call
-they allowed is recorded or sent. It keeps an app's sessions with the agents of a project's newest
-version and takes each turn through the model and the tools it chooses. It serves flow 1, the
-governed write, the start of flow 2, the
-deploy, flow 3, a project admin's sign-in, and what a project admin governs in console.
+is headless: it serves no page. A governance client the installer registers signs a project's
+admins in at the project's OIDC providers, through `egress`, for a short-lived governance token,
+and they govern through the governance API with it: they approve a version's changes, which writes
+the Grants, enter each connector's credential, sealed by the client and passed to `vault`
+unopened, and revoke a Grant or a credential, after which no call they allowed is recorded or
+sent. It keeps an app's sessions with the agents of a project's newest version and takes each turn
+through the model and the tools it chooses. It serves flow 1, the governed write, the start of
+flow 2, the deploy, flow 3, a project admin's sign-in, and what a project admin governs through
+the governance API.
 
 ## How it works
 
@@ -46,10 +46,9 @@ each project's routes only that project's process, with the project's own key; a
 routes only `egress`, with the key from the file `XOR_CONDUCTOR_RECORD_KEY_FILE`.
 `XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
 or http only on `localhost`, `127.0.0.1` or `[::1]`, since a browser keeps `__Host-` cookies only
-from a secure origin; the provider sends the browser back to its `/v1/sign-in/callback`, and every
-console request that changes something must come from it. `XOR_CONDUCTOR_SESSION_LIFETIME` is how
-long a console session lasts, such as `90s`, `30m` or `12h`, positive and at most `12h`, the
-default. `XOR_CONDUCTOR_TOKEN_KEYS_FILE` is the file of the keys platform tokens are signed with
+from a secure origin; the provider sends the browser back to its `/v1/sign-in/callback`, and it
+issues the platform and governance tokens and names their audiences.
+`XOR_CONDUCTOR_TOKEN_KEYS_FILE` is the file of the keys platform tokens are signed with
 (a Compose secret): one or two lines, each an Ed25519 private key in PKCS#8, in base64; the first
 signs, and each checks and is published, so a key rotates in three deploys: added second, moved
 first, then removed once a token lifetime has passed. `XOR_CONDUCTOR_REQUEST_KEYS_FILE` is the
@@ -76,8 +75,7 @@ fed, such as `30d` or `36h`, at least `1d`, `30d` by default. `XOR_CONDUCTOR_MOD
 is how long `egress` reads a model's answer, as
 `egress`'s own `XOR_EGRESS_MODEL_CALL_TIME` sets it, which it must equal: positive and at most
 `600s`, the default; `conductor` takes a model call recorded longer ago than that and three of
-`link`'s call time limits for lost. Only a test that waits for a lost call shortens it. `XOR_CONDUCTOR_CONSOLE_DIR` is the folder of `console`'s build, read whole at start and
-served under `/console/`; without it no console is served. `XOR_CONDUCTOR_LOCAL_ISSUERS=true` lets a
+`link`'s call time limits for lost. Only a test that waits for a lost call shortens it. `XOR_CONDUCTOR_LOCAL_ISSUERS=true` lets a
 project trust an `http://localhost` issuer, such as a local Dex; only the local stack sets it, and
 without it a project trusts only `https://` issuers. `XOR_CONDUCTOR_TEAM_ISSUER` is the team issuer,
 which signs in the builder's team, as JSON with exactly `issuer` and the engine's `client_id` there
@@ -113,7 +111,7 @@ flowchart LR
   metering -- "is this the operator's project?" --> tenancy
   tenancy["tenancy: operator, projects, providers, apps, project admins, deploy credentials"]
   deploys["deploys: versions, builds, what waits"]
-  identity["identity: people, sign-ins, sessions, governance tokens, acts, platform tokens"]
+  identity["identity: people, sign-ins, governance tokens, acts, platform tokens"]
   credentials["credentials: each connector's credential and model provider's key, live or revoked"]
   vault(["vault"])
   egress(["egress"])
@@ -316,7 +314,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   rolled back with it. Each append also notifies `xor_record` with its project's id, delivered at
   commit. Entries recorded before numbering keep no `seq`. An entry names the run it is about; for
   a refused sign-in to
-  `console`, the issuer and subject of the person refused; for what a project admin did, the person
+  govern, the issuer and subject of the person refused; for what a project admin did, the person
   who acted; for a model call, the person of its session; and for a revocation and each refusal it
   caused, the revocation. An approval's answer names the person who asked, the person who answered,
   as who approved it when approved, and the tree's version and node; its expiry, the person who
@@ -438,7 +436,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   secret presented with every app of that client id. A unique index over every project's rows lets
   one project only list an issuer's client id, and the project's own platform client there is
   refused; performing `add_app` answers each refusal with `409` and the error's `reason`,
-  `app_listed` or `platform_client`, which no other answer carries, so `console` tells them
+  `app_listed` or `platform_client`, which no other answer carries, so a client tells them
   apart. Removing an app deletes its row holding its tokens alone (a transaction-scoped advisory
   lock per project and client id, which each exchange and each token's check holds shared), so each
   is judged wholly before or after it; adding it again writes a new `added_at`. Interface:
@@ -448,7 +446,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   not stored, and the engine's at the team issuer for a team project), `trusted_issuers`,
   `is_team_project`, `keep_claim`, `open_invitation`, `redeem`, `is_project_admin`,
   `operated_project` (the project an operation route names, when its operator made it), `add_app`, `remove_app`, `authenticated_app`, `app_added`,
-  `is_app`, the operation routes and `console`'s route of the apps. Its `CredentialStore` port is
+  `is_app`, the operation routes and the governance route of the apps. Its `CredentialStore` port is
   served by conductor's client of `vault`
   (`vault.rs`), which credentials uses too.
 - **deploys** owns `version` and `version_artifact`. An upload with a deploy credential of the
@@ -479,20 +477,20 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   before, counting only the connectors and endpoints some tool uses, since nothing else can be
   called. What an earlier approval covers carries over, so a deploy that changes nothing approvable
   waits for no one, and what is removed waits for no one either. A version is `active` once kept;
-  the newest active one is the project's, and its changes are what `console` shows waiting, with
+  the newest active one is the project's, and its changes are what the governance API answers waiting, with
   every text the builder deployed, such as a tool's description, as plain JSON data. A model
   provider waits for no approval, since entering its key is the project admin's consent: the deploy
   API's answer names each one the version declares with its kind and whether a key is entered for
   that name and kind, as credentials answers it, who deployed it, and its review as governance
   answers it: whether the setting requires one, the approvals its changes hold that did not pass
   them, and how many more they need, none unless it is the newest active version and its changes
-  wait. Interface: the deploy routes, `console`'s route of
+  wait. Interface: the deploy routes, the governance route of
   the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
   transaction, `newest_agent`, an agent of the newest version with its model, provider and the
   tools it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in
   another module's transaction, and the
   work routes for builds, their components and the projects with work.
-- **identity** owns `person`, `sign_in`, `console_session`, `governance_token` and `act`. A sign-in starts at one of
+- **identity** owns `person`, `sign_in`, `governance_token` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and a provider it answers without an authorization endpoint,
   one it believes only for its key set, is refused as one it cannot believe; `openidconnect`,
@@ -504,7 +502,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   client secret, and the ID token must be signed with RS256 by a key of the provider's set, asked
   again once by its key id when the set does not hold it, and name the provider as issuer, the
   platform's client id as audience, the sign-in's nonce, and an expiry not yet past. Redeeming an
-  invitation names the person a project admin; any other sign-in opens a session only for one, and
+  invitation names the person a project admin; any other sign-in goes on only for one, and
   anyone else is refused, with a record entry naming their issuer and subject and no person kept,
   at most 5 entries per person an hour. At the team issuer, `egress` exchanges the code with a
   client assertion (RFC 7523) in place of a secret: signed EdDSA with the engine's own key, naming
@@ -512,17 +510,14 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   the issuer's discovery document names as `aud`, a random `jti`, and an expiry 60 seconds on. The
   ID token gets the same checks, then its `xor_project_admin` claim, a list of at most 256 project
   ids, counts only when it names this project: the person is then kept and named a project admin,
-  and otherwise their `claimed_admin` row is deleted and they are refused as anyone else is. A session, cookie `__Host-xor_session` (`SameSite=Strict`),
-  keeps the provider's ID and access tokens, which never reach the browser, never a refresh token,
-  counts only in its project, lasts `XOR_CONDUCTOR_SESSION_LIFETIME`, and is deleted at sign-out,
-  or, once expired, when the project's next session opens, so its tokens are not kept longer.
+  and otherwise their `claimed_admin` row is deleted and they are refused as anyone else is. Only
+  the provider's ID token is read, and none of its tokens is kept.
   An act is asked for with what it is about: approving a version's changes names the version and
   its manifest's hash, entering or revoking a credential names the connector, or the purpose
   `model` and a model provider's name and kind for its key, and entering one is
   answered with its ticket and the project's public key and its id, which `vault` makes. It is
-  answered with a sign-in at the session person's issuer with `prompt=login` and `max_age=0`, and
-  performed once, by the same session, only after an ID token whose `auth_time` is no older than
-  the act, no later than now give or take 60 seconds of clock skew, and within 5 minutes of it: the act's row stays held while its effect is performed, by
+  performed once, only after the sign-in made for it brought an ID token whose `auth_time` is no
+  older than the act, no later than now give or take 60 seconds of clock skew, and within 5 minutes of it: the act's row stays held while its effect is performed, by
   governance or credentials through the `Effects` port, and is marked performed only once the
   effect succeeded, so a refused effect leaves it to perform again and none is performed twice.
   Entering a credential carries exactly one sealed credential naming the act's ticket. A redemption
@@ -531,8 +526,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   the client, one of its redirect addresses, its `state`, its PKCE `S256` challenge and, optionally,
   the issuer (the project's only one otherwise), a `login_hint` passed on to the provider, an
   invitation or an act; an unknown client or an address it did not register is answered 400 and
-  the browser is sent nowhere. The sign-in is made as console's, and its row also keeps the client,
-  the address, the `state` and the challenge. Once its person is admitted, the callback sends the
+  the browser is sent nowhere. Every sign-in is a client's: its row keeps the client, the address,
+  the `state` and the challenge, and a return that finds no sign-in of its browser waiting for its
+  state is answered 400, the browser sent nowhere. Once its person is admitted, the callback sends the
   browser back to that address with a one-time code, 32 random bytes kept only as their SHA-256,
   for 60 seconds, and the client's `state`; a refusal goes back with `error=access_denied`, its
   `reason` and the `state`. The client trades the code at `governance/token`, a form with its
@@ -546,14 +542,14 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   admin a governance token names (`Governor`): signed by a key kept, of the kind `at+jwt`, of this
   platform for the path's project's governance API, its row unexpired and not ended, its client
   still registered and its person still a project admin, checked again on every request; any other
-  token answers the same 401, and someone no longer a project admin 403. Without `Authorization`
-  the session cookie is taken, checked as before, and every one of its requests that changes
-  something needs the `Origin` too (`governed`); a request with both is refused. Every body but the
-  trade's is JSON. The governance routes alone answer across origins (`cross_origin`), and only to
+  token answers the same 401, and someone no longer a project admin 403. A request that carries a
+  cookie, alone or beside a token, answers the same 401, since no cookie is a credential there, and
+  the token is checked before the body (`governed`). Every body but the trade's is JSON. The governance routes alone answer across origins (`cross_origin`), and only to
   an origin a registered client lists: a preflight with `204`, allowing `GET` and `POST`,
   `authorization` and `content-type` for 600 seconds, and every other answer with that origin,
   never with credentials, so a page sends no cookie across origins; every answer varies by
-  `Origin`, and any other origin or route gets no CORS header. `governance` reads the token's person, and `governance/sign-out` ends that token
+  `Origin`, and any other origin or route gets no CORS header. No path serves a page, so none can
+  be framed. `governance` reads the token's person, and `governance/sign-out` ends that token
   or, with `{"all": true}`, every governance token of the person in the project. An act asked with
   a governance token keeps it, and is answered without a sign-in: the client sends its person to
   `authorize` with the act, which only that client may, and the sign-in is made at the act's
@@ -591,9 +587,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   added again since, holding the app and then the person's row until that transaction ends, so a
   sign-out or the app's removal is wholly before or after what the route changes. Any failure
   answers the same `401`, also once a check of a later transaction of the route fails, and a
-  request with `console`'s cookie is refused there. Interface:
-  `platform_router`, `governance_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`,
-  `Lifetime`, `Governor`, `governed`, `Governing`, `Clients`, `read_clients`, `EmptyBody`,
+  request's cookie is no credential there. Interface:
+  `platform_router`, `governance_router`, `PgIdentity`, `EgressApi`, `Address`, `Governor`, `governed`, `Governing`, `Clients`, `read_clients`, `EmptyBody`,
   `Bearer`, `Acting`, `Caller`, `ActingError`, `EndUser`, `token_counts`, `Signing`, `TokenKeys`
   and `TokenLifetime`.
 - **credentials** owns `connector_credential`: whether a live credential is entered for each
@@ -620,7 +615,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   the model providers' route answer it too. Its revocation is `confirmed` once `vault` deleted it
   and every model call through it has its outcome or was marked uncertain. Interface: `enter`,
   `revoke`, `enter_model`, `revoke_model`, `revocation`, `standing`, `model_key`,
-  `model_key_standing`, and `console`'s routes of each connector with where its credential stands
+  `model_key_standing`, and the governance routes of each connector with where its credential stands
   and of each declared model provider with where its key stands.
 - **agents** owns `session` and `session_event`. A session is opened with an agent the project's
   newest version declares, by the end user whose platform token opens it, who alone reads,
@@ -716,15 +711,6 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   own key, or any key of that form, anywhere but on that project's routes. Interface: `Callers`,
   `admit`, which `conductor serve` layers on every internal route.
 
-`console`'s files are served outside any module (`console.rs`): read whole at start from
-`XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its
-`index.html`, and every file with `Content-Security-Policy: default-src 'none'; script-src 'self';
-style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none';
-form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types
-'none'`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`,
-`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, so an invitation's token in
-its page's address leaves with no request.
-
 A run:
 
 ```mermaid
@@ -767,11 +753,11 @@ and their approvals, each read with its interface tree and answered with an acti
 tree's version, sessions with their messages, events and stream, each with an end user's platform
 token as a bearer token, answered `401` with `WWW-Authenticate: Bearer error="invalid_token"`
 whatever failed), the [governance API](../../contracts/external/governance.openapi.json)
-(`console`'s sign-in, sessions, acts, the apps, the version that waits, the Grants, revoking
-one, each connector's credential, each declared model provider's key, where a revocation stands
-and the review setting, every one of which checks the
-session and the project-admin role again, and whose requests that change something must carry the
-platform's `Origin` and a JSON body, or are answered `403` and `415`), the
+(a governance client's sign-in and its governance token, acts, the apps, the version that waits,
+the Grants, revoking one, each connector's credential, each declared model provider's key, where a
+revocation stands and the review setting, every one of which checks the governance token and the
+project-admin role again, refuses a request that carries a cookie with `401`, and takes only a
+JSON body, or answers `415`), the
 [operation API](../../contracts/external/operation.openapi.json) (projects, team projects among
 them, each provider's sealed client secret and deploy credentials, each naming the person who
 deploys with it or no one, the engine's own public key, a
@@ -1038,7 +1024,7 @@ the system's direction repository: a deploy credential is checked inside its pro
 another project is not found, and a provider's stored client secret is never replaced, so an
 operator cannot lock a project's admins out
 (`an_operator_replacing_a_stored_client_secret_is_refused_in_postgres`). Identity, whose list is
-`security/identity.md`: each attack on a sign-in, an ID token, a session or an act has a test named
+`security/identity.md`: each attack on a sign-in, an ID token, a governance token or an act has a test named
 as the attack in `src/identity/tests/`, against PostgreSQL and a fake of `egress` that signs ID
 tokens with an RSA key made at test time. Approvals, credentials and the action record's attacks
 on what a project admin governs have tests named as the attack in `src/governance/tests.rs`,
@@ -1104,7 +1090,7 @@ record
 a replayed call that differs from its step ends the run `diverged`, and a step sent with no answer
 known is never sent again. The approval of a step's exact effect, in
 `src/governance/tests/approvals.rs`: it is read and answered only with the platform token of the
-person who asked, never with no token, console's session, another person's token or another
+person who asked, never with no token, a governance token, another person's token or another
 person's approval; of concurrent answers exactly one counts, and a replay is refused; an answer
 naming another tree version, or a node that is no action of the tree, is refused and nothing
 leaves; one after a rejection or an expiry is refused; an approval expires once, by the sweep or
@@ -1278,7 +1264,8 @@ sequenceDiagram
   A-->>H: 201 with the outcome's entry
 ```
 
-Approving a version's changes, an act `console` asks for and performs after a new sign-in:
+Approving a version's changes, an act a governance client asks for and performs after a new
+sign-in:
 
 ```mermaid
 sequenceDiagram
@@ -1288,8 +1275,8 @@ sequenceDiagram
   participant S as PgGovernance
   participant D as deploys
   participant R as record
-  H->>I: perform(session, act, payload)
-  I->>I: hold the act: same session, not performed, fresh auth_time, its payload
+  H->>I: perform(governance token, act, payload with the sign-in's code and verifier)
+  I->>I: hold the act: same person, its code spent for the token's client, fresh auth_time, its payload
   I->>G: approve_changes(project, person, version, manifest hash)
   G->>S: hold the project's review, then its setting and the version's review
   G->>D: the newest version, its hash, uses and deployer, in the same transaction
@@ -1316,7 +1303,7 @@ the project's public key:
 
 ```mermaid
 sequenceDiagram
-  participant B as console
+  participant B as governance client
   participant H as identity acts adapter
   participant C as credentials application
   participant V as vault
@@ -1340,7 +1327,7 @@ Revoking a Grant or a credential, and reading where the revocation stands:
 
 ```mermaid
 sequenceDiagram
-  participant H as console routes
+  participant H as governance routes
   participant A as governance or credentials application
   participant S as store
   participant Q as runs
@@ -1398,16 +1385,19 @@ sequenceDiagram
   A->>E: exchange the code with the verifier
   A->>E: the provider's key set, again by key id if needed
   A->>A: verify the ID token: RS256, issuer, audience, expiry, nonce
-  alt an act's sign-in
-    A->>S: auth_time no older than the act, same person and session
-    H-->>H: 303 to /console/<project>/?act=<id>
+  alt no sign-in of this cookie waits for that state
+    H-->>H: 400, the browser sent nowhere
+  else an act's sign-in
+    A->>S: auth_time no older than the act, same person, asked through the same client
+    A->>S: a one-time code for the client
+    H-->>H: 303 to the client's redirect address with the code and its state
   else an invitation redeemed, or a project admin
     A->>T: redeem the invitation, or is a project admin?
-    A->>S: the person, and a new session
-    H-->>H: 303 to /console/<project>/ with __Host-xor_session
+    A->>S: the person, and a one-time code for the client
+    H-->>H: 303 to the client's redirect address with the code and its state
   else anyone else
     A->>R: record sign_in.refused with issuer and subject, at most 5 an hour
-    H-->>H: 303 to /console/<project>/?refused=not-admin
+    H-->>H: 303 to the client's redirect address with error=access_denied, reason=not-admin
   end
 ```
 

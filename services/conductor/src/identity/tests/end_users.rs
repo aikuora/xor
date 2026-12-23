@@ -1,7 +1,7 @@
 //! Every end user's route takes the person a platform token names: signed by a key the platform
 //! keeps, of this platform and this project, of the kind `at+jwt`, and still counting by the
-//! database's clock. Each failure answers the same 401, which never says why; `console`'s cookie is
-//! no token there, and a token is no session on `console`'s routes. A sign-out is judged wholly
+//! database's clock. Each failure answers the same 401, which never says why; and a platform token
+//! is no governance token on the governance API's routes. A sign-out is judged wholly
 //! before or after each exchange and each call of an end user's route, which checks its token in
 //! the work it changes things in.
 
@@ -37,11 +37,11 @@ const APPS: &str = "/v1/projects/{project_id}/apps";
 
 impl Platformed {
     /// The answer of an end user's call, reading a session no one opened, with `authorization`
-    /// and `cookie` as sent.
-    async fn reading(&self, authorization: Option<String>, cookie: Option<String>) -> Answer {
+    /// as sent.
+    async fn reading(&self, authorization: Option<String>) -> Answer {
         let call = Call {
             authorization,
-            ..Call::new("GET", SESSION, &[&self.project, NO_SESSION]).with_cookie(cookie)
+            ..Call::new("GET", SESSION, &[&self.project, NO_SESSION])
         };
         self.send(call).await
     }
@@ -49,7 +49,7 @@ impl Platformed {
     /// Whether `token` counts on an end user's route: it gets past to the 404 of a session no one
     /// opened, where any other token gets the 401 that never says why.
     pub(super) async fn counts(&self, token: &str) -> bool {
-        let answer = self.reading(Some(format!("Bearer {token}")), None).await;
+        let answer = self.reading(Some(format!("Bearer {token}"))).await;
         refused_or_not_found(&answer);
         answer.status == 404
     }
@@ -130,13 +130,13 @@ async fn an_end_users_call_without_a_platform_token_or_with_a_providers_id_token
     let platform = platformed().await;
     let token = platform.fresh_token(END_USER).await;
     assert!(platform.counts(&token).await);
-    let missing = platform.reading(None, None).await;
+    let missing = platform.reading(None).await;
     assert_eq!(missing.status, 401);
     refused_or_not_found(&missing);
     let id_token = platform.key.sign(&platform.id_claims(END_USER).await);
     assert!(!platform.counts(&id_token).await);
     let basic = platform
-        .reading(Some(basic(APP, &platform.app_secret().await)), None)
+        .reading(Some(basic(APP, &platform.app_secret().await)))
         .await;
     assert_eq!(basic.status, 401);
     for nothing in ["", "not-a-token", "a.b.c"] {
@@ -318,39 +318,19 @@ async fn a_revocation_through_another_app_or_of_an_altered_token_signs_no_one_ou
 }
 
 #[tokio::test]
-async fn consoles_session_cookie_on_an_end_users_route_is_refused_in_postgres() {
+async fn a_platform_token_on_a_governance_route_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let cookie = platform.reading(None, Some(session.clone())).await;
-    assert_eq!(cookie.status, 401);
-    refused_or_not_found(&cookie);
+    let governing = platform.admin(ADMIN).await;
     let token = platform.fresh_token(END_USER).await;
-    let both = platform
-        .reading(Some(format!("Bearer {token}")), Some(session))
-        .await;
-    assert_eq!(both.status, 401);
-    refused_or_not_found(&both);
-}
-
-#[tokio::test]
-async fn a_platform_token_on_a_console_route_is_refused_in_postgres() {
-    let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let token = platform.fresh_token(END_USER).await;
-    let listed = platform.read(&session, APPS, &[&platform.project]).await;
+    let listed = platform.read(&governing, APPS, &[&platform.project]).await;
     assert_eq!(listed.status, 200);
-    for cookie in [None, Some(session.clone())] {
-        let read = Call::new("GET", APPS, &[&platform.project])
-            .with_cookie(cookie.clone())
-            .with_token(&token);
-        assert_eq!(platform.send(read).await.status, 401);
-        let body = json!({"kind": "enter_credential", "connector": "notes"});
-        let asked = Call::new("POST", ACTS, &[&platform.project])
-            .console_json(&body)
-            .with_cookie(cookie)
-            .with_token(&token);
-        assert_eq!(platform.send(asked).await.status, 401);
-    }
+    let read = Call::new("GET", APPS, &[&platform.project]).with_token(&token);
+    assert_eq!(platform.send(read).await.status, 401);
+    let body = json!({"kind": "enter_credential", "connector": "notes"});
+    let asked = Call::new("POST", ACTS, &[&platform.project])
+        .json(&body)
+        .with_token(&token);
+    assert_eq!(platform.send(asked).await.status, 401);
 }
 
 /// `PgIdentity`'s people, pausing once an exchange's work holds the person it read until the test

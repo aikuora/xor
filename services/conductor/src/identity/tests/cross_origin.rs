@@ -1,6 +1,7 @@
 //! Calls across origins: only an origin a registered governance client calls from gets a
 //! cross-origin answer, and only from the governance routes, never with credentials; a cross-site
-//! request a page sends without asking first carries no credential, and is refused.
+//! request a page sends without asking first carries no credential, and is refused. No page of the
+//! engine's is served anywhere, so none can be framed.
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request};
@@ -9,9 +10,9 @@ use tower::ServiceExt;
 
 use crate::platform::testing::ORIGIN;
 
-use super::clients::{GOVERNOR, SIGN_OUT, TOKEN, WEB};
+use super::clients::{CLI, GOVERNOR, SIGN_OUT, TOKEN, WEB};
 use super::governed::{ACTS, ADMIN};
-use super::{Call, Platformed, platformed};
+use super::{Call, ISSUER, Platformed, platformed};
 
 /// The origin the browser's client calls from, as the tests register it.
 const WEB_ORIGIN: &str = "https://admin.acme.example";
@@ -147,9 +148,11 @@ async fn only_a_registered_origin_may_read_a_governance_answer_and_never_with_cr
 #[tokio::test]
 async fn a_cross_site_request_carries_no_credential_and_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    platform.admin(ADMIN).await;
     let token = platform.governance_token(WEB, ADMIN).await;
     let asked = json!({"kind": "enter_credential", "connector": "notes"}).to_string();
+    // A sign-in under way leaves its cookie in the browser, which a page's request may carry.
+    let started = platform.client_start(CLI, &[("issuer", ISSUER)]).await;
     // What a page sends without asking first: a form, from its own origin, with no
     // `Authorization` header, which only a preflight could add.
     let sent = |origin: &'static str, content_type: &'static str, cookie: Option<String>| {
@@ -160,27 +163,56 @@ async fn a_cross_site_request_carries_no_credential_and_is_refused_in_postgres()
         call
     };
     for content_type in ["text/plain", "application/x-www-form-urlencoded"] {
-        // Without a token, only a request from the platform's own origin is read any further.
-        let bare = sent("https://evil.example", content_type, None);
-        assert_eq!(platform.send(bare).await.status, 403, "{content_type}");
-        // A browser sends the session's cookie, `SameSite=Strict`, to no other site; a page of a
-        // site's other origin that it reaches anyway is still refused.
-        for origin in ["https://evil.example", WEB_ORIGIN] {
-            let with_cookie = sent(origin, content_type, Some(session.clone()));
-            assert_eq!(platform.send(with_cookie).await.status, 403, "{origin}");
+        for origin in ["https://evil.example", WEB_ORIGIN, ORIGIN] {
+            let bare = sent(origin, content_type, None);
+            assert_eq!(platform.send(bare).await.status, 401, "{origin}");
+            let with_cookie = sent(origin, content_type, Some(started.cookie.clone()));
+            assert_eq!(platform.send(with_cookie).await.status, 401, "{origin}");
         }
     }
-    // Even a registered client's own page sends its session's cookie nowhere: its preflight
-    // allows no credentials, and its JSON from that origin is refused with one.
+    // Even a registered client's own page sends no cookie: its preflight allows no credentials,
+    // and its JSON with a cookie beside its token is refused.
     let (_, preflight) = platform.preflight(ACTS, WEB_ORIGIN, "POST").await;
     assert_eq!(header(&preflight, "access-control-allow-credentials"), None);
     let mut with_cookie = Call::new("POST", ACTS, &[&platform.project])
         .json(&json!({"kind": "enter_credential", "connector": "notes"}))
-        .with_cookie(Some(session));
+        .with_token(&token)
+        .with_cookie(Some(started.cookie));
     with_cookie.origin = Some(WEB_ORIGIN);
-    assert_eq!(platform.send(with_cookie).await.status, 403);
+    assert_eq!(platform.send(with_cookie).await.status, 401);
     // A token comes only with JSON, which needs a preflight first.
     let mut form = sent(WEB_ORIGIN, "text/plain", None).with_token(&token);
     form.origin = Some(WEB_ORIGIN);
     assert_eq!(platform.send(form).await.status, 415);
+}
+
+#[tokio::test]
+async fn no_page_is_served_for_another_site_to_frame_in_postgres() {
+    let platform = platformed().await;
+    let project = platform.project.clone();
+    let invitation = platform.invitation.clone();
+    for path in [
+        "/".to_owned(),
+        "/index.html".to_owned(),
+        "/console".to_owned(),
+        "/console/".to_owned(),
+        format!("/console/{project}/"),
+        format!("/console/{project}/index.html"),
+        format!("/console/{project}/invitations/{invitation}"),
+        "/console/assets/console.css".to_owned(),
+        format!("/projects/{project}/"),
+    ] {
+        let request = Request::builder()
+            .uri(path.as_str())
+            .header("accept", "text/html")
+            .body(Body::empty())
+            .unwrap();
+        let answer = platform.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), 404, "{path}");
+        let media = answer.headers().get("content-type");
+        assert!(
+            media.is_none_or(|media| !media.to_str().unwrap().contains("html")),
+            "{path}"
+        );
+    }
 }

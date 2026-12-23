@@ -170,7 +170,8 @@ pub async fn deploy_credential(
     store.deploy_credential(project, secret).await
 }
 
-/// The name the operator gave `project`, as `console` shows it; `None` for no such project.
+/// The name the operator gave `project`, as a governance client shows it; `None` for no such
+/// project.
 pub async fn project_name(
     store: &impl TenancyStore,
     project: &ProjectId,

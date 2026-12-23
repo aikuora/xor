@@ -384,8 +384,8 @@ async fn usage_is_counted_for_the_project_whose_call_it_was_and_answered_only_to
 /// entry's run or session acts for, and none is left out.
 #[tokio::test]
 async fn the_usage_the_operation_api_answers_matches_the_record_with_no_difference_in_postgres() {
-    let (platform, session, turns) = modelled().await;
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    let (platform, token, turns) = modelled().await;
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
     let person = platform.answered_for_two(&turns).await;
     platform.ran_to_its_end().await;
     let operator = platform.operator.clone();
@@ -568,8 +568,8 @@ impl Platformed {
 /// entry is kept with its usage.
 #[tokio::test]
 async fn every_usage_row_is_written_in_the_transaction_of_its_entry_in_postgres() {
-    let (platform, session, _) = modelled().await;
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    let (platform, token, _) = modelled().await;
+    assert_eq!(platform.enter(&token, "notes").await.status, 200);
     let accepted = platform.tool_call("add_note").await.json();
     let run = accepted["id"].as_str().unwrap().to_owned();
     platform.metered_once_usage_is_written(&run).await;

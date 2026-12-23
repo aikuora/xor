@@ -69,7 +69,7 @@ pub struct ActRequestBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = "uuid")]
     pub version_id: Option<String>,
-    /// That version's manifest's `sha256`, in lowercase hexadecimal, as the console showed it.
+    /// That version's manifest's `sha256`, in lowercase hexadecimal, as it was shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(pattern = "^[0-9a-f]{64}$")]
     pub manifest_hash: Option<String>,
@@ -150,8 +150,8 @@ impl ActRequestBody {
 }
 
 /// What performing an act carries: the sealed credential for `enter_credential`, and nothing for
-/// any other act; for an act asked with a governance token, also the one-time code of the sign-in
-/// its client made for it, and the verifier of that sign-in's challenge.
+/// any other act; and the one-time code of the sign-in its client made for it, and the verifier of
+/// that sign-in's challenge.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(as = ActPayload, examples(
@@ -188,9 +188,8 @@ fn sealed_format() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
 }
 
 /// An act just asked for; entering a credential carries the ticket the sealed credential must
-/// name, and the project's public key to seal it for, with its id. Asked in a session, it carries
-/// the sign-in to make for it, and the answer also sets the sign-in cookie; asked with a
-/// governance token, the client sends its person to the governance API's `authorize` with the act.
+/// name, and the project's public key to seal it for, with its id. The client then sends its
+/// person to the governance API's `authorize` with the act.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Act, examples(
     json!({
@@ -198,16 +197,14 @@ fn sealed_format() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         "kind": "enter_credential",
         "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b",
         "key": "00000000-0000-4000-8000-000000000001",
-        "public_key": "Hq0b6M6eN0UOm3S5Gm5xP3yE0y3Q4bFq9mZ8wK1c2Dk",
-        "authorization_url": "https://accounts.acme.example/authorize?response_type=code&prompt=login&max_age=0"
+        "public_key": "Hq0b6M6eN0UOm3S5Gm5xP3yE0y3Q4bFq9mZ8wK1c2Dk"
     }),
     json!({
         "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
         "kind": "revoke_credential",
         "ticket": null,
         "key": null,
-        "public_key": null,
-        "authorization_url": "https://accounts.acme.example/authorize?response_type=code&prompt=login&max_age=0"
+        "public_key": null
     })
 ))]
 pub struct ActBody {
@@ -223,14 +220,10 @@ pub struct ActBody {
     /// The project's X25519 public key, unpadded base64url, to seal the credential for.
     #[schema(required = true)]
     pub public_key: Option<String>,
-    /// Where to sign in again for the act, only when a session asked it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(format = "uri")]
-    pub authorization_url: Option<String>,
 }
 
-/// An act, once performed; revoking a credential names its revocation, whose state the console
-/// follows, adding an app carries the secret it was given, and approving a version's changes says
+/// An act, once performed; revoking a credential names its revocation, whose state a governance
+/// client follows, adding an app carries the secret it was given, and approving a version's changes says
 /// how many more project admins' approvals they need: none once they pass, and one after the first
 /// approval of a version whose deploy named no one, under the review setting.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

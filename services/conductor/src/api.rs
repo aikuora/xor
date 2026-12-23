@@ -1,9 +1,7 @@
 //! The APIs conductor serves and the `OpenAPI` document of each, built from its routes' own
 //! declarations, so a document cannot differ from the code that answers it.
 
-use utoipa::openapi::security::{
-    ApiKey, ApiKeyValue, Http, HttpAuthScheme, HttpBuilder, SecurityScheme,
-};
+use utoipa::openapi::security::{Http, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
@@ -30,24 +28,8 @@ impl Modify for Bearer {
     }
 }
 
-/// Declares console's session cookie, which the governance API's operations name.
-struct SessionCookie;
-
-impl Modify for SessionCookie {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let components = openapi.components.get_or_insert_with(Default::default);
-        components.add_security_scheme(
-            "session",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
-                "__Host-xor_session",
-                "A project admin's console session in one project, set when they sign in.",
-            ))),
-        );
-    }
-}
-
 /// Declares the governance token a governance client holds, which the governance API's operations
-/// name beside the session cookie.
+/// name.
 struct GovernanceTokens;
 
 impl Modify for GovernanceTokens {
@@ -129,7 +111,7 @@ impl Modify for Callers {
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.6.0",
+        version = "0.7.0",
         description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, each naming the person who deploys with it, whom the operator states and the engine believes, or no one, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
     ),
     modifiers(&OPERATOR)
@@ -140,7 +122,7 @@ struct OperationDocument;
 #[openapi(
     info(
         title = "Events",
-        version = "0.1.0",
+        version = "0.2.0",
         description = "What happened in the engine, for the operator that runs it: every entry of each project's action record, once it commits, as a CloudEvents 1.0 event in structured JSON, with the entry's number in its project (`seq`) and its place in the whole engine (`position`), each a string of decimal digits. An event's `data` names only ids, kinds, outcomes, declared names, numbers and usage, never content or personal data, and holds no field its schema does not name. The operator reads the events of every project it runs by position, and one project's by `seq`, page by page or streamed as server-sent events after `Last-Event-ID`, with at most 8 streams open on a replica. Events are kept 30 days unless the operator configured otherwise; a cursor below the highest one retention deleted is answered `410` with the oldest kept, one at or above it is answered even when nothing is kept after it, and no cursor starts at the oldest event kept."
     ),
     modifiers(&OPERATOR)
@@ -151,7 +133,7 @@ struct EventsDocument;
 #[openapi(
     info(
         title = "Deploy API",
-        version = "0.4.0",
+        version = "0.5.0",
         description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, kept with the person its credential names, and read how its build went, what waits for a project admin, which model providers it declares still need a key, who deployed it, and how many more project admins' approvals the project's review setting needs for its changes."
     ),
     modifiers(&DEPLOY)
@@ -162,8 +144,8 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.11.0",
-        description = "What apps and their end users ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers. Every end user's route refuses a session cookie. What a project admin governs is the governance API's."
+        version = "0.12.0",
+        description = "What apps and their end users ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers. What a project admin governs is the governance API's."
     ),
     modifiers(&EndUsers),
     components(schemas(agents::LiveTextBody))
@@ -174,10 +156,10 @@ struct PlatformDocument;
 #[openapi(
     info(
         title = "Governance",
-        version = "0.2.0",
-        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the review setting, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app, turning the review setting on or off), revoking a Grant, and where each revocation stands. While the review setting is on, a version's changes pass only with the approval of a project admin other than the person who deployed it, and, when its deploy named no one, with those of two different project admins. A governance client the installer registered sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token or a session cookie, never both, and checks it and the project-admin role again; every request with a session cookie that changes something comes from the platform's own origin, and every body but the code trade's is JSON. Its routes alone answer across origins, and only to an origin a registered governance client calls from: a preflight is answered `204`, allowing `GET` and `POST` with `authorization` and `content-type` for 600 seconds, and every answer allows that origin, never with credentials."
+        version = "0.3.0",
+        description = "What a project's admins govern, each through a governance client the installer registered, since the engine serves no page: the sign-in at the project's OIDC providers; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the review setting, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app, turning the review setting on or off), revoking a Grant, and where each revocation stands. While the review setting is on, a version's changes pass only with the approval of a project admin other than the person who deployed it, and, when its deploy named no one, with those of two different project admins. A governance client sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token, and refuses a request that carries a cookie beside it, and checks the token and the project-admin role again; every body but the code trade's is JSON. The only cookie the engine sets binds a sign-in's round trip to the provider. Its routes alone answer across origins, and only to an origin a registered governance client calls from: a preflight is answered `204`, allowing `GET` and `POST` with `authorization` and `content-type` for 600 seconds, and every answer allows that origin, never with credentials."
     ),
-    modifiers(&SessionCookie, &GovernanceTokens)
+    modifiers(&GovernanceTokens)
 )]
 struct GovernanceDocument;
 

@@ -28,7 +28,9 @@ pub enum EffectRefusal {
     Untrusted,
     #[error("a project lists that app at the issuer already")]
     AppListed,
-    #[error("that is the project's own platform client at the issuer, whose tokens are console's")]
+    #[error(
+        "that is the project's own platform client at the issuer, whose tokens sign its project admins in"
+    )]
     PlatformClient,
     #[error("the project lists no such app")]
     NoApp,

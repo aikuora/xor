@@ -23,15 +23,6 @@ fn a_cookie_holds_its_project_then_a_random_value() {
 }
 
 #[test]
-fn a_session_lasts_at_most_twelve_hours() {
-    assert_eq!(Lifetime::default().seconds(), 43_200);
-    assert_eq!(Lifetime::new(60).map(Lifetime::seconds), Some(60));
-    assert!(Lifetime::new(43_200).is_some());
-    assert!(Lifetime::new(0).is_none());
-    assert!(Lifetime::new(43_201).is_none());
-}
-
-#[test]
 fn the_callback_is_below_the_platforms_address() {
     let address = Address::new("https://xor.acme.example".to_owned());
     assert_eq!(address.origin(), "https://xor.acme.example");

@@ -135,8 +135,8 @@ async fn an_engine_stream_never_sends_another_operators_events_in_postgres() {
 /// A project's life that leaves paths, content, issuers and subjects in its record: an approved
 /// run that writes a note, a model call answered with its usage, a sign-in refused, and an end
 /// user's read of an approval that is not there.
-async fn lived(platform: &Platformed, session: &str) {
-    assert_eq!(platform.enter(session, "notes").await.status, 200);
+async fn lived(platform: &Platformed, governing: &str) {
+    assert_eq!(platform.enter(governing, "notes").await.status, 200);
     platform.ran_to_its_end().await;
     let step = "t1/a1/1";
     let recorded = platform
@@ -150,7 +150,7 @@ async fn lived(platform: &Platformed, session: &str) {
         .await;
     assert_eq!(outcome.status, 201);
     let refused = platform.sign_in(ISSUER, STRANGER, None).await;
-    assert!(refused.location().ends_with("?refused=not-admin"));
+    assert_eq!(refused.back("reason").as_deref(), Some("not-admin"));
     let token = platform.end_user(END_USER).await;
     let missing = "7a1c3e5f-0000-4000-8000-0000000000ee";
     assert_eq!(platform.read_approval_as(&token, missing).await.status, 404);
@@ -162,8 +162,8 @@ async fn lived(platform: &Platformed, session: &str) {
 /// other.
 #[tokio::test]
 async fn no_event_of_the_feed_carries_content_or_personal_data_in_postgres() {
-    let (platform, session, _turns) = modelled().await;
-    lived(&platform, &session).await;
+    let (platform, governing, _turns) = modelled().await;
+    lived(&platform, &governing).await;
     fed(&platform.database).await;
     let events = platform.events(None).await;
     let kinds: Vec<&str> = events

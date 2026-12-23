@@ -1,8 +1,8 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
 //! run's end moves, the open streams of sessions and of the event feed, and what the operator
-//! configured for `console`, for the issuers a project may trust and the team issuer, for platform
-//! tokens, for governance clients and their tokens, for the engine's own key, for signed requests
-//! and for approvals, shared by every request handler.
+//! configured: the platform's address, the issuers a project may trust and the team issuer,
+//! platform tokens, governance clients and their tokens, the engine's own key, signed requests and
+//! approvals, shared by every request handler.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::events::{Feeds, PgEvents};
 use crate::governance::{ApprovalLifetime, PgGovernance};
-use crate::identity::{Console, EgressApi, EngineKey, Governing, PgIdentity, Signing};
+use crate::identity::{Address, EgressApi, EngineKey, Governing, PgIdentity, Signing};
 use crate::metering::PgMetering;
 use crate::record::{PgRecord, Turns};
 use crate::requests::Requests;
@@ -50,8 +50,9 @@ pub struct Platform {
     pub egress: EgressApi,
     /// The only way to the models.
     pub models: EgressModels,
-    /// Where `console` is served and how long its sessions last.
-    pub console: Console,
+    /// The platform's address as a browser and a governance client reach it: the issuer of the
+    /// tokens it signs, and the base of their audiences and of the sign-in's callback.
+    pub address: Address,
     /// The issuers a project may trust when it is made.
     pub issuers: Issuers,
     /// The keys platform tokens are signed with, and how long each lasts.
@@ -76,12 +77,12 @@ pub struct Units {
     pub models: EgressModels,
 }
 
-/// What the operator configured: where `console` is served, the issuers a project may trust and
+/// What the operator configured: the platform's address, the issuers a project may trust and
 /// the team issuer, how platform tokens and signed requests are signed, the governance clients and
 /// how long their tokens last, the engine's own key, how long an approval waits, and the keys of
 /// the internal APIs' callers.
 pub struct Configured {
-    pub console: Console,
+    pub address: Address,
     pub issuers: Issuers,
     pub team: Option<Provider>,
     pub engine: EngineKey,
@@ -113,7 +114,7 @@ impl Platform {
             vault: units.vault,
             egress: units.egress,
             models: units.models,
-            console: configured.console,
+            address: configured.address,
             issuers: configured.issuers,
             signing: configured.signing,
             governing: configured.governing,
@@ -141,8 +142,7 @@ pub mod testing {
     use crate::governance::ApprovalLifetime;
     use crate::identity::testing::key_line;
     use crate::identity::{
-        Address, Console, EgressApi, EngineKey, Governing, Lifetime, Signing, TokenKeys,
-        read_clients,
+        Address, EgressApi, EngineKey, Governing, Signing, TokenKeys, read_clients,
     };
     use crate::record::ModelCallTime;
     use crate::requests::Requests;
@@ -168,11 +168,9 @@ pub mod testing {
     pub const TEAM_ISSUER: &str = "https://team.acme.example";
     pub const TEAM_CLIENT: &str = "xor";
 
-    pub fn console(lifetime: Lifetime) -> Console {
-        Console {
-            address: Address::new(ORIGIN.to_owned()),
-            lifetime,
-        }
+    /// The platform's address in tests, as a browser reaches it.
+    pub fn address() -> Address {
+        Address::new(ORIGIN.to_owned())
     }
 
     /// A client of the in-process fake at `base`, on the loopback.
@@ -232,7 +230,7 @@ pub mod testing {
             ),
         };
         let configured = Configured {
-            console: console(Lifetime::default()),
+            address: address(),
             issuers: Issuers::Https,
             team,
             engine,

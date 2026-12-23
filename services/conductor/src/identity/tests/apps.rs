@@ -30,11 +30,11 @@ fn app_act(kind: &str, (issuer, client_id): (&str, &str)) -> Value {
 }
 
 impl Platformed {
-    /// Adds `APP` at `ISSUER` as `session`, signing in again for it: its secret, which every
+    /// Adds `APP` at `ISSUER` as `governing`, signing in again for it: its secret, which every
     /// exchange of the harness uses from now on.
-    async fn add_notes_app(&self, session: &str) -> String {
+    async fn add_notes_app(&self, governing: &str) -> String {
         let added = self
-            .act(session, &app_act("add_app", (ISSUER, APP)), |_| json!({}))
+            .act(governing, &app_act("add_app", (ISSUER, APP)), |_| json!({}))
             .await;
         assert_eq!(
             added.status,
@@ -47,22 +47,20 @@ impl Platformed {
         secret
     }
 
-    /// Removes `APP` at `ISSUER` as `session`, signing in again for it.
-    async fn remove_notes_app(&self, session: &str) {
+    /// Removes `APP` at `ISSUER` as `governing`, signing in again for it.
+    async fn remove_notes_app(&self, governing: &str) {
         let removed = self
-            .act(
-                session,
-                &app_act("remove_app", (ISSUER, APP)),
-                |_| json!({}),
-            )
+            .act(governing, &app_act("remove_app", (ISSUER, APP)), |_| {
+                json!({})
+            })
             .await;
         assert_eq!(removed.status, 200);
     }
 
-    /// The status the act of `kind` about `app` ends with, asked and performed as `session` after
+    /// The status the act of `kind` about `app` ends with, asked and performed with `token` after
     /// signing in again.
-    async fn app_act_status(&self, session: &str, kind: &str, app: (&str, &str)) -> u16 {
-        self.act(session, &app_act(kind, app), |_| json!({}))
+    async fn app_act_status(&self, token: &str, kind: &str, app: (&str, &str)) -> u16 {
+        self.act(token, &app_act(kind, app), |_| json!({}))
             .await
             .status
     }
@@ -76,8 +74,8 @@ impl Platformed {
                   + (SELECT count(*) FROM record_entry
                      WHERE strpos(row_to_json(record_entry)::text, $1) > 0)
                   + (SELECT count(*) FROM sign_in WHERE strpos(row_to_json(sign_in)::text, $1) > 0)
-                  + (SELECT count(*) FROM console_session
-                     WHERE strpos(row_to_json(console_session)::text, $1) > 0)",
+                  + (SELECT count(*) FROM governance_token
+                     WHERE strpos(row_to_json(governance_token)::text, $1) > 0)",
         )
         .bind(text)
         .fetch_one(&self.database.admin)
@@ -90,8 +88,8 @@ impl Platformed {
 async fn an_app_is_added_after_signing_in_again_shown_its_secret_once_and_recorded_with_its_person_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let secret = platform.add_notes_app(&session).await;
+    let governing = platform.admin(ADMIN).await;
+    let secret = platform.add_notes_app(&governing).await;
     let admin = platform.person_id(ADMIN).await;
     let kept: (String, String) = sqlx::query_as(
         "SELECT encode(secret_hash, 'hex'), added_by::text FROM app_client WHERE client_id = $1",
@@ -112,7 +110,7 @@ async fn an_app_is_added_after_signing_in_again_shown_its_secret_once_and_record
         0,
         "a row keeps the app's secret"
     );
-    let listed = platform.read(&session, APPS, &[&platform.project]).await;
+    let listed = platform.read(&governing, APPS, &[&platform.project]).await;
     assert_eq!(listed.status, 200);
     let issuers = listed.json()["issuers"].clone();
     assert_eq!(issuers[0]["issuer"], ISSUER);
@@ -125,26 +123,26 @@ async fn an_app_is_added_after_signing_in_again_shown_its_secret_once_and_record
     assert_eq!(added, [(None, Some(admin.clone()), None)]);
     let token = platform.fresh_token(END_USER).await;
     assert!(platform.counts(&token).await);
-    platform.remove_notes_app(&session).await;
+    platform.remove_notes_app(&governing).await;
     assert_eq!(
         platform.entries("app.removed").await,
         [(None, Some(admin), None)]
     );
-    let emptied = platform.read(&session, APPS, &[&platform.project]).await;
+    let emptied = platform.read(&governing, APPS, &[&platform.project]).await;
     assert_eq!(emptied.json()["issuers"][0]["apps"], json!([]));
 }
 
 #[tokio::test]
 async fn adding_or_removing_an_app_without_signing_in_again_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let governing = platform.admin(ADMIN).await;
     let asked = platform
-        .ask(&session, &app_act("add_app", (ISSUER, APP)))
+        .ask(&governing, &app_act("add_app", (ISSUER, APP)))
         .await;
     assert_eq!(asked.status, 201);
     let act = asked.json()["id"].as_str().unwrap().to_owned();
     assert_eq!(
-        platform.perform(&session, &act, &json!({})).await.status,
+        platform.perform(&governing, &act, &json!({})).await.status,
         403
     );
     let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM app_client")
@@ -152,13 +150,13 @@ async fn adding_or_removing_an_app_without_signing_in_again_is_refused_in_postgr
         .await
         .unwrap();
     assert_eq!(listed, 0);
-    platform.add_notes_app(&session).await;
+    platform.add_notes_app(&governing).await;
     let asked = platform
-        .ask(&session, &app_act("remove_app", (ISSUER, APP)))
+        .ask(&governing, &app_act("remove_app", (ISSUER, APP)))
         .await;
     let act = asked.json()["id"].as_str().unwrap().to_owned();
     assert_eq!(
-        platform.perform(&session, &act, &json!({})).await.status,
+        platform.perform(&governing, &act, &json!({})).await.status,
         403
     );
     assert!(platform.counts(&platform.fresh_token(END_USER).await).await);
@@ -169,20 +167,20 @@ async fn adding_or_removing_an_app_without_signing_in_again_is_refused_in_postgr
 async fn an_app_another_project_lists_at_that_issuer_or_the_platform_client_cannot_be_added_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let governing = platform.admin(ADMIN).await;
     let (other, _) = super::project(&platform.router, &platform.operator, "other-notes").await;
     platform.listed_in(&other, (ISSUER, "other-web")).await;
-    let add = |app| platform.app_act_status(&session, "add_app", app);
+    let add = |app| platform.app_act_status(&governing, "add_app", app);
     assert_eq!(add((ISSUER, "other-web")).await, 409);
     assert_eq!(add((ISSUER, CLIENT)).await, 409);
     assert_eq!(add(("https://accounts.untrusted.example", APP)).await, 404);
     assert_eq!(add((ISSUER, APP)).await, 200);
     assert_eq!(add((ISSUER, APP)).await, 409);
     assert_eq!(add((OTHER_ISSUER, APP)).await, 200);
-    let remove = |app| platform.app_act_status(&session, "remove_app", app);
+    let remove = |app| platform.app_act_status(&governing, "remove_app", app);
     assert_eq!(remove((ISSUER, "other-web")).await, 404);
     let spaced = platform
-        .ask(&session, &app_act("add_app", (ISSUER, "notes web")))
+        .ask(&governing, &app_act("add_app", (ISSUER, "notes web")))
         .await;
     assert_eq!(spaced.status, 400);
     let owners: Vec<String> =
@@ -197,12 +195,12 @@ async fn an_app_another_project_lists_at_that_issuer_or_the_platform_client_cann
 async fn a_platform_token_traded_through_a_removed_app_is_refused_also_once_it_is_added_again_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let first = platform.add_notes_app(&session).await;
+    let governing = platform.admin(ADMIN).await;
+    let first = platform.add_notes_app(&governing).await;
     let token = platform.fresh_token(END_USER).await;
     let id_token = platform.key.sign(&platform.id_claims(END_USER).await);
     assert!(platform.counts(&token).await);
-    platform.remove_notes_app(&session).await;
+    platform.remove_notes_app(&governing).await;
     assert!(!platform.counts(&token).await);
     let gone = platform
         .exchange_in(
@@ -215,7 +213,7 @@ async fn a_platform_token_traded_through_a_removed_app_is_refused_also_once_it_i
         (gone.status, gone.json()["error"].clone()),
         (401, json!("invalid_client"))
     );
-    let second = platform.add_notes_app(&session).await;
+    let second = platform.add_notes_app(&governing).await;
     assert_ne!(first, second);
     assert!(
         !platform.counts(&token).await,
@@ -280,26 +278,26 @@ impl Apps for Paused<'_> {
     }
 }
 
-/// A removal of `APP` asked for and signed in again for by `session`, to perform: its act.
-async fn removal_asked(platform: &Platformed, session: &str) -> String {
+/// A removal of `APP` asked for and signed in again for by `governing`, to perform: its act.
+async fn removal_asked(platform: &Platformed, governing: &str) -> String {
     let asked = platform
-        .ask(session, &app_act("remove_app", (ISSUER, APP)))
+        .ask(governing, &app_act("remove_app", (ISSUER, APP)))
         .await;
     platform.reauthenticate(&asked, ADMIN).await;
     asked.json()["id"].as_str().unwrap().to_owned()
 }
 
-/// Performs `act` as `session` once `held` holds, letting the paused work go on only once the
+/// Performs `act` as `governing` once `held` holds, letting the paused work go on only once the
 /// removal waits for it: whether it waited, and the removal's status.
 async fn removed_while_held(
     platform: &Platformed,
-    (session, act): (&str, &str),
+    (governing, act): (&str, &str),
     (held, released): (&AtomicBool, &AtomicBool),
 ) -> (bool, u16) {
     let removed = AtomicBool::new(false);
     let removing = async {
         until(|| held.load(Ordering::SeqCst)).await;
-        let answer = platform.perform(session, act, &json!({})).await;
+        let answer = platform.perform(governing, act, &json!({})).await;
         removed.store(true, Ordering::SeqCst);
         answer.status
     };
@@ -325,9 +323,9 @@ pub(super) fn issuing() -> Issuing<'static> {
 async fn an_exchange_under_way_when_its_app_is_removed_is_judged_wholly_before_the_removal_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let secret = platform.add_notes_app(&session).await;
-    let act = removal_asked(&platform, &session).await;
+    let governing = platform.admin(ADMIN).await;
+    let secret = platform.add_notes_app(&governing).await;
+    let act = removal_asked(&platform, &governing).await;
     let (held, released) = (AtomicBool::new(false), AtomicBool::new(false));
     let paused = Paused {
         apps: &platform.platform.tenancy,
@@ -346,7 +344,7 @@ async fn an_exchange_under_way_when_its_app_is_removed_is_judged_wholly_before_t
     let fields = trading_fields(&id_token);
     let app = AppCredentials::from_basic(&basic(APP, &secret));
     let exchanging = exchange(&ports, issuing(), &project, (app, &fields));
-    let removing = removed_while_held(&platform, (&session, &act), (&held, &released));
+    let removing = removed_while_held(&platform, (&governing, &act), (&held, &released));
     let (exchanged, (waited, removal)) = tokio::join!(exchanging, removing);
     assert!(
         waited,
@@ -361,10 +359,10 @@ async fn an_exchange_under_way_when_its_app_is_removed_is_judged_wholly_before_t
 async fn a_tokens_check_under_way_when_its_app_is_removed_is_judged_wholly_before_the_removal_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    platform.add_notes_app(&session).await;
+    let governing = platform.admin(ADMIN).await;
+    platform.add_notes_app(&governing).await;
     let token = platform.fresh_token(END_USER).await;
-    let act = removal_asked(&platform, &session).await;
+    let act = removal_asked(&platform, &governing).await;
     let (held, released) = (AtomicBool::new(false), AtomicBool::new(false));
     let paused = Paused {
         apps: &platform.platform.tenancy,
@@ -381,7 +379,7 @@ async fn a_tokens_check_under_way_when_its_app_is_removed_is_judged_wholly_befor
         work.commit().await.unwrap();
         counted
     };
-    let removing = removed_while_held(&platform, (&session, &act), (&held, &released));
+    let removing = removed_while_held(&platform, (&governing, &act), (&held, &released));
     let (checked, (waited, removal)) = tokio::join!(checking, removing);
     assert!(waited, "the removal did not wait for the check under way");
     assert_eq!(removal, 200);
@@ -392,10 +390,10 @@ async fn a_tokens_check_under_way_when_its_app_is_removed_is_judged_wholly_befor
 #[tokio::test]
 async fn a_tool_call_under_way_when_its_app_is_removed_is_judged_wholly_before_the_removal_in_postgres()
  {
-    let (platform, session) = governed().await;
-    platform.add_notes_app(&session).await;
+    let (platform, governing) = governed().await;
+    platform.add_notes_app(&governing).await;
     let token = platform.fresh_token(END_USER).await;
-    let act = removal_asked(&platform, &session).await;
+    let act = removal_asked(&platform, &governing).await;
     // The run's version is held, so the call waits as it stores its run, past its token's check.
     let mut held = platform.database.admin.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM version FOR UPDATE")
@@ -410,7 +408,7 @@ async fn a_tool_call_under_way_when_its_app_is_removed_is_judged_wholly_before_t
     };
     let removing = async {
         until_waiting_for_rows(&platform.database, 1, || called.load(Ordering::SeqCst)).await;
-        let answer = platform.perform(&session, &act, &json!({})).await;
+        let answer = platform.perform(&governing, &act, &json!({})).await;
         removed.store(true, Ordering::SeqCst);
         answer.status
     };
@@ -464,8 +462,8 @@ async fn asked_while_removed<T>(
 async fn an_exchange_asked_while_its_app_is_removed_is_judged_wholly_after_the_removal_in_postgres()
 {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    platform.add_notes_app(&session).await;
+    let governing = platform.admin(ADMIN).await;
+    platform.add_notes_app(&governing).await;
     let id_token = platform.key.sign(&platform.id_claims(END_USER).await);
     let (waited, answer) = asked_while_removed(&platform, platform.trade(&id_token)).await;
     assert!(
@@ -482,8 +480,8 @@ async fn an_exchange_asked_while_its_app_is_removed_is_judged_wholly_after_the_r
 async fn a_tokens_check_asked_while_its_app_is_removed_is_judged_wholly_after_the_removal_in_postgres()
  {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    platform.add_notes_app(&session).await;
+    let governing = platform.admin(ADMIN).await;
+    platform.add_notes_app(&governing).await;
     let token = platform.fresh_token(END_USER).await;
     let (waited, counted) = asked_while_removed(&platform, platform.counts(&token)).await;
     assert!(waited, "the check did not wait for the removal under way");

@@ -377,7 +377,7 @@ pub mod testing {
 
     /// The walking skeleton's fixture for `project`, inserted as the superuser: a Grant of
     /// `add_note` for `notes.create` kept without values, which applies while the project has no
-    /// version, and a live credential of `notes` no one entered through console.
+    /// version, and a live credential of `notes` no project admin entered.
     pub async fn allowed(database: &Database, project: &str) {
         sqlx::query(
             "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect)

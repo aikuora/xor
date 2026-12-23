@@ -1,6 +1,6 @@
 //! Identity's rules, without I/O: what a browser's cookie holds, what a sign-in is for, how long a
-//! sign-in and a session last, how many refused sign-ins a person may leave in the record, when
-//! an admin act may be performed and what it is about, what the token exchange trades and issues,
+//! sign-in lasts, how many refused sign-ins a person may leave in the record, when an admin act
+//! may be performed and what it is about, what the token exchange trades and issues,
 //! the governance clients the installer registered, what a client's sign-in carries and trades,
 //! and which projects the team issuer's role claim names.
 
@@ -22,12 +22,10 @@ pub use tokens::{
     first_second, revoked_token, subject_token,
 };
 
-use crate::ids::{ActId, InvitationId, ProjectId, SessionId};
+use crate::ids::{ActId, InvitationId, ProjectId};
 
 /// How long a sign-in under way waits for the provider's callback, in seconds.
 pub const SIGN_IN_SECONDS: u32 = 600;
-/// The longest a console session lasts, and how long it lasts unless the operator shortens it.
-pub const SESSION_MAX_SECONDS: u32 = 12 * 3600;
 /// How many refused sign-ins of one person, by issuer and subject, are recorded per period; any
 /// more within it are refused without an entry, so no one floods the record.
 pub const REFUSALS_MAX: u32 = 5;
@@ -37,31 +35,8 @@ pub const REFUSAL_PERIOD_SECONDS: u32 = 3600;
 /// project, since a client registers its redirect URIs at the provider.
 pub const CALLBACK_PATH: &str = "/v1/sign-in/callback";
 
-/// How long a console session lasts: positive, and at most `SESSION_MAX_SECONDS`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lifetime(u32);
-
-impl Lifetime {
-    /// `seconds`, when it is a lifetime a session may have.
-    pub fn new(seconds: u32) -> Option<Self> {
-        (1..=SESSION_MAX_SECONDS)
-            .contains(&seconds)
-            .then_some(Self(seconds))
-    }
-
-    pub fn seconds(self) -> u32 {
-        self.0
-    }
-}
-
-impl Default for Lifetime {
-    fn default() -> Self {
-        Self(SESSION_MAX_SECONDS)
-    }
-}
-
-/// The platform's address as a browser reaches it: the origin every console request must come
-/// from, and the base of the callback.
+/// The platform's address as a browser and a governance client reach it: the issuer of the tokens
+/// it signs, and the base of their audiences and of the callback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     origin: String,
@@ -84,7 +59,7 @@ impl Address {
     }
 }
 
-/// What a browser's sign-in or session cookie holds: its project, then a random value whose hash
+/// What a browser's sign-in cookie holds: its project, then a random value whose hash
 /// the row keeps, so the row is found inside its project and nowhere else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cookie {
@@ -114,10 +89,8 @@ impl Cookie {
 pub enum Purpose {
     /// Redeeming the invitation of a project admin of the project.
     Redeem(InvitationId),
-    /// Opening a session for someone who already is a project admin.
+    /// Signing someone who already is a project admin in.
     SignIn,
-    /// Signing a session's person in again for one act of that session.
-    Reauthenticate { session: SessionId, act: ActId },
     /// Signing the person who asked an act with a governance token in again for it, through the
     /// client that asked.
     Act(ActId),
@@ -128,13 +101,13 @@ impl Purpose {
         match self {
             Self::Redeem(_) => "redeem",
             Self::SignIn => "sign_in",
-            Self::Reauthenticate { .. } | Self::Act(_) => "reauthenticate",
+            Self::Act(_) => "reauthenticate",
         }
     }
 
     /// Whether the person must authenticate again now, whatever session the provider holds.
     pub fn reauthenticates(&self) -> bool {
-        matches!(self, Self::Reauthenticate { .. } | Self::Act(_))
+        matches!(self, Self::Act(_))
     }
 }
 

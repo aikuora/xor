@@ -271,10 +271,10 @@ async fn revoked_while_checked(
     (recorded, answer)
 }
 
-/// Where the revocation `revocation` stands, as `session` reads it.
-async fn standing(platform: &Platformed, session: &str, revocation: &str) -> String {
+/// Where the revocation `revocation` stands, as `token` reads it.
+async fn standing(platform: &Platformed, token: &str, revocation: &str) -> String {
     let values = [platform.project.as_str(), revocation];
-    let answer = platform.read(session, REVOCATION, &values).await;
+    let answer = platform.read(token, REVOCATION, &values).await;
     answer.json()["state"].as_str().unwrap().to_owned()
 }
 
@@ -282,45 +282,45 @@ async fn standing(platform: &Platformed, session: &str, revocation: &str) -> Str
 /// stays pending until the run ends.
 async fn counted(
     platform: &Platformed,
-    (session, run): (&str, &str),
+    (token, run): (&str, &str),
     recorded: &Result<Sent, RecordError>,
     revocation: &str,
 ) {
     assert!(recorded.is_ok(), "{recorded:?}");
-    assert_eq!(standing(platform, session, revocation).await, "pending");
+    assert_eq!(standing(platform, token, revocation).await, "pending");
     assert_eq!(platform.finish(run, "succeeded").await.status, 204);
-    assert_eq!(standing(platform, session, revocation).await, "confirmed");
+    assert_eq!(standing(platform, token, revocation).await, "confirmed");
 }
 
 #[tokio::test]
 async fn a_call_checked_while_its_grant_is_revoked_is_counted_by_the_revocation_in_postgres() {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     let running = platform.running_run().await;
-    let grant = platform.grants(&session).await[0]["id"]
+    let grant = platform.grants(&token).await[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let revoking = platform.revoke_grant(&session, &grant);
+    let revoking = platform.revoke_grant(&token, &grant);
     let (recorded, revoked) = revoked_while_checked(&platform, &running, revoking).await;
     assert_eq!(revoked.status, 200);
-    counted(&platform, (&session, &running), &recorded, &grant).await;
+    counted(&platform, (&token, &running), &recorded, &grant).await;
 }
 
 #[tokio::test]
 async fn a_call_checked_while_its_credential_is_revoked_is_counted_by_the_revocation_in_postgres() {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     let running = platform.running_run().await;
-    let revoking = platform.revoke_credential(&session, "notes");
+    let revoking = platform.revoke_credential(&token, "notes");
     let (recorded, revoked) = revoked_while_checked(&platform, &running, revoking).await;
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
-    counted(&platform, (&session, &running), &recorded, &revocation).await;
+    counted(&platform, (&token, &running), &recorded, &revocation).await;
 }
 
 #[tokio::test]
 async fn a_call_asked_while_its_grant_is_being_revoked_is_refused_in_postgres() {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     let running = platform.running_run().await;
-    let grant = platform.grants(&session).await[0]["id"]
+    let grant = platform.grants(&token).await[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();

@@ -14,19 +14,19 @@ use crate::identity::tests::{Platformed, platformed};
 type ActRow = (String, Option<String>, Option<String>, Option<String>, bool);
 
 /// A project whose admin approved a version declaring `agents()`'s providers, before any key is
-/// entered: the platform and the admin's session.
+/// entered: the platform and the admin's governance token.
 pub async fn declared() -> (Platformed, String) {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let governing = platform.admin(ADMIN).await;
     platform.deploy(&agents()).await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    (platform, session)
+    assert_eq!(platform.approve_newest(&governing).await.status, 200);
+    (platform, governing)
 }
 
-/// Each declared provider as `session` reads them, as its name, kind and where its key stands.
-async fn keys(platform: &Platformed, session: &str) -> Vec<(String, String, String)> {
+/// Each declared provider as `governing` reads them, as its name, kind and where its key stands.
+async fn keys(platform: &Platformed, governing: &str) -> Vec<(String, String, String)> {
     let answer = platform
-        .read(session, MODEL_PROVIDERS, &[&platform.project])
+        .read(governing, MODEL_PROVIDERS, &[&platform.project])
         .await;
     assert_eq!(answer.status, 200);
     answer.json()["model_providers"]
@@ -58,23 +58,23 @@ async fn model_rows(platform: &Platformed) -> Vec<(String, String, bool, bool)> 
 #[tokio::test]
 async fn entering_and_revoking_a_model_key_are_acts_after_reauthentication_recorded_with_their_person_in_postgres()
  {
-    let (platform, session) = declared().await;
+    let (platform, governing) = declared().await;
     let person = Some(platform.person_id(ADMIN).await);
     let body = json!({"kind": "enter_credential", "purpose": "model",
                       "provider": {"name": "anthropic", "kind": "anthropic"}});
-    let asked = platform.ask(&session, &body).await;
+    let asked = platform.ask(&governing, &body).await;
     assert_eq!(asked.status, 201);
     let act = asked.json();
     let id = act["id"].as_str().unwrap();
     let ticket = act["ticket"].as_str().unwrap();
     let payload =
         json!({"sealed": sealed_model(act["key"].as_str().unwrap(), ticket, "anthropic")});
-    assert_eq!(platform.perform(&session, id, &payload).await.status, 403);
+    assert_eq!(platform.perform(&governing, id, &payload).await.status, 403);
     assert_eq!(platform.vault.sent("PUT"), Vec::<String>::new());
     platform.reauthenticate(&asked, ADMIN).await;
-    assert_eq!(platform.perform(&session, id, &payload).await.status, 200);
+    assert_eq!(platform.perform(&governing, id, &payload).await.status, 200);
     let revoked = platform
-        .revoke_model(&session, "anthropic", "anthropic")
+        .revoke_model(&governing, "anthropic", "anthropic")
         .await;
     assert_eq!(revoked.status, 200);
     let revocation = revoked.json()["revocation_id"].as_str().map(str::to_owned);
@@ -112,17 +112,17 @@ async fn entering_and_revoking_a_model_key_are_acts_after_reauthentication_recor
 #[tokio::test]
 async fn a_key_entered_for_a_name_whose_live_key_is_another_kind_revokes_the_old_one_at_once_in_postgres()
  {
-    let (platform, session) = declared().await;
+    let (platform, governing) = declared().await;
     assert_eq!(
         platform
-            .enter_model(&session, "anthropic", "anthropic")
+            .enter_model(&governing, "anthropic", "anthropic")
             .await
             .status,
         200
     );
     assert_eq!(
         platform
-            .enter_model(&session, "anthropic", "openai")
+            .enter_model(&governing, "anthropic", "openai")
             .await
             .status,
         200
@@ -138,7 +138,7 @@ async fn a_key_entered_for_a_name_whose_live_key_is_another_kind_revokes_the_old
     assert_eq!(revoked.len(), 1);
     let revocation = revoked[0].2.clone().unwrap();
     let values = [platform.project.as_str(), revocation.as_str()];
-    let state = platform.read(&session, REVOCATION, &values).await;
+    let state = platform.read(&governing, REVOCATION, &values).await;
     assert_eq!(state.json()["state"], "confirmed");
     assert!(
         platform
@@ -146,7 +146,7 @@ async fn a_key_entered_for_a_name_whose_live_key_is_another_kind_revokes_the_old
             .holds(&platform.project, "model", "anthropic")
     );
     assert_eq!(
-        keys(&platform, &session).await,
+        keys(&platform, &governing).await,
         [
             key("anthropic", "anthropic", "revoked"),
             key("openai", "openai", "needed")
@@ -156,15 +156,15 @@ async fn a_key_entered_for_a_name_whose_live_key_is_another_kind_revokes_the_old
 
 #[tokio::test]
 async fn a_model_key_sealed_for_another_kind_or_none_is_refused_in_postgres() {
-    let (platform, session) = declared().await;
+    let (platform, governing) = declared().await;
     let other = platform
-        .enter_model_sealed(&session, ("anthropic", "anthropic"), "openai")
+        .enter_model_sealed(&governing, ("anthropic", "anthropic"), "openai")
         .await;
     assert_eq!(other.status, 422);
     let body = json!({"kind": "enter_credential", "purpose": "model",
                       "provider": {"name": "anthropic", "kind": "anthropic"}});
     let none = platform
-        .act(&session, &body, |act| {
+        .act(&governing, &body, |act| {
             let key = act["key"].as_str().unwrap();
             json!({"sealed": crate::identity::tests::vault::sealed(key, act["ticket"].as_str().unwrap())})
         })
@@ -176,19 +176,19 @@ async fn a_model_key_sealed_for_another_kind_or_none_is_refused_in_postgres() {
 
 #[tokio::test]
 async fn each_declared_model_provider_is_listed_with_where_its_key_stands_in_postgres() {
-    let (platform, session) = declared().await;
+    let (platform, governing) = declared().await;
     assert_eq!(
-        keys(&platform, &session).await,
+        keys(&platform, &governing).await,
         [
             key("anthropic", "anthropic", "needed"),
             key("openai", "openai", "needed")
         ]
     );
     platform
-        .enter_model(&session, "anthropic", "anthropic")
+        .enter_model(&governing, "anthropic", "anthropic")
         .await;
     let listed = platform
-        .read(&session, MODEL_PROVIDERS, &[&platform.project])
+        .read(&governing, MODEL_PROVIDERS, &[&platform.project])
         .await;
     let entered: &Value = &listed.json()["model_providers"][0];
     assert_eq!(
@@ -205,10 +205,10 @@ async fn each_declared_model_provider_is_listed_with_where_its_key_stands_in_pos
         ])
     );
     platform
-        .revoke_model(&session, "anthropic", "anthropic")
+        .revoke_model(&governing, "anthropic", "anthropic")
         .await;
     assert_eq!(
-        keys(&platform, &session).await,
+        keys(&platform, &governing).await,
         [
             key("anthropic", "anthropic", "revoked"),
             key("openai", "openai", "needed")
@@ -216,7 +216,7 @@ async fn each_declared_model_provider_is_listed_with_where_its_key_stands_in_pos
     );
     assert_eq!(
         platform
-            .revoke_model(&session, "anthropic", "anthropic")
+            .revoke_model(&governing, "anthropic", "anthropic")
             .await
             .status,
         404

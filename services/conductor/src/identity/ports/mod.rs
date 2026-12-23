@@ -1,4 +1,4 @@
-//! What identity needs from outside: where people, sign-ins, sessions and acts are kept; `egress`,
+//! What identity needs from outside: where people, sign-ins and acts are kept; `egress`,
 //! which reaches each OIDC provider; the OIDC relying party, which builds the authorization request
 //! and verifies ID tokens; tenancy, which knows each project's providers and project admins; the
 //! record, which keeps every refused sign-in and redemption; the modules each act's effect is
@@ -8,9 +8,7 @@
 use std::future::Future;
 
 use crate::database::{StoreError, Work};
-use crate::ids::{
-    ActId, GovernanceTokenId, InvitationId, PersonId, ProjectId, SessionId, VersionId,
-};
+use crate::ids::{ActId, GovernanceTokenId, InvitationId, PersonId, ProjectId, VersionId};
 
 use super::domain::{Act, ActState, Cookie, Purpose};
 
@@ -32,14 +30,14 @@ pub use tokens::{
 };
 
 /// A sign-in about to start: the provider, what the authorization request made, its purpose, and
-/// the governance client it ends at, when one asked for it.
+/// the governance client it ends at.
 pub struct NewSignIn<'a> {
     pub issuer: &'a str,
     pub state: &'a str,
     pub nonce: &'a str,
     pub verifier: &'a str,
     pub purpose: &'a Purpose,
-    pub client: Option<&'a Binding>,
+    pub client: &'a Binding,
 }
 
 /// A sign-in whose callback came back to the browser that started it, now used: its row, and what
@@ -50,7 +48,7 @@ pub struct SignIn {
     pub nonce: String,
     pub verifier: String,
     pub purpose: Purpose,
-    pub client: Option<Binding>,
+    pub client: Binding,
 }
 
 /// Someone a project knows, by the issuer that vouched for them and their subject there.
@@ -61,20 +59,11 @@ pub struct Person {
     pub subject: String,
 }
 
-/// A console session that has not expired.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Session {
-    pub id: SessionId,
-    pub person: Person,
-    /// When it expires, RFC 3339 in UTC.
-    pub expires_at: String,
-}
-
-/// What a provider's token response holds that a session keeps; never a refresh token.
-// It never derives `Debug`, so its tokens cannot be printed.
+/// What a provider's token response holds that a sign-in reads: its ID token, and never its
+/// access or refresh token.
+// It never derives `Debug`, so its token cannot be printed.
 pub struct Tokens {
     pub id_token: String,
-    pub access_token: Option<String>,
 }
 
 /// A version's changes a project admin approved: the version, the person who approved them, and
@@ -84,21 +73,6 @@ pub struct ApprovalMade {
     pub version: VersionId,
     pub by: PersonId,
     pub at: String,
-}
-
-/// Who asks an act: a console session, or a governance token.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Asker<'a> {
-    Session(&'a SessionId),
-    Token(&'a GovernanceTokenId),
-}
-
-/// Whose act is looked up: one a console session asked, or one a governance token of this person
-/// asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActOf<'a> {
-    Session(&'a SessionId),
-    Person(&'a PersonId),
 }
 
 /// An act just asked for.
@@ -158,41 +132,12 @@ pub trait IdentityStore: Sync {
         person: (&str, &str),
     ) -> impl Future<Output = Result<Person, StoreError>> + Send;
 
-    /// Opens a session of `person` for `seconds`, keeping `tokens`; the random value of its cookie,
-    /// made here.
-    fn open_session(
-        &self,
-        project: &ProjectId,
-        person: &PersonId,
-        tokens: &Tokens,
-        seconds: u32,
-    ) -> impl Future<Output = Result<String, StoreError>> + Send;
-
-    /// The session `cookie` holds, while it has not expired.
-    fn session(
-        &self,
-        cookie: &Cookie,
-    ) -> impl Future<Output = Result<Option<Session>, StoreError>> + Send;
-
-    /// The session `id` of `project`, while it has not expired.
-    fn session_by_id(
-        &self,
-        project: &ProjectId,
-        id: &SessionId,
-    ) -> impl Future<Output = Result<Option<Session>, StoreError>> + Send;
-
-    /// Deletes the session `id`, so its cookie opens nothing.
-    fn end_session(
-        &self,
-        project: &ProjectId,
-        id: &SessionId,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send;
-
-    /// Keeps `act`, which `person` asks for as `asker`, with a ticket when its kind has one.
+    /// Keeps `act`, which `person` asks for with the governance token `token`, with a ticket when
+    /// its kind has one.
     fn create_act(
         &self,
         project: &ProjectId,
-        asker: (Asker<'_>, &PersonId),
+        asker: (&GovernanceTokenId, &PersonId),
         act: &Act,
     ) -> impl Future<Output = Result<NewAct, StoreError>> + Send;
 
@@ -202,11 +147,12 @@ pub trait IdentityStore: Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<ApprovalMade>, StoreError>> + Send;
 
-    /// The act `act` of `of`, held until the claim ends; `None` for anyone else's.
+    /// The act `act` a governance token of `person` asked, held until the claim ends; `None` for
+    /// anyone else's.
     fn act(
         &self,
         project: &ProjectId,
-        of: ActOf<'_>,
+        person: &PersonId,
         act: &ActId,
     ) -> impl Future<Output = Result<Option<(ActState, Self::Claim)>, StoreError>> + Send;
 }

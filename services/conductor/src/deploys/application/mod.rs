@@ -20,7 +20,7 @@ use super::ports::{
 };
 pub use reading::{VersionView, read_version};
 
-/// How many versions the console's list of versions holds at most: the newest ones.
+/// How many versions the list of versions holds at most: the newest ones.
 pub const VERSIONS_LISTED: u32 = 100;
 
 #[derive(Debug, thiserror::Error)]
@@ -304,8 +304,8 @@ pub async fn newest_providers(
         .collect())
 }
 
-/// The version that waits for a project admin, as the console shows it: the project's newest
-/// active version, the changes it makes to what was approved, and its tools as deployed.
+/// The version that waits for a project admin, as a governance client shows it: the project's
+/// newest active version, the changes it makes to what was approved, and its tools as deployed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingView {
     pub version: VersionId,

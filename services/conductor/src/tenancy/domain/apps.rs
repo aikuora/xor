@@ -5,8 +5,8 @@ use crate::ids::PersonId;
 
 use super::providers::{is_client_id, is_issuer};
 
-/// An app of one of the project's providers, as console lists it: who added it, and when, RFC
-/// 3339 in UTC.
+/// An app of one of the project's providers, as the governance API lists it: who added it, and
+/// when, RFC 3339 in UTC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub issuer: String,
@@ -22,7 +22,7 @@ pub enum AppRefusal {
     Untrusted,
     /// A project lists it at that issuer already, this one or another.
     Listed,
-    /// It is the project's own platform client there, whose tokens are console's.
+    /// It is the project's own platform client there, whose tokens sign its project admins in.
     PlatformClient,
 }
 

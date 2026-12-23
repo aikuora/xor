@@ -1,6 +1,5 @@
 //! Identifiers of projects, runs, approvals, operators, versions, deploy credentials, invitations,
-//! people, console
-//! sessions, governance tokens, admin acts, Grants, credentials and model keys, agents' sessions,
+//! people, governance tokens, admin acts, Grants, credentials and model keys, agents' sessions,
 //! their messages and revocations: UUIDs in their textual form, checked where they enter, so the
 //! rest of the code never handles a malformed one.
 
@@ -79,11 +78,7 @@ identifier!(
     PersonId
 );
 identifier!(
-    /// One person's session in console.
-    SessionId
-);
-identifier!(
-    /// One admin act a person asked for in console.
+    /// One admin act a person asked for with a governance token.
     ActId
 );
 identifier!(
