@@ -211,3 +211,6 @@ mod tests {
         assert!(told.try_recv().is_err());
     }
 }
+
+#[cfg(test)]
+pub mod testing;
