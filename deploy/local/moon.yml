@@ -8,8 +8,8 @@ project:
 
 tasks:
   # Builds console and the notes web app's pages, then builds and starts the platform, which serves
-  # console, with the notes API, Dex and the test model provider, and prints how to sign in; the
-  # notes web app starts once `run.sh app-secret` gave it its secret.
+  # console, with the notes API, Dex, the test issuer and the test model provider, and prints how to
+  # sign in; the notes web app starts once `run.sh app-secret` gave it its secret.
   up:
     command: 'sh run.sh up'
     deps: ['repo:console-build', 'repo:notes-web-build']
@@ -18,8 +18,8 @@ tasks:
       runInCI: false
       outputStyle: 'stream'
 
-  # The host ports of the platform listener, Dex, the notes web app, the notes API, PostgreSQL and
-  # the test model provider's control port.
+  # The host ports of the platform listener, Dex, the notes web app, the notes API, PostgreSQL, the
+  # test model provider's control port and the test issuer's two ports.
   ports:
     command: 'sh run.sh ports'
     options:
@@ -34,7 +34,8 @@ tasks:
       cache: false
       runInCI: false
 
-  # `run.sh prune` removes only images this repository's Compose files built, with Docker faked.
+  # `run.sh prune` removes only images this repository's Compose files built, and `up` and `ports`
+  # print their labels and ports, with Docker faked.
   test:
     command: 'sh run.test.sh'
     inputs:

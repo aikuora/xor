@@ -1,20 +1,23 @@
 #!/bin/sh
 # The governed chain on this machine, in Docker: the platform's compose.yaml with the end-to-end
 # tests' overlay, which adds the notes API, and the local run's, which adds Dex as the test OIDC
-# provider and the test model provider, under a Compose project named after this worktree.
+# provider, the test issuer as the team issuer and the test model provider, under a Compose project
+# named after this worktree.
 #
 #   run.sh up       builds and starts everything, and prints the
 #                   platform's address, how to sign in at Dex (its issuer, the platform's client id
 #                   and secret, its two test users with their passwords, and the notes API key to
 #                   enter in console), a model provider's key to enter in console, the notes web
 #                   app's address and its client id at Dex, which a project admin adds in console,
+#                   the team issuer's address, its control port's and the engine's client id there,
 #                   and, the first time, the operator's credential
 #   run.sh app-secret <project id>
 #                   reads, from its input, the secret console showed the project admin when they
 #                   added the notes web app to that project, writes it to the file the app reads,
 #                   and starts the app for that project, or gives it the new secret at once
 #   run.sh ports    prints `platform=<port>`, `dex=<port>`, `app=<port>`, `notes=<port>`,
-#                   `postgres=<port>` and `model=<port>`, the test model provider's control port
+#                   `postgres=<port>`, `model=<port>`, the test model provider's control port,
+#                   `team-issuer=<port>` and `team-issuer-control=<port>`, the test issuer's
 #   run.sh down     stops and removes everything, volumes included
 #   run.sh prune    removes this repository's images that no container uses, built over a week
 #                   ago, which `up` also does once a week
@@ -24,9 +27,10 @@
 # conductor signs platform tokens with, the installation's authority with each server's certificate
 # and key, conductor's request keys and the engine's own key in `keys/`, the notes API key a project admin enters in
 # console, Dex's configuration with the client secrets and the test users' passwords, the notes
-# app's project and secret, and the three host ports a browser needs fixed, since Dex's
-# configuration names them: the platform listener's, Dex's and the notes app's.
-# Those three are free loopback ports the operating system gives once per project, checked at every
+# app's project and secret, and the four host ports a browser needs fixed, since Dex's
+# configuration and the team issuer's setting name them: the platform listener's, Dex's, the notes
+# app's and the test issuer's.
+# Those four are free loopback ports the operating system gives once per project, checked at every
 # start; Docker picks every other host port, so two worktrees never share a project or a port. The
 # images' cargo target cache is named after the worktree, whatever the project, so a worktree's
 # end-to-end stacks reuse what it compiled, and another worktree's never do.
@@ -47,6 +51,10 @@
 # the test app, `test-app`, which a test's project adds, asks for one for either test user with its
 # client secret at Dex. Dex also knows the notes app's client, `notes-web`, a confidential client
 # with a secret of its own, whose redirect address is the app's callback on its kept port.
+#
+# The test issuer signs in, with no password, whomever its control port names, with the projects
+# their role claim names: a project made with `team: true` is governed by them, and its admins sign
+# in there with the engine's client id, `xor`, and no secret.
 set -eu
 cd "$(dirname "$0")/../.."
 root=$(pwd)
@@ -61,6 +69,7 @@ dex=$secrets/dex
 client_id=xor-console
 test_app=test-app
 notes_web=notes-web
+team_client=xor
 admin=admin@xor.example
 visitor=visitor@xor.example
 
@@ -74,6 +83,7 @@ compose() {
     XOR_PLATFORM_PORT=$(cat "$secrets/platform-port" 2>/dev/null || true) \
     XOR_DEX_PORT=$(cat "$secrets/dex-port" 2>/dev/null || true) \
     XOR_APP_PORT=$(cat "$secrets/app-port" 2>/dev/null || true) \
+    XOR_ISSUER_PORT=$(cat "$secrets/team-issuer-port" 2>/dev/null || true) \
     XOR_APP_PROJECT=$(cat "$secrets/app-project" 2>/dev/null || true) \
     COMPOSE_PROFILES=${COMPOSE_PROFILES-$([ -s "$secrets/app-project" ] && echo app)} \
     XOR_CARGO_TARGET="xor-cargo-target-$worktree" \
@@ -258,7 +268,8 @@ CONFIG
   chmod 0644 "$secrets/notes-web-secret"
 }
 
-# The platform's address as a browser reaches it, and Dex's issuer.
+# The platform's address as a browser reaches it, Dex's issuer, the notes app's address and the
+# test issuer's issuer.
 platform() {
   printf 'http://localhost:%s' "$(cat "$secrets/platform-port")"
 }
@@ -267,6 +278,9 @@ issuer() {
 }
 app() {
   printf 'http://localhost:%s' "$(cat "$secrets/app-port")"
+}
+team_issuer() {
+  printf 'http://localhost:%s' "$(cat "$secrets/team-issuer-port")"
 }
 
 # How to sign in, as `label: value` lines.
@@ -285,6 +299,9 @@ sign_in() {
   printf 'model provider key, to enter in console: %s\n' "$(cat "$secrets/model-key")"
   printf 'notes app, once run.sh app-secret gave it its secret: %s\n' "$(app)"
   printf 'notes app client id at Dex, to add in console: %s\n' "$notes_web"
+  printf 'team-issuer: %s\n' "$(team_issuer)"
+  printf 'team-issuer control: http://127.0.0.1:%s\n' "$(port issuer 8081)"
+  printf 'team client id: %s\n' "$team_client"
 }
 
 # The secret console showed the project admin when they added the notes app to `id`'s project,
@@ -351,6 +368,7 @@ case "${1:-}" in
     keep_port platform conductor 8080
     keep_port dex dex 5556
     keep_port app app 8080
+    keep_port team-issuer issuer 8080
     dex_config
     # The app's secret file exists from the start, empty until `app-secret` writes it, since
     # Compose mounts it; readable by the app's user, as the service keys are by the units'.
@@ -372,10 +390,13 @@ case "${1:-}" in
     notes_port=$(port notes 8080)
     postgres_port=$(port postgres 5432)
     model_port=$(port model 8081)
+    team_issuer_port=$(port issuer 8080)
+    team_issuer_control_port=$(port issuer 8081)
     # The app's is kept from the first start, so it is known before the app runs.
     printf 'platform=%s\ndex=%s\napp=%s\nnotes=%s\npostgres=%s\nmodel=%s\n' \
       "$platform_port" "$dex_port" "$(cat "$secrets/app-port")" "$notes_port" "$postgres_port" \
       "$model_port"
+    printf 'team-issuer=%s\nteam-issuer-control=%s\n' "$team_issuer_port" "$team_issuer_control_port"
     ;;
   app-secret)
     app_secret "${2:-}"
