@@ -97,11 +97,18 @@ fn no_key_or_one_that_is_no_caller_s_is_unknown() {
         }
     }
     // A key of a project's form under another root is no project's of this platform, but it
-    // cannot be told from another project's, so it is refused as one.
-    assert_eq!(
-        callers.admit(Some(&forged_root), Expected::Project(FIRST)),
-        Err(Refusal::Other)
-    );
+    // cannot be told from a project's own key, so it is refused as one on every route.
+    for route in [
+        Expected::Sandbox,
+        Expected::Egress,
+        Expected::Project(FIRST),
+    ] {
+        assert_eq!(
+            callers.admit(Some(&forged_root), route),
+            Err(Refusal::Other),
+            "{route:?}"
+        );
+    }
 }
 
 #[test]

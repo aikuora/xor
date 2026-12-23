@@ -12,7 +12,7 @@ use crate::platform::Platform;
 use super::super::domain::{Expected, Refusal};
 
 /// Lets a request through only from the caller its route answers: anyone without a key, or with
-/// one that is no caller's, gets 401, another caller 403.
+/// one that is no caller's and not of a project key's form, gets 401, another caller 403.
 pub async fn admit(State(platform): State<Platform>, request: Request, next: Next) -> Response {
     let expected = Expected::of(request.uri().path());
     let presented = bearer(request.headers());

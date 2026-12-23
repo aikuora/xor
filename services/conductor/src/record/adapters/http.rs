@@ -42,9 +42,9 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
     security(("egress" = [])),
     responses(
         (status = 201, description = "Recorded: the call may leave, only as recorded: its endpoint's method and path, and its step's facts in canonical form.", body = protocol::CallRecorded),
-        (status = 403, description = "Another caller's key, `sandbox`'s or a project's own; or a request that is not one conductor signed for a connector call, within its time. Nothing is recorded.", body = protocol::Error),
+        (status = 403, description = "Another caller's key, `sandbox`'s or a project's own, which is any key of a project key's form; or a request that is not one conductor signed for a connector call, within its time. Nothing is recorded.", body = protocol::Error),
         (status = 409, description = "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, or the request is no step the call route let out: none, one that waits for its approval, one rejected or whose approval expired, one already sent, or one whose sequence, endpoint or facts differ from the body's; a refusal a revocation caused is recorded with the run and the revocation, and any other with the person the run acts for, within the record's cap, past which the same answer comes and no entry is kept.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
     ),
 )]
 async fn record_handler(
