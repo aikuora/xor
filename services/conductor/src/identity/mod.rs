@@ -28,7 +28,9 @@ pub use adapters::http::{EmptyBody, router as governance_router};
 pub use adapters::jwt::TokenKeys;
 pub use adapters::postgres::PgIdentity;
 pub use adapters::tokens::{Signing, router as platform_router};
-pub use application::{ActingError, ApprovalMade, Caller, Console, EndUser, Governing, approvals};
+pub use application::{
+    ActingError, ApprovalMade, Caller, Console, EndUser, Governing, approvals, find_person,
+};
 pub use domain::{Address, Clients, Lifetime, TokenLifetime};
 
 /// Keys made at test time, never written anywhere.

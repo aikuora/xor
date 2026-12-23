@@ -1,20 +1,24 @@
-//! Deploys' use cases: uploading a version, reading how it went and which model providers need a
-//! key, handing out its build, keeping the component it built and its verdict, answering a version's
-//! component, and what the newest version declares and asks a project admin to approve.
+//! Deploys' use cases: uploading a version, kept with who deployed it, reading how it went, which
+//! model providers need a key and what its review still needs, handing out its build, keeping the
+//! component it built and its verdict, answering a version's component, and what the newest
+//! version declares and asks a project admin to approve.
+
+mod reading;
 
 use crate::database::{StoreError, Work};
 use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
 use super::domain::{
-    Agent, BUNDLE_MAX_BYTES, BuildRefusal, Change, KeyState, Manifest, Model, ModelProvider,
-    Provider, Tool, VersionState, parse, running, uses, waiting,
+    Agent, BUNDLE_MAX_BYTES, BuildRefusal, Change, Manifest, Model, Provider, Tool, parse, running,
+    uses, waiting,
 };
 pub use super::ports::Listed;
 use super::ports::{
-    Approvals, Build, DeployAccess, DeploysStore, Finished, Finishing, Happened, Kept, ModelKeys,
+    Approvals, Build, DeployAccess, Deployer, DeploysStore, Finished, Finishing, Happened, Kept,
     Recorder,
 };
+pub use reading::{VersionView, read_version};
 
 /// How many versions the console's list of versions holds at most: the newest ones.
 pub const VERSIONS_LISTED: u32 = 100;
@@ -49,89 +53,38 @@ pub struct Built {
     pub component_sha256: String,
 }
 
-/// A version as the deploy API answers it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VersionView {
-    pub number: u32,
-    pub state: VersionState,
-    pub refusal: Option<String>,
-    pub changes: Vec<Change>,
-    pub project_admins: u32,
-    pub model_providers: Vec<ModelProvider>,
-}
-
-async fn allowed(
+/// Who deploys with `secret`, while it is a deploy credential of `project`.
+async fn deployer(
     access: &impl DeployAccess,
     project: &ProjectId,
     secret: &str,
-) -> Result<(), DeployError> {
-    if access.allowed(project, secret).await? {
-        Ok(())
-    } else {
-        Err(DeployError::Unauthorized)
-    }
+) -> Result<Deployer, DeployError> {
+    access
+        .deployer(project, secret)
+        .await?
+        .ok_or(DeployError::Unauthorized)
 }
 
 /// Adds a version of `project` from its bundle, for the bearer of a deploy credential of that
-/// project, recorded deployed in the transaction that adds it; its number.
+/// project, kept with that credential and the person it names, and recorded deployed by them in
+/// the transaction that adds it; its number.
 pub async fn upload(
     (store, access, recorder): (&impl DeploysStore, &impl DeployAccess, &impl Recorder),
     project: &ProjectId,
     secret: &str,
     bundle: &str,
 ) -> Result<u32, DeployError> {
-    allowed(access, project, secret).await?;
+    let deployer = deployer(access, project, secret).await?;
     if bundle.len() > BUNDLE_MAX_BYTES {
         return Err(DeployError::TooLarge);
     }
-    let (mut work, (version, number)) = store.add_version(project, bundle).await?;
-    let deployed = (Happened::Deployed, &version);
+    let (mut work, (version, number)) = store.add_version(project, bundle, &deployer).await?;
+    let happened = (Happened::Deployed, &version);
     recorder
-        .record_version(&mut work, project, deployed)
+        .record_version(&mut work, project, happened, deployer.person.as_ref())
         .await?;
     work.commit().await?;
     Ok(number)
-}
-
-/// Version `number` of `project`, with how many project admins the project has and each model
-/// provider it declares, with whether its key is entered.
-pub async fn read_version(
-    (store, access, keys): (&impl DeploysStore, &impl DeployAccess, &impl ModelKeys),
-    project: &ProjectId,
-    secret: &str,
-    number: u32,
-) -> Result<VersionView, DeployError> {
-    allowed(access, project, secret).await?;
-    let stored = store
-        .version(project, number)
-        .await?
-        .ok_or(DeployError::NotFound)?;
-    let declared = match &stored.manifest {
-        // A kept manifest followed the format when it was kept.
-        Some(text) => parse(text).map_err(StoreError::Unknown)?.providers,
-        None => Vec::new(),
-    };
-    let mut model_providers = Vec::with_capacity(declared.len());
-    for provider in declared {
-        let entered = keys.entered(project, &provider.name, provider.kind).await?;
-        model_providers.push(ModelProvider {
-            name: provider.name,
-            kind: provider.kind,
-            key: if entered {
-                KeyState::Entered
-            } else {
-                KeyState::Needed
-            },
-        });
-    }
-    Ok(VersionView {
-        number,
-        state: stored.state,
-        refusal: stored.refusal,
-        changes: stored.changes,
-        project_admins: access.project_admins(project).await?,
-        model_providers,
-    })
 }
 
 /// The oldest version of `project` still building.
@@ -160,7 +113,9 @@ pub async fn finish_build(
     match store.finish(project, version, &finished).await? {
         (mut work, Finishing::Kept) => {
             let ended = (happened, version);
-            recorder.record_version(&mut work, project, ended).await?;
+            recorder
+                .record_version(&mut work, project, ended, None)
+                .await?;
             work.commit().await?;
             Ok(())
         }
@@ -272,6 +227,7 @@ fn newest_of(kept: Kept) -> Result<Newest, StoreError> {
         version: kept.version,
         hash: kept.hash,
         uses: uses(&manifest),
+        deployed_by: kept.deployed_by,
     })
 }
 

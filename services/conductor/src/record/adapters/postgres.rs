@@ -240,7 +240,7 @@ impl RecordStore for PgRecord {
         let count: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM record_entry
              WHERE kind IN ('approval.refused', 'tool_call.refused', 'session.refused',
-                            'external_call.refused')
+                            'external_call.refused', 'changes.refused', 'review.refused')
                AND person_id = $1::uuid AND recorded_at > now() - make_interval(secs => $2)",
         )
         .bind(person.as_str())

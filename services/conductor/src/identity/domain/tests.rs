@@ -78,6 +78,19 @@ fn only_adding_and_removing_an_app_are_about_an_app() {
     );
 }
 
+#[test]
+fn only_setting_the_review_is_about_the_review_setting() {
+    for required in [true, false] {
+        for kind in ActKind::ALL {
+            let about = kind.about(Target::Review { required });
+            assert_eq!(about.is_some(), kind == ActKind::SetReview, "{kind:?}");
+        }
+    }
+    let notes = Target::connector("notes").unwrap();
+    assert!(ActKind::SetReview.about(notes).is_none());
+    assert_eq!(ActKind::parse("set_review"), Some(ActKind::SetReview));
+}
+
 fn act(auth_time: Option<i64>, performed: bool, now: i64) -> ActState {
     ActState {
         act: ActKind::RevokeCredential

@@ -58,21 +58,29 @@ impl Platformed {
     /// Deploys a version whose build sends its own component and reports `manifest`; the version
     /// as the deploy API answers it.
     pub async fn deploy(&self, manifest: &Value) -> Value {
+        self.deploy_with(manifest, None).await.0
+    }
+
+    /// Deploys as `deploy` does, with a deploy credential asked with `asked` as its body, when
+    /// given; the version as the deploy API answers it, and that credential.
+    pub async fn deploy_with(&self, manifest: &Value, asked: Option<&Value>) -> (Value, String) {
         let project = [self.project.as_str()];
         let path = "/v1/projects/{project}/deploy-credentials";
-        let made = Call {
-            bearer: Some(self.operator.clone()),
-            ..Call::new("POST", path, &project)
-        };
-        let credential = self.send_to(&self.router, OPERATION, made).await.json()["credential"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let upload = Call {
-            bearer: Some(credential.clone()),
-            ..Call::new("POST", "/v1/projects/{project}/versions", &project)
-                .json(&json!({"bundle": "export {};"}))
-        };
+        let mut made = Call::new("POST", path, &project).with_token(&self.operator);
+        if let Some(body) = asked {
+            made = made.json(body);
+        }
+        let issued = self.send_to(&self.router, OPERATION, made).await;
+        assert_eq!(
+            issued.status,
+            201,
+            "{}",
+            String::from_utf8_lossy(&issued.body)
+        );
+        let credential = issued.json()["credential"].as_str().unwrap().to_owned();
+        let upload = Call::new("POST", "/v1/projects/{project}/versions", &project)
+            .json(&json!({"bundle": "export {};"}))
+            .with_token(&credential);
         let accepted = self.send_to(&self.router, DEPLOY, upload).await.json();
         let next = Call::new(
             "GET",
@@ -93,15 +101,15 @@ impl Platformed {
             .json(&json!({"manifest": manifest.to_string(), "component_sha256": sha256}));
         assert_eq!(self.send_to(&self.internal, WORK, finish).await.status, 204);
         let number = accepted["version"].to_string();
-        let read = Call {
-            bearer: Some(credential),
-            ..Call::new(
-                "GET",
-                "/v1/projects/{project}/versions/{version}",
-                &[&self.project, &number],
-            )
-        };
-        self.send_to(&self.router, DEPLOY, read).await.json()
+        let read = self.read_version(&credential, &number).await;
+        (read.json(), credential)
+    }
+
+    /// Version `number` as the deploy API answers it to the bearer of `credential`.
+    pub async fn read_version(&self, credential: &str, number: &str) -> Answer {
+        let path = "/v1/projects/{project}/versions/{version}";
+        let read = Call::new("GET", path, &[&self.project, number]).with_token(credential);
+        self.send_to(&self.router, DEPLOY, read).await
     }
 
     /// A console request of `session` that reads.

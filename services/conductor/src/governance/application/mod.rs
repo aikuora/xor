@@ -1,9 +1,10 @@
 //! Governance's use cases: deciding a tool call from its Grant, recording an approval opened,
-//! approving a version's changes, revoking a Grant, and, in `approvals`, opening, showing,
-//! answering and expiring the approval of a step's exact effect.
+//! approving a version's changes, revoking a Grant, in `approvals`, opening, showing, answering and
+//! expiring the approval of a step's exact effect, and, in `reviews`, the review setting.
 
 mod approvals;
 mod changes;
+mod reviews;
 mod revocations;
 
 pub use approvals::{
@@ -13,6 +14,7 @@ pub use approvals::{
 pub use changes::{
     Called, ChangesRefusal, GrantView, approve_changes, approved, called, grants, tools_through,
 };
+pub use reviews::{ReviewError, review_setting, set_review, version_review};
 pub use revocations::{RevokeRefusal, revocation, revoke};
 
 use crate::database::{StoreError, Work};

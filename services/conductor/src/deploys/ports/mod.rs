@@ -1,23 +1,36 @@
 //! What deploys needs from outside: where versions and the components their builds kept are kept,
-//! the record of each version's deploy and build, tenancy's answer on who may deploy a project,
-//! governance's answer on what its project admins approved, and credentials' answer on which model
-//! providers' keys are entered.
+//! the record of each version's deploy and build, tenancy's answer on who may deploy a project and
+//! for whom, governance's answer on what its project admins approved and what a version's review
+//! needs, and credentials' answer on which model providers' keys are entered.
 
 use std::future::Future;
 
 use crate::database::{StoreError, Work};
-use crate::governance::Use;
-use crate::ids::{ProjectId, VersionId};
+use crate::governance::{Review, Use};
+use crate::ids::{DeployCredentialId, PersonId, ProjectId, VersionId};
 
 use super::domain::{BuildRefusal, Change, ProviderKind, VersionState};
 
-/// A version as it is kept, with its manifest once it is active.
+/// Who deploys a version: the deploy credential it is uploaded with, and the person that credential
+/// names, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deployer {
+    pub credential: DeployCredentialId,
+    pub person: Option<PersonId>,
+}
+
+/// A version as it is kept, with its manifest and the manifest's `sha256()` in lowercase
+/// hexadecimal once it is active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredVersion {
+    pub id: VersionId,
+    /// The person who deployed it; `None` for a deploy that named no one.
+    pub deployed_by: Option<PersonId>,
     pub state: VersionState,
     pub refusal: Option<String>,
     pub changes: Vec<Change>,
     pub manifest: Option<String>,
+    pub hash: Option<String>,
 }
 
 /// A version to build: its id and its bundle.
@@ -53,12 +66,14 @@ pub enum Happened {
 
 /// The record of each version's deploy and build.
 pub trait Recorder: Sync {
-    /// Records, as part of `work`, what `happened` to `version`, so the entry commits with it.
+    /// Records, as part of `work`, what `happened` to `version`, with the person who deployed it
+    /// when it was deployed, so the entry commits with it.
     fn record_version(
         &self,
         work: &mut Work,
         project: &ProjectId,
         happened: (Happened, &VersionId),
+        by: Option<&PersonId>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -73,14 +88,15 @@ pub enum Finishing {
     OtherComponent,
 }
 
-/// An active version: its id, its number, its manifest's `sha256()` in lowercase hexadecimal, and
-/// the manifest's text.
+/// An active version: its id, its number, its manifest's `sha256()` in lowercase hexadecimal, the
+/// manifest's text, and the person who deployed it, if its deploy named one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub version: VersionId,
     pub number: u32,
     pub hash: String,
     pub manifest: String,
+    pub deployed_by: Option<PersonId>,
 }
 
 /// A version as a project admin reads it in the list of versions: its id, number and state, when it
@@ -96,12 +112,13 @@ pub struct Listed {
 }
 
 pub trait DeploysStore: Sync {
-    /// Adds a version of `project` that starts building, as part of a work in the project, which
-    /// its caller commits: the version, and its number, one past the last.
+    /// Adds a version of `project` that starts building, deployed by `deployer`, as part of a work
+    /// in the project, which its caller commits: the version, and its number, one past the last.
     fn add_version(
         &self,
         project: &ProjectId,
         bundle: &str,
+        deployer: &Deployer,
     ) -> impl Future<Output = Result<(Work, (VersionId, u32)), StoreError>> + Send;
 
     fn version(
@@ -182,11 +199,13 @@ pub trait DeploysStore: Sync {
 
 /// Tenancy's answers on a project's deploy credentials and project admins.
 pub trait DeployAccess: Sync {
-    fn allowed(
+    /// Who deploys with `secret`, while it is a deploy credential of `project` that has not
+    /// expired.
+    fn deployer(
         &self,
         project: &ProjectId,
         secret: &str,
-    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<Deployer>, StoreError>> + Send;
 
     fn project_admins(
         &self,
@@ -201,6 +220,20 @@ pub trait Approvals: Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<Use>, StoreError>> + Send;
+}
+
+/// Governance's answer on what approving a version's changes takes, under the project's review
+/// setting.
+pub trait Reviews: Sync {
+    /// The review of `version`, by its id and its manifest's hash once it was built, deployed by
+    /// `deployed_by`, whose changes wait or no longer do.
+    fn review(
+        &self,
+        project: &ProjectId,
+        version: (&VersionId, Option<&str>),
+        deployed_by: Option<&PersonId>,
+        waits: bool,
+    ) -> impl Future<Output = Result<Review, StoreError>> + Send;
 }
 
 /// Credentials' answer on whether a key is live for a declared model provider, by its name and

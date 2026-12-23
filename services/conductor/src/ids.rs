@@ -1,4 +1,5 @@
-//! Identifiers of projects, runs, approvals, operators, versions, invitations, people, console
+//! Identifiers of projects, runs, approvals, operators, versions, deploy credentials, invitations,
+//! people, console
 //! sessions, governance tokens, admin acts, Grants, credentials and model keys, agents' sessions,
 //! their messages and revocations: UUIDs in their textual form, checked where they enter, so the
 //! rest of the code never handles a malformed one.
@@ -64,6 +65,10 @@ identifier!(
 identifier!(
     /// One version a builder deployed.
     VersionId
+);
+identifier!(
+    /// One credential an operator was given to deploy a project for an hour.
+    DeployCredentialId
 );
 identifier!(
     /// One invitation of a project admin of the project.

@@ -1,5 +1,6 @@
 mod apps;
 pub mod console;
+mod deployers;
 pub mod http;
 mod modules;
 pub mod postgres;

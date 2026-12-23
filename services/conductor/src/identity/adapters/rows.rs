@@ -117,8 +117,13 @@ fn act_of(row: &PgRow) -> Result<Option<Act>, StoreError> {
     Ok(target_of(row)?.and_then(|target| kind.about(target)))
 }
 
-/// What a row of `act` names: an app, or what governance or credentials act on.
+/// What a row of `act` names: the review setting's value, an app, or what governance or
+/// credentials act on.
 fn target_of(row: &PgRow) -> Result<Option<Target>, StoreError> {
+    let required: Option<bool> = row.try_get("review_required")?;
+    if let Some(required) = required {
+        return Ok(Some(Target::Review { required }));
+    }
     let issuer: Option<String> = row.try_get("app_issuer")?;
     let client_id: Option<String> = row.try_get("app_client_id")?;
     match (issuer, client_id) {
@@ -157,6 +162,7 @@ pub struct TargetColumns<'a> {
     pub connector: Option<&'a str>,
     pub kind: Option<&'a str>,
     pub app: Option<(&'a str, &'a str)>,
+    pub review: Option<bool>,
 }
 
 /// The columns `target` is kept in.
@@ -178,6 +184,10 @@ pub fn target_columns(target: &Target) -> TargetColumns<'_> {
         },
         Target::App { issuer, client_id } => TargetColumns {
             app: Some((issuer.as_str(), client_id.as_str())),
+            ..TargetColumns::default()
+        },
+        Target::Review { required } => TargetColumns {
+            review: Some(*required),
             ..TargetColumns::default()
         },
     }

@@ -201,3 +201,39 @@ fn an_app_is_a_client_id_at_an_issuer() {
         assert!(!is_app(issuer, client_id), "{issuer} {client_id}");
     }
 }
+
+#[test]
+fn a_deploy_credential_names_only_a_person_of_an_issuer_the_project_trusts() {
+    let trusted = [
+        "https://team.acme.example".to_owned(),
+        "https://accounts.acme.example".to_owned(),
+    ];
+    for issuer in &trusted {
+        assert_eq!(deployer((issuer, "248289761001"), &trusted), Ok(()));
+    }
+    assert_eq!(
+        deployer(("https://evil.example", "248289761001"), &trusted),
+        Err(DeployerRefusal::Untrusted)
+    );
+    assert_eq!(
+        deployer(("https://team.acme.example/", "248289761001"), &trusted),
+        Err(DeployerRefusal::Untrusted)
+    );
+    assert_eq!(
+        deployer(("https://team.acme.example", "1"), &[]),
+        Err(DeployerRefusal::Untrusted)
+    );
+    let long = "s".repeat(SUBJECT_MAX_CHARS + 1);
+    for subject in ["", "with\nnewline", "nul\0", long.as_str()] {
+        assert_eq!(
+            deployer(("https://team.acme.example", subject), &trusted),
+            Err(DeployerRefusal::Subject),
+            "{subject:?}"
+        );
+    }
+    let longest = "s".repeat(SUBJECT_MAX_CHARS);
+    assert_eq!(
+        deployer(("https://team.acme.example", &longest), &trusted),
+        Ok(())
+    );
+}

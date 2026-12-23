@@ -1,7 +1,7 @@
 //! What an admin act's effect needs from the modules it changes: governance for approving a
-//! version, credentials for entering and revoking a connector's credential or a model provider's
-//! key, tenancy for adding and removing an app, and `vault` for the project's key a credential is
-//! sealed for.
+//! version and setting the review, credentials for entering and revoking a connector's credential
+//! or a model provider's key, tenancy for adding and removing an app, and `vault` for the project's
+//! key a credential is sealed for.
 
 use std::future::Future;
 
@@ -32,6 +32,15 @@ pub enum EffectRefusal {
     PlatformClient,
     #[error("the project lists no such app")]
     NoApp,
+    /// The person who deployed the version approves its changes while the review setting is on.
+    #[error("review.deployer")]
+    Deployer,
+    /// The project admin who reviewed the version approves its changes again.
+    #[error("review.same_person")]
+    SamePerson,
+    /// The review setting is turned on while the project has fewer than two project admins.
+    #[error("review.too_few_admins")]
+    TooFewAdmins,
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error(transparent)]
@@ -47,11 +56,19 @@ pub trait Effects: Sync {
     ) -> impl Future<Output = Result<ProjectKey, VaultError>> + Send;
 
     /// Approves the changes of the version `act` names, only while it is the project's newest
-    /// with that manifest.
+    /// with that manifest, as the project's review setting allows; how many more approvals they
+    /// need.
     fn approve(
         &self,
         acting: (&ProjectId, &PersonId),
         version: (&VersionId, &str),
+    ) -> impl Future<Output = Result<u32, EffectRefusal>> + Send;
+
+    /// Turns the project's review setting on, when `required`, or off, recorded with its person.
+    fn set_review(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        required: bool,
     ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
 
     /// Stores `sealed` in `vault` as `connector`'s credential, and records it live.

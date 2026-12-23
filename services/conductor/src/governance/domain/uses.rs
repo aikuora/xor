@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ids::{RevocationId, VersionId};
+use crate::ids::{PersonId, RevocationId, VersionId};
 
 use super::{Effect, Endpoint, ToolName};
 
@@ -29,6 +29,8 @@ pub struct Newest {
     /// The `sha256()` of its manifest's text, in lowercase hexadecimal.
     pub hash: String,
     pub uses: Vec<Use>,
+    /// The person who deployed it; `None` for a deploy that named no one.
+    pub deployed_by: Option<PersonId>,
 }
 
 /// What an approval binds: the version a project admin saw, by its id and its manifest's hash.

@@ -1,14 +1,17 @@
 //! The rules of governance, without I/O: whether a call waits for approval comes only from the
 //! Grant, a Grant applies only while the project's newest version declares exactly what was
-//! approved, and, in `approvals`, an approval is answered once, within its lifetime, with an action
-//! of the tree it was shown in.
+//! approved, in `approvals`, an approval is answered once, within its lifetime, with an action of
+//! the tree it was shown in, and, in `reviews`, who may approve a version's changes while the
+//! project's review setting requires a review.
 
 mod approvals;
+mod reviews;
 mod uses;
 
 pub use approvals::{
     AnsweredBy, Approval, ApprovalLifetime, ApprovalState, Conflict, NotApproved, judge_answer,
 };
+pub use reviews::{Held, Passing, Review, ReviewRefusal, judge, review, settable};
 pub use uses::{Approved, Newest, Scope, Standing, Use, applies};
 
 use crate::ids::VersionId;

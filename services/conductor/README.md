@@ -157,7 +157,7 @@ Each module has `domain`, `application`, `ports` and `adapters` folders, but `ca
 no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public interface; the
 `layers` check keeps it so.
 
-- **governance** owns `tool_grant` and `approval`. A Grant comes only from a project admin's
+- **governance** owns `tool_grant`, `approval`, `project_review` and `changes_review`. A Grant comes only from a project admin's
   approval of a version's changes, which is bound to the version's id and its manifest's hash, so
   an approval of a version that is no longer the newest, or of a manifest other than the one shown,
   is refused. It writes a Grant per tool and endpoint the version uses, keyed by both, with the
@@ -187,7 +187,20 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   the run's row and then the approval's, as an answer does: the run ends as `expired`, and the
   expiry is recorded. Each refused read or answer is recorded with the token's person, within the
   record's cap. Approving a version's changes writes its Grants and records the approval in one
-  transaction. Revoking a
+  transaction. A project's review setting (`project_review`, one row made the first time it is set;
+  a project without one does not require a review) is read through the governance API and set only
+  as the act `set_review`, recorded as `review.changed` with its person and value; turning it on
+  while the project has fewer than two project admins is refused (`409`, `review.too_few_admins`).
+  While it is on, approving a version's changes is judged in its transaction, which holds the
+  project's review alone (a transaction-scoped advisory lock per project, which changing the
+  setting holds too) and reads the newest version there: the person who deployed the version is
+  refused (`403`, `review.deployer`); the first approval of a version whose deploy named no one is
+  kept as its review (`changes_review`, one per version and manifest hash), recorded as
+  `changes.reviewed`, and passes nothing, so its changes keep waiting and the act answers that one
+  more approval is needed; the same project admin's second approval is refused (`409`,
+  `review.same_person`); and another project admin's approval passes them as when it is off. A
+  newer version needs reviews of its own, since approving an older one is refused as outdated.
+  Each refusal is recorded with its person, within the record's cap. Revoking a
   Grant, which needs no new sign-in, marks it revoked by its person and records the revocation in
   one transaction that holds its connector's calls alone (a transaction-scoped advisory lock per
   project and connector, which a call being recorded holds shared), so each call is recorded wholly
@@ -201,10 +214,12 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   the use is approved again, never moves it back to `pending`. Interface: `decide`,
   `open_approval` (of a step's effect, shown in its tree), `cancel_approvals`, `approval_answer`
   (who approved a step with which node), `ApprovalLifetime`, `serve_expiry` (the sweep),
-  `approve_changes`, `approved`, `called` (the endpoint a tool uses by its name, whether it reads or
+  `approve_changes`, `set_review`, `version_review` (what approving a version's changes still
+  needs), `approved`, `called` (the endpoint a tool uses by its name, whether it reads or
   writes, the fields it declares in the body, and where its Grant stands), `tools_through` (the
   tools with a live Grant through a connector), the routes that read and answer an approval, and
-  `console`'s routes of the waiting Grants, revoking one and a revocation's state.
+  the governance API's routes of the Grants, revoking one, a revocation's state and the review
+  setting.
 - **trees** owns `interface_tree`: the tree an approval is shown in, `{id, version, root}`, built
   once from the call's declaration, its facts and the builder's texts, with version 1, and never
   changed; another version would be another row, and only the newest answers. Its root is the
@@ -282,10 +297,13 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   per approval of a version's changes, naming the version, per credential entered, per revocation,
   per app added or removed, per call a revocation refused and per call marked uncertain; per project
   an operator made (`project.created`) and deploy credential it was issued
-  (`deploy_credential.issued`), each naming the operator, never a person; and per version uploaded
-  (`version.deployed`) and per build's end (`version.built`, or `version.refused` with the refusal's
-  code, `build` when the build refused the bundle and `manifest` when the manifest it read does not
-  follow the project format), each naming the version. Each of these is written in the transaction
+  (`deploy_credential.issued`), each naming the operator, and a deploy credential the person it
+  deploys for, if it names one; per version uploaded (`version.deployed`, naming that person on the
+  same terms) and per build's end (`version.built`, or `version.refused` with the refusal's code,
+  `build` when the build refused the bundle and `manifest` when the manifest it read does not follow
+  the project format), each naming the version; and per change of the review setting
+  (`review.changed`, its outcome `on` or `off`) and per review of a version's changes
+  (`changes.reviewed`, naming the version), each naming its person. Each of these is written in the transaction
   of the change it records. Entries are never updated or deleted, except by the
   retention role once a year old. Each project's entries are numbered (`seq`) in the order they
   commit, with no gap: every append moves the project's chain head (`chain_head`), made by its
@@ -307,8 +325,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   attempt's end, the person the run acts for as who asked. Each refusal of a person a
   platform token names, of a tool call (`tool_call.refused`), an approval's read or answer
   (`approval.refused`), a session's route (`session.refused`), or a run's call at the call route or
-  here (`external_call.refused`, with the run, the person the run acts for), names the person and
-  why, up to 5 per person an hour (`REFUSALS_MAX`): the count and the entry are one transaction that
+  here (`external_call.refused`, with the run, the person the run acts for), and of a project admin
+  by the review setting, approving a version's changes (`changes.refused`, with the version) or
+  turning it on (`review.refused`), names the person and why, up to 5 per person an hour (`REFUSALS_MAX`): the count and the entry are one transaction that
   holds that person's refusals alone, and past the cap the refused request gets the same answer and
   leaves no entry, so no answer says the cap was reached. A refusal of an end user's route is
   counted and written in a transaction that first checks their platform token still counts; once
@@ -392,8 +411,12 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   builder's team: it may trust no provider of its own, at most 8 for its apps' end users, gets no
   invitation, and its admins sign in at the team issuer alone, with the engine's client id there;
   whether a project is one is set only when it is made, and conductor may not change it. A deploy credential lets a builder deploy one project for an hour, and another operator's
-  project is not found; each project and deploy credential is recorded with the operator who made
-  it, in the transaction that makes it. Each provider's client secret is sealed by the operator's
+  project is not found; it names the person it deploys for, whom the operator states by issuer and
+  subject and the engine believes, or no one, as a deploy from CI asks: that person is of the team
+  issuer on a team project, or of a provider the project trusts (`422` otherwise), and identity
+  finds or adds them as a sign-in does, in the transaction that makes the credential. Each project
+  and deploy credential is recorded with the operator who made it, and a credential with its
+  person, in the transaction that makes it. Each provider's client secret is sealed by the operator's
   tool for the
   project's key and stored once: the sealing route answers the project's key, which tenancy reads
   from `vault` through its `CredentialStore` port, with a fresh random ticket kept on the
@@ -419,7 +442,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   apart. Removing an app deletes its row holding its tokens alone (a transaction-scoped advisory
   lock per project and client id, which each exchange and each token's check holds shared), so each
   is judged wholly before or after it; adding it again writes a new `added_at`. Interface:
-  `install`, `operator_valid`, `deploy_allowed`, `project_admins`, `sign_in_client`
+  `install`, `operator_valid`, `deploy_credential` (a deploy credential's id and person, while it
+  deploys its project), `project_admins`, `sign_in_client`
   (the client id a sign-in through a provider uses, refusing, by name, a provider whose secret is
   not stored, and the engine's at the team issuer for a team project), `trusted_issuers`,
   `is_team_project`, `keep_claim`, `open_invitation`, `redeem`, `is_project_admin`,
@@ -428,7 +452,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   served by conductor's client of `vault`
   (`vault.rs`), which credentials uses too.
 - **deploys** owns `version` and `version_artifact`. An upload with a deploy credential of the
-  project adds a version that starts building, numbered one past the last; a credential of another
+  project adds a version that starts building, numbered one past the last, kept with that
+  credential and the person it names (`deployed_by`), which never change; a credential of another
   project is not found, since it is looked up inside the path's project. `sandbox` takes the oldest
   building version, and taking it changes nothing, so a build whose process stopped is handed out
   again. The build sends the component it compiled, `application/wasm` of at most 64 MiB, which is
@@ -458,7 +483,10 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   every text the builder deployed, such as a tool's description, as plain JSON data. A model
   provider waits for no approval, since entering its key is the project admin's consent: the deploy
   API's answer names each one the version declares with its kind and whether a key is entered for
-  that name and kind, as credentials answers it. Interface: the deploy routes, `console`'s route of
+  that name and kind, as credentials answers it, who deployed it, and its review as governance
+  answers it: whether the setting requires one, the approvals its changes hold that did not pass
+  them, and how many more they need, none unless it is the newest active version and its changes
+  wait. Interface: the deploy routes, `console`'s route of
   the waiting version, `newest_uses` and `newest_uses_in`, its read in another module's
   transaction, `newest_agent`, an agent of the newest version with its model, provider and the
   tools it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in
@@ -740,16 +768,18 @@ tree's version, sessions with their messages, events and stream, each with an en
 token as a bearer token, answered `401` with `WWW-Authenticate: Bearer error="invalid_token"`
 whatever failed), the [governance API](../../contracts/external/governance.openapi.json)
 (`console`'s sign-in, sessions, acts, the apps, the version that waits, the Grants, revoking
-one, each connector's credential, each declared model provider's key and where a revocation
-stands, every one of which checks the
+one, each connector's credential, each declared model provider's key, where a revocation stands
+and the review setting, every one of which checks the
 session and the project-admin role again, and whose requests that change something must carry the
 platform's `Origin` and a JSON body, or are answered `403` and `415`), the
 [operation API](../../contracts/external/operation.openapi.json) (projects, team projects among
-them, each provider's sealed client secret and deploy credentials, the engine's own public key, a
+them, each provider's sealed client secret and deploy credentials, each naming the person who
+deploys with it or no one, the engine's own public key, a
 project's sessions with each one's trace, and a project's usage over a period, per meter and kind and per person who asked, with the operator's credential
 as a bearer token; both APIs name the project and session as `project_id`
 and `session_id` where they share a path) and the
-[deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), and
+[deploy API](../../contracts/external/deploy.openapi.json) (versions, each with who deployed it
+and what its review still needs, with a deploy credential), and
 the [events API](../../contracts/external/events.openapi.json) (the event feed, with the operator's
 credential, its event's `data` the one published schema closed to fields it does not name), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
@@ -823,7 +853,13 @@ erDiagram
   PERSON ||--o{ APP_CLIENT : "adds"
   PROJECT ||--o{ INVITATION : "invites"
   PROJECT ||--o{ DEPLOY_CREDENTIAL : "lets deploy"
+  PERSON |o--o{ DEPLOY_CREDENTIAL : "deploys with"
   PROJECT ||--o{ VERSION : "deploys"
+  DEPLOY_CREDENTIAL |o--o{ VERSION : "uploads"
+  PERSON |o--o{ VERSION : "deploys"
+  PROJECT ||--o| PROJECT_REVIEW : "sets its review"
+  VERSION ||--o{ CHANGES_REVIEW : "is reviewed, once per manifest"
+  PERSON ||--o{ CHANGES_REVIEW : "reviews"
   VERSION ||--o| VERSION_ARTIFACT : "keeps the component its build sent"
   INVITATION ||--o| PROJECT_ADMIN : "names, once"
   PERSON ||--o| CLAIMED_ADMIN : "is named by the team issuer's claim"
@@ -841,13 +877,21 @@ erDiagram
   trusts with the platform's client id there, the ticket issued to seal its client secret and
   whether `vault` stores that secret (a provider trusted before client ids were kept has none);
   the hash of its first project admin's invitation; and the hash of each deploy credential with
-  when it expires. `xor_conductor` may update only a provider's ticket and stored mark.
+  when it expires and the person it deploys for, if it names one (one made before credentials
+  named people names none). `xor_conductor` may update only a provider's ticket and stored mark.
 - **app_client:** an app of a trusted provider: its issuer and client id there, unique over every
   project, the `sha256()` of its secret, who added it and when. Removing it deletes its row.
   `xor_conductor` may read, add and delete rows.
-- **version:** a version's number, state (`building`, `active`, `refused`), bundle, then the
-  manifest its build read with that text's `sha256()`, or the refusal, and the changes that waited
-  when it was kept.
+- **version:** a version's number, state (`building`, `active`, `refused`), bundle, the deploy
+  credential it was uploaded with and the person that credential names (none for a version
+  uploaded before versions kept them), then the manifest its build read with that text's
+  `sha256()`, or the refusal, and the changes that waited when it was kept.
+- **project_review:** whether a project requires a review of its versions' changes, who set it and
+  when; one row, made the first time it is set. `xor_conductor` may read and add it, and update
+  only those three.
+- **changes_review:** the first approval of a version's changes that passed nothing, while the
+  setting required a review and the version's deploy named no one: the version, its manifest's
+  `sha256()`, the project admin and when. `xor_conductor` may only read and add rows.
 - **version_artifact:** the component a version's build sent, at most 64 MiB, with its
   `sha256()`, which PostgreSQL computes from the bytes, and when it was stored. `xor_conductor`
   may read and add rows and replace only the component and when it was stored, which it does only
@@ -869,8 +913,8 @@ erDiagram
   access tokens, and its expiry; deleted at sign-out.
 - **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
   approves, the connector whose credential it enters or revokes, the model provider's name and
-  kind whose key it enters or revokes, or the app's issuer and client id it adds or removes), its
-  ticket when it enters a
+  kind whose key it enters or revokes, the app's issuer and client id it adds or removes, or whether
+  the review setting it sets requires a review), its ticket when it enters a
   credential, when it was asked, the `auth_time` of the sign-in made for it, and when it was
   performed.
 - **connector_credential:** a connector's credential or a model provider's key, never its bytes:
@@ -1247,14 +1291,23 @@ sequenceDiagram
   H->>I: perform(session, act, payload)
   I->>I: hold the act: same session, not performed, fresh auth_time, its payload
   I->>G: approve_changes(project, person, version, manifest hash)
-  G->>D: the newest version, its hash and uses
+  G->>S: hold the project's review, then its setting and the version's review
+  G->>D: the newest version, its hash, uses and deployer, in the same transaction
   alt another version or hash
     G-->>H: refused, 409, the act left to perform
-  else the newest
+  else the setting on, and the person deployed it or reviewed it already
+    G->>R: record changes.refused with the person and why, within the cap
+    G-->>H: refused, 403 review.deployer or 409 review.same_person, the act left to perform
+  else the setting on, and its deploy named no one nor was it reviewed
+    G->>S: the version's review by the person
+    G->>R: record changes.reviewed with the person, in the same transaction
+    I->>I: mark the act performed
+    H-->>H: 200, one more approval needed
+  else
     G->>S: a Grant per tool and endpoint, with the version's values
     G->>R: record changes.approved with the person, in the same transaction
     I->>I: mark the act performed
-    H-->>H: 200
+    H-->>H: 200, none needed
   end
 ```
 

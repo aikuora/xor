@@ -1,6 +1,8 @@
 //! What governance needs from outside: where its Grants and approvals are kept, deploys' newest
 //! version, the trees an approval is shown in, and the other modules an approval or a revocation
-//! sets in motion.
+//! sets in motion; and, in `reviews`, what the review setting needs.
+
+mod reviews;
 
 use std::future::Future;
 
@@ -18,6 +20,8 @@ use super::domain::{
     Approval, ApprovalLifetime, ApprovalState, Approved, Grant, Newest, NotApproved, Scope,
     ToolName, Use,
 };
+
+pub use reviews::{Admins, ReviewRecorder, ReviewStore, Setting};
 
 /// A Grant as it is kept: its id, its tool, what it allows, and the values it was approved with;
 /// a fixture's Grant has none.

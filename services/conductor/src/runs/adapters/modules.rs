@@ -130,6 +130,7 @@ impl RunRecorder for Platform {
             person,
             reason,
             run: None,
+            version: None,
         };
         record_refused(&self.record, project, refused).await
     }

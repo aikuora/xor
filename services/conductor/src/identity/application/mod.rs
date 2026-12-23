@@ -18,7 +18,7 @@ pub use tokens::{
     ActingError, Caller, EndUser, ExchangeError, Issuing, TokenPorts, end_user, exchange, revoke,
 };
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{GovernanceTokenId, PersonId, ProjectId, SessionId};
 
 use super::domain::{Address, Cookie, Lifetime, Purpose, SIGN_IN_SECONDS};
@@ -136,6 +136,17 @@ pub async fn approvals(
     project: &ProjectId,
 ) -> Result<Vec<ApprovalMade>, StoreError> {
     store.approvals(project).await
+}
+
+/// The person `issuer` vouched for as `subject` in `project`, found by both together or added the
+/// first time as part of `work`, as a sign-in finds them: their id.
+pub async fn find_person(
+    store: &impl IdentityStore,
+    work: &mut Work,
+    project: &ProjectId,
+    person: (&str, &str),
+) -> Result<PersonId, StoreError> {
+    Ok(store.person(work, project, person).await?.id)
 }
 
 /// The issuers a person may sign in to `project`'s console through.

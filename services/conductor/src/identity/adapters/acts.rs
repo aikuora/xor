@@ -108,12 +108,12 @@ async fn ask_handler(
     ),
     request_body = PayloadBody,
     responses(
-        (status = 200, description = "Performed, with its effect.", body = PerformedBody),
+        (status = 200, description = "Performed, with its effect; approving changes a review setting keeps waiting for another project admin is performed as their review.", body = PerformedBody),
         (status = 400, description = "Not one such request, or not the act's payload: entering a credential carries exactly one sealed credential, of the format, and no other act carries one.", body = PlatformError),
         (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "A session's request not from the platform's own console, not a project admin, without a sign-in made for the act after it was asked for in the last 5 minutes, or, for a governance token's act, without the unspent code of that sign-in through the token's client and its verifier.", body = PlatformError),
+        (status = 403, description = "A session's request not from the platform's own console, not a project admin, without a sign-in made for the act after it was asked for in the last 5 minutes, or, for a governance token's act, without the unspent code of that sign-in through the token's client and its verifier; or, as `review.deployer`, the person who deployed the version approves its changes while the review setting is on, which is recorded.", body = PlatformError),
         (status = 404, description = "No such act of this session, or of this person's governance tokens; for revoking, the connector or the model provider has no live credential; for adding an app, the project does not trust its issuer; for removing one, the project does not list it.", body = PlatformError),
-        (status = 409, description = "The act was already performed, the version is no longer the newest or its manifest is not the one shown, the sealed credential names another ticket or one already spent, or the app added is listed already by a project at that issuer, this one or another, or is this project's own platform client there.", body = PlatformError),
+        (status = 409, description = "The act was already performed, the version is no longer the newest or its manifest is not the one shown, the sealed credential names another ticket or one already spent, or the app added is listed already by a project at that issuer, this one or another, or is this project's own platform client there; as `review.same_person`, the project admin who reviewed a version whose deploy named no one approves it again; as `review.too_few_admins`, the review setting is turned on while the project has fewer than two project admins. Each refusal of the review setting is recorded.", body = PlatformError),
         (status = 413, description = "The sealed credential is larger than the format allows.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
         (status = 422, description = "The sealed credential does not open as this connector's credential, or this model provider's key for its kind, of this project with the project's key.", body = PlatformError),
@@ -148,6 +148,7 @@ async fn perform_handler(
                 .revocation
                 .map(|revocation| revocation.to_string()),
             secret: performed.secret,
+            needed: performed.needed,
         })
         .into_response(),
         Err(refusal) => perform_refusal(&refusal),
@@ -167,9 +168,13 @@ fn perform_refusal(refusal: &PerformRefusal) -> Response {
             EffectRefusal::Outdated
             | EffectRefusal::OtherTicket
             | EffectRefusal::AppListed
-            | EffectRefusal::PlatformClient,
+            | EffectRefusal::PlatformClient
+            | EffectRefusal::SamePerson
+            | EffectRefusal::TooFewAdmins,
         ) => StatusCode::CONFLICT,
-        PerformRefusal::Refused(_) | PerformRefusal::Code => StatusCode::FORBIDDEN,
+        PerformRefusal::Refused(_)
+        | PerformRefusal::Code
+        | PerformRefusal::Effect(EffectRefusal::Deployer) => StatusCode::FORBIDDEN,
         PerformRefusal::Effect(EffectRefusal::OtherKind) => StatusCode::UNPROCESSABLE_ENTITY,
         PerformRefusal::Effect(EffectRefusal::Vault(refused)) => vault_status(*refused),
         PerformRefusal::Store(_) | PerformRefusal::Effect(EffectRefusal::Store(_)) => {

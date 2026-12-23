@@ -11,6 +11,10 @@ const SPEC_VERSION: &str = "1.0";
 const CONTENT_TYPE: &str = "application/json";
 /// The kinds named by the call they record, whose event's type says it was recorded.
 const CALLS: [&str; 2] = ["external_call", "model_call"];
+/// The kind of a change of the review setting, whose outcome is the value it set: `on` or `off`.
+const REVIEW_CHANGED: &str = "review.changed";
+/// The outcome a change of the review setting keeps when it turned it on.
+const REVIEW_ON: &str = "on";
 
 /// One entry of a project's record as an event of the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -262,14 +266,25 @@ pub fn event_of(source: &str, entry: Logged, known: &Known) -> Event {
     }
 }
 
-/// What `entry` names, with what `known` keeps about it. A refused entry's outcome is why it was
-/// refused.
-fn data_of(entry: Logged, known: &Known) -> Data {
-    let (outcome, refusal) = if entry.kind.ends_with(".refused") {
-        (None, entry.outcome)
+/// What an entry of `kind` keeps as its outcome names: its outcome, why it was refused, or, for a
+/// change of the review setting, whether it requires a review.
+fn outcome_of(
+    kind: &str,
+    outcome: Option<String>,
+) -> (Option<String>, Option<String>, Option<bool>) {
+    if kind == REVIEW_CHANGED {
+        (None, None, outcome.map(|value| value == REVIEW_ON))
+    } else if kind.ends_with(".refused") {
+        (None, outcome, None)
     } else {
-        (entry.outcome, None)
-    };
+        (outcome, None, None)
+    }
+}
+
+/// What `entry` names, with what `known` keeps about it. A refused entry's outcome is why it was
+/// refused, and that of a change of the review setting is whether it requires a review.
+fn data_of(entry: Logged, known: &Known) -> Data {
+    let (outcome, refusal, required) = outcome_of(&entry.kind, entry.outcome);
     let usage = known
         .usage
         .iter()
@@ -308,7 +323,7 @@ fn data_of(entry: Logged, known: &Known) -> Data {
         finish: entry.finish,
         tree_version,
         node,
-        required: None,
+        required,
         usage,
     }
 }

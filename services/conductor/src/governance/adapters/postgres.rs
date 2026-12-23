@@ -29,7 +29,7 @@ const APPROVE: &str = "INSERT INTO tool_grant
 
 #[derive(Clone)]
 pub struct PgGovernance {
-    pool: PgPool,
+    pub(super) pool: PgPool,
 }
 
 impl PgGovernance {

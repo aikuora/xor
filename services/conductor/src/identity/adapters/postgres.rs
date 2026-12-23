@@ -275,10 +275,10 @@ impl IdentityStore for PgIdentity {
         let (id, ticket): (String, Option<String>) = sqlx::query_as(
             "INSERT INTO act (project_id, session_id, governance_token_id, person_id, kind, ticket,
                               version_id, manifest_hash, connector, provider_kind, app_issuer,
-                              app_client_id)
+                              app_client_id, review_required)
              VALUES ($1::uuid, $2::uuid, $12::uuid, $3::uuid, $4,
                      CASE WHEN $5 THEN gen_random_uuid() END, $6::uuid, decode($7, 'hex'), $8, $9,
-                     $10, $11)
+                     $10, $11, $13)
              RETURNING id::text, ticket::text",
         )
         .bind(project.as_str())
@@ -293,6 +293,7 @@ impl IdentityStore for PgIdentity {
         .bind(columns.app.map(|(issuer, _)| issuer))
         .bind(columns.app.map(|(_, client_id)| client_id))
         .bind(token)
+        .bind(columns.review)
         .fetch_one(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -336,7 +337,7 @@ impl IdentityStore for PgIdentity {
         let row = sqlx::query(
             "SELECT kind, ticket::text AS ticket, version_id::text AS version,
                     encode(manifest_hash, 'hex') AS hash, connector, provider_kind,
-                    app_issuer, app_client_id,
+                    app_issuer, app_client_id, review_required,
                     floor(extract(epoch FROM created_at))::bigint AS created,
                     floor(extract(epoch FROM auth_time))::bigint AS auth_time,
                     performed_at IS NOT NULL AS performed,

@@ -93,10 +93,18 @@ pub enum EntryKind {
     VersionRefused,
     /// The approval of a step's exact effect opened, and waits for the person who asked.
     ApprovalPending,
+    /// A project admin turned the project's review setting on or off.
+    ReviewChanged,
+    /// A first project admin approved a version's changes, which wait for another's approval.
+    ChangesReviewed,
+    /// A project admin's approval of a version's changes was refused by the review setting.
+    ChangesRefused,
+    /// A project admin's change of the review setting was refused.
+    ReviewRefused,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 33] = [
+const NAMES: [(EntryKind, &str); 37] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
     (EntryKind::ApprovalRejected, "approval.rejected"),
     (EntryKind::ApprovalExpired, "approval.expired"),
@@ -133,6 +141,10 @@ const NAMES: [(EntryKind, &str); 33] = [
     (EntryKind::VersionBuilt, "version.built"),
     (EntryKind::VersionRefused, "version.refused"),
     (EntryKind::ApprovalPending, "approval.pending"),
+    (EntryKind::ReviewChanged, "review.changed"),
+    (EntryKind::ChangesReviewed, "changes.reviewed"),
+    (EntryKind::ChangesRefused, "changes.refused"),
+    (EntryKind::ReviewRefused, "review.refused"),
 ];
 
 impl EntryKind {
@@ -186,6 +198,8 @@ mod tests {
         );
         assert_eq!(EntryKind::VersionRefused.as_str(), "version.refused");
         assert_eq!(EntryKind::ApprovalPending.as_str(), "approval.pending");
+        assert_eq!(EntryKind::ReviewChanged.as_str(), "review.changed");
+        assert_eq!(EntryKind::ChangesReviewed.as_str(), "changes.reviewed");
         for (kind, name) in NAMES {
             assert_eq!(kind.as_str(), name);
         }

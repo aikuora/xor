@@ -1,8 +1,10 @@
 //! The operation API: what an operator asks of the platform, with the credential `conductor
-//! install` made: projects, and the credentials that let a builder deploy one. Each provider's
-//! client secret has its own routes, in `providers`.
+//! install` made: projects, and the credentials that let a builder deploy one, each for the person
+//! the operator names or for no one. Each provider's client secret has its own routes, in
+//! `providers`.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -11,7 +13,9 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::http::{PlatformError, bearer, internal, platform_error, vault_status};
+use crate::http::{
+    PlatformError, Sent, bearer, internal, json_body, json_typed, platform_error, vault_status,
+};
 use crate::ids::{OperatorId, ProjectId};
 use crate::platform::Platform;
 
@@ -85,6 +89,38 @@ pub struct ProjectBody {
     pub invitation: Option<String>,
 }
 
+/// Whom a deploy credential deploys for: a person, by the issuer that vouches for them and their
+/// subject there.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = Deployer, examples(json!({
+    "issuer": "https://accounts.acme.example",
+    "subject": "248289761001"
+})))]
+pub struct DeployerBody {
+    /// The team issuer, on a project the builder's team governs, or an identity provider the
+    /// project trusts.
+    #[schema(min_length = 1, max_length = 255)]
+    pub issuer: String,
+    /// The person's subject at that issuer: printable characters.
+    #[schema(min_length = 1, max_length = 255)]
+    pub subject: String,
+}
+
+/// What a deploy credential is asked with: the person who deploys with it, whom the engine finds or
+/// adds by issuer and subject and every version deployed with it names; or no one, as a deploy from
+/// CI asks, the same as an empty body.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = NewDeployCredential, examples(
+    json!({"person": {"issuer": "https://accounts.acme.example", "subject": "248289761001"}}),
+    json!({})
+))]
+pub struct NewDeployCredentialBody {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<DeployerBody>,
+}
+
 /// A credential that lets a builder deploy one project until it expires, shown only now.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = DeployCredential, examples(json!({
@@ -109,7 +145,7 @@ pub fn refusal(error: &TenancyError) -> Response {
         TenancyError::Unauthorized => StatusCode::UNAUTHORIZED,
         TenancyError::NotFound | TenancyError::Untrusted => StatusCode::NOT_FOUND,
         TenancyError::Invalid(_) => StatusCode::BAD_REQUEST,
-        TenancyError::NoTeamIssuer => StatusCode::UNPROCESSABLE_ENTITY,
+        TenancyError::NoTeamIssuer | TenancyError::Deployer => StatusCode::UNPROCESSABLE_ENTITY,
         TenancyError::SecretStored | TenancyError::OtherTicket => StatusCode::CONFLICT,
         TenancyError::Vault(refused) => vault_status(*refused),
         TenancyError::Store(_) => return internal(),
@@ -213,30 +249,44 @@ async fn create_handler(
     }
 }
 
-/// Makes a credential that lets a builder deploy the project for an hour.
+/// Makes a credential that lets a builder deploy the project for an hour, for the person it names,
+/// recorded with that person, or for no one.
 #[utoipa::path(
     post,
     path = "/v1/projects/{project}/deploy-credentials",
     operation_id = "createDeployCredential",
     security(("operator" = [])),
     params(("project" = String, Path, format = "uuid")),
+    request_body = Option<NewDeployCredentialBody>,
     responses(
         (status = 201, description = "Made; it expires in an hour.", body = DeployCredentialBody),
+        (status = 400, description = "Not one such request, or the person's subject is not 1 to 255 printable characters.", body = PlatformError),
         (status = 401, description = "No valid operator credential.", body = PlatformError),
         (status = 404, description = "No such project of this operator.", body = PlatformError),
+        (status = 413, description = "The body is too large.", body = PlatformError),
+        (status = 415, description = "A body that is not `application/json`.", body = PlatformError),
+        (status = 422, description = "The person is of neither the team issuer, on a project the builder's team governs, nor an identity provider the project trusts.", body = PlatformError),
     ),
 )]
 async fn credential_handler(
     State(platform): State<Platform>,
     headers: HeaderMap,
     Path(project): Path<String>,
+    body: Sent,
 ) -> Response {
+    let person = match deployer_of(&headers, body) {
+        Ok(person) => person,
+        Err(refused) => return refused,
+    };
     let secret = bearer(&headers).unwrap_or_default();
     let Ok(project) = ProjectId::parse(&project) else {
         return refusal(&TenancyError::NotFound);
     };
-    let stores = (&platform.tenancy, &platform.record);
-    match issue_deploy_credential(stores, secret, &project).await {
+    let deployer = person
+        .as_ref()
+        .map(|person| (person.issuer.as_str(), person.subject.as_str()));
+    let stores = (&platform.tenancy, &platform.identity, &platform.record);
+    match issue_deploy_credential(stores, secret, &project, deployer).await {
         Ok(credential) => (
             StatusCode::CREATED,
             Json(DeployCredentialBody {
@@ -249,11 +299,25 @@ async fn credential_handler(
     }
 }
 
+/// The person a deploy credential is asked for, if its body names one: an empty body names no one,
+/// whatever its type, as a client that sends no body may still say it is JSON, and so does `null`.
+fn deployer_of(headers: &HeaderMap, body: Sent) -> Result<Option<DeployerBody>, Response> {
+    if body.as_ref().is_ok_and(Bytes::is_empty) {
+        return Ok(None);
+    }
+    json_typed(headers)?;
+    let asked = json_body::<Option<NewDeployCredentialBody>>(body)?;
+    Ok(asked.and_then(|asked| asked.person))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::http::contract::round_trips;
 
-    use super::{DeployCredentialBody, NewProjectBody, ProjectBody, ProviderBody};
+    use super::{
+        DeployCredentialBody, DeployerBody, NewDeployCredentialBody, NewProjectBody, ProjectBody,
+        ProviderBody,
+    };
 
     const OPERATION: &str = "external/operation.openapi.json";
 
@@ -263,5 +327,7 @@ mod tests {
         round_trips::<ProviderBody>(OPERATION, "TrustedProvider");
         round_trips::<ProjectBody>(OPERATION, "Project");
         round_trips::<DeployCredentialBody>(OPERATION, "DeployCredential");
+        round_trips::<NewDeployCredentialBody>(OPERATION, "NewDeployCredential");
+        round_trips::<DeployerBody>(OPERATION, "Deployer");
     }
 }

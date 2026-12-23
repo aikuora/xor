@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Operation API",
-    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, each naming the person who deploys with it, whom the operator states and the engine believes, or no one, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/v1/engine/key": {
@@ -331,7 +331,7 @@
     },
     "/v1/projects/{project}/deploy-credentials": {
       "post": {
-        "summary": "Makes a credential that lets a builder deploy the project for an hour.",
+        "summary": "Makes a credential that lets a builder deploy the project for an hour, for the person it names,\nrecorded with that person, or for no one.",
         "operationId": "createDeployCredential",
         "parameters": [
           {
@@ -344,6 +344,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/NewDeployCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Made; it expires in an hour.",
@@ -351,6 +367,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeployCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one such request, or the person's subject is not 1 to 255 printable characters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -367,6 +393,36 @@
           },
           "404": {
             "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A body that is not `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The person is of neither the team issuer, on a project the builder's team governs, nor an identity provider the project trusts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -641,6 +697,35 @@
           }
         ]
       },
+      "Deployer": {
+        "type": "object",
+        "description": "Whom a deploy credential deploys for: a person, by the issuer that vouches for them and their\nsubject there.",
+        "required": [
+          "issuer",
+          "subject"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "description": "The team issuer, on a project the builder's team governs, or an identity provider the\nproject trusts.",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "subject": {
+            "type": "string",
+            "description": "The person's subject at that issuer: printable characters.",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "issuer": "https://accounts.acme.example",
+            "subject": "248289761001"
+          }
+        ]
+      },
       "EngineKey": {
         "type": "object",
         "description": "The engine's own public key (RFC 8037), named by its RFC 7638 thumbprint: what checks the client\nassertions the engine signs at the team issuer. It is no key of platform or governance tokens.",
@@ -719,6 +804,32 @@
           {
             "error": "the approval was already answered"
           }
+        ]
+      },
+      "NewDeployCredential": {
+        "type": "object",
+        "description": "What a deploy credential is asked with: the person who deploys with it, whom the engine finds or\nadds by issuer and subject and every version deployed with it names; or no one, as a deploy from\nCI asks, the same as an empty body.",
+        "properties": {
+          "person": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Deployer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "person": {
+              "issuer": "https://accounts.acme.example",
+              "subject": "248289761001"
+            }
+          },
+          {}
         ]
       },
       "NewProject": {
