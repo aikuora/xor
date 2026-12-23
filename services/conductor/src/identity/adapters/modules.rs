@@ -6,7 +6,9 @@ use protocol::{ModelProvider, ProjectKey, Sealed};
 
 use crate::credentials::{EntryRefusal, enter, enter_model, revoke, revoke_model};
 use crate::database::{Hold, StoreError, Work};
-use crate::governance::{Approved, ChangesRefusal, approve_changes};
+use crate::governance::{
+    Approved, ChangesRefusal, Passing, ReviewError, ReviewRefusal, approve_changes, set_review,
+};
 use crate::ids::{InvitationId, PersonId, ProjectId, RevocationId, VersionId};
 use crate::platform::Platform;
 use crate::record::{EntryKind, PgRecord, record_act, record_refused_sign_in, refused_sign_ins};
@@ -147,16 +149,32 @@ impl Effects for Platform {
         &self,
         acting: (&ProjectId, &PersonId),
         (version, hash): (&VersionId, &str),
-    ) -> Result<(), EffectRefusal> {
+    ) -> Result<u32, EffectRefusal> {
         let approved = Approved {
             version: version.clone(),
             hash: hash.to_owned(),
         };
         approve_changes(&self.governance, &self.deploys, self, acting, &approved)
             .await
+            .map(Passing::needed)
             .map_err(|refusal| match refusal {
                 ChangesRefusal::Outdated => EffectRefusal::Outdated,
+                ChangesRefusal::Review(refused) => reviewed(refused),
                 ChangesRefusal::Store(error) => EffectRefusal::Store(error),
+            })
+    }
+
+    async fn set_review(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        required: bool,
+    ) -> Result<(), EffectRefusal> {
+        let ports = (&self.governance, &self.tenancy, self);
+        set_review(ports, acting, required)
+            .await
+            .map_err(|refusal| match refusal {
+                ReviewError::Refused(refused) => reviewed(refused),
+                ReviewError::Store(error) => EffectRefusal::Store(error),
             })
     }
 
@@ -236,6 +254,14 @@ impl Effects for Platform {
         record_act(&self.record, &mut work, project, act, None).await?;
         work.commit().await?;
         Ok(())
+    }
+}
+
+fn reviewed(refusal: ReviewRefusal) -> EffectRefusal {
+    match refusal {
+        ReviewRefusal::Deployer => EffectRefusal::Deployer,
+        ReviewRefusal::SamePerson => EffectRefusal::SamePerson,
+        ReviewRefusal::TooFewAdmins => EffectRefusal::TooFewAdmins,
     }
 }
 

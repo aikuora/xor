@@ -1,13 +1,13 @@
 //! What tenancy needs from outside: where operators, projects and credentials are kept, the record
-//! of what an operator makes, and `vault`, which keeps each project's key and every client secret
-//! sealed for it.
+//! of what an operator makes, identity, which knows each project's people, and `vault`, which keeps
+//! each project's key and every client secret sealed for it.
 
 use std::future::Future;
 
 use protocol::{ProjectKey, Sealed};
 
 use crate::database::{StoreError, Work};
-use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
+use crate::ids::{DeployCredentialId, InvitationId, OperatorId, PersonId, ProjectId};
 pub use crate::vault::VaultError;
 
 use super::domain::{
@@ -29,11 +29,12 @@ pub struct DeployCredential {
     pub expires_at: String,
 }
 
-/// What an operator made, as the record keeps it.
+/// What an operator made, as the record keeps it: a project, or a deploy credential with the
+/// person it deploys for, if it names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Made {
+pub enum Made<'a> {
     Project,
-    DeployCredential,
+    DeployCredential(Option<&'a PersonId>),
 }
 
 /// The record of what an operator makes.
@@ -44,8 +45,20 @@ pub trait Recorder: Sync {
         &self,
         work: &mut Work,
         project: &ProjectId,
-        made: (Made, &OperatorId),
+        made: (Made<'_>, &OperatorId),
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
+/// Identity, which knows the people of each project by the issuer that vouched for them and their
+/// subject there.
+pub trait People: Sync {
+    /// The person `issuer` vouched for as `subject` in `project`, found or added as part of `work`.
+    fn person(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        person: (&str, &str),
+    ) -> impl Future<Output = Result<PersonId, StoreError>> + Send;
 }
 
 /// A trusted provider's row, held by the claim alone until it issues a ticket or settles, so two
@@ -88,21 +101,26 @@ pub trait TenancyStore: Sync {
         operator: &OperatorId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// Makes a credential that lets a builder deploy `project` for `seconds`, as part of a work in
-    /// the project, which its caller commits.
+    /// A work of `project`, for writes that commit with their record entry.
+    fn begin(&self, project: &ProjectId) -> impl Future<Output = Result<Work, StoreError>> + Send;
+
+    /// Makes, as part of `work`, a credential that lets a builder deploy the project `made` names
+    /// for the seconds it names, naming the person it deploys for, if any.
     fn make_deploy_credential(
         &self,
-        project: &ProjectId,
-        seconds: i32,
-    ) -> impl Future<Output = Result<(Work, DeployCredential), StoreError>> + Send;
+        work: &mut Work,
+        made: (&ProjectId, i32),
+        person: Option<&PersonId>,
+    ) -> impl Future<Output = Result<DeployCredential, StoreError>> + Send;
 
-    /// Whether `secret` is a deploy credential of `project` that has not expired; one of another
-    /// project is not found, since the query runs inside `project`.
-    fn deploy_credential_valid(
+    /// The deploy credential of `project` whose secret is `secret`, while it has not expired: its
+    /// id, and the person it names, if any; one of another project is not found, since the query
+    /// runs inside `project`.
+    fn deploy_credential(
         &self,
         project: &ProjectId,
         secret: &str,
-    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<(DeployCredentialId, Option<PersonId>)>, StoreError>> + Send;
 
     /// The name the operator gave `project`; `None` for a project that does not exist.
     fn project_name(

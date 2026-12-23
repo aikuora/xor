@@ -103,6 +103,42 @@ fn a_refused_entry_names_why_as_its_refusal_and_its_subject_follows_its_kind() {
 }
 
 #[test]
+fn a_change_of_the_review_setting_names_its_value_and_its_person_alone() {
+    for (outcome, required) in [("on", true), ("off", false)] {
+        let mut changed = entry("review.changed");
+        changed.ids = Named {
+            person: Some(OPERATOR.to_owned()),
+            ..Named::default()
+        };
+        changed.names = Declared::default();
+        changed.content = None;
+        changed.sequence = None;
+        changed.outcome = Some(outcome.to_owned());
+        let event = event_of(SOURCE, changed, &Known::default());
+        assert_eq!(event.kind, "xor.review.changed");
+        assert_eq!(event.data.required, Some(required));
+        assert_eq!(event.data.outcome, None);
+        assert_eq!(event.data.refusal, None);
+        let data = serde_json::to_value(&event.data).unwrap();
+        assert_eq!(
+            data,
+            serde_json::json!({"person": OPERATOR, "required": required})
+        );
+    }
+    let mut reviewed = entry("changes.reviewed");
+    reviewed.ids.version = Some(OPERATOR.to_owned());
+    reviewed.outcome = None;
+    let event = event_of(SOURCE, reviewed, &known());
+    assert_eq!(event.subject.as_deref(), Some(OPERATOR));
+    assert_eq!(event.data.required, None);
+    let mut refused = entry("changes.refused");
+    refused.outcome = Some("review.deployer".to_owned());
+    let event = event_of(SOURCE, refused, &known());
+    assert_eq!(event.data.refusal.as_deref(), Some("review.deployer"));
+    assert_eq!(event.data.outcome, None);
+}
+
+#[test]
 fn an_event_matches_the_events_contract_and_its_data_takes_no_other_field() {
     let mut event = event_of(SOURCE, entry("external_call.answered"), &known());
     event.position = "1042".to_owned();

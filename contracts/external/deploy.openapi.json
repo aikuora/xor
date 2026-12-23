@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Deploy API",
-    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key.",
+    "description": "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, kept with the person its credential names, and read how its build went, what waits for a project admin, which model providers it declares still need a key, who deployed it, and how many more project admins' approvals the project's review setting needs for its changes.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/v1/projects/{project}/versions": {
@@ -359,13 +359,15 @@
       },
       "Version": {
         "type": "object",
-        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, how many project admins the project has, its invited first one included, and\neach model provider it declares, with whether its key is entered for that name and kind.",
+        "description": "A version: whether it builds, runs or was refused and why, the changes it makes that wait for a\nproject admin, how many project admins the project has, its invited first one included, each\nmodel provider it declares, with whether its key is entered for that name and kind, who deployed\nit, and what its review still needs.",
         "required": [
           "version",
           "state",
           "changes",
           "project_admins",
-          "model_providers"
+          "model_providers",
+          "deployed_by",
+          "review"
         ],
         "properties": {
           "changes": {
@@ -373,6 +375,14 @@
             "items": {
               "$ref": "#/components/schemas/Change"
             }
+          },
+          "deployed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person the deploy credential it was uploaded with names, by the engine's opaque id;\n`null` for a deploy that named no one, as one from CI."
           },
           "model_providers": {
             "type": "array",
@@ -390,6 +400,9 @@
               "string",
               "null"
             ]
+          },
+          "review": {
+            "$ref": "#/components/schemas/VersionReview"
           },
           "state": {
             "type": "string",
@@ -416,6 +429,7 @@
                 ]
               }
             ],
+            "deployed_by": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94",
             "model_providers": [
               {
                 "key": "needed",
@@ -423,15 +437,26 @@
                 "name": "anthropic"
               }
             ],
-            "project_admins": 1,
+            "project_admins": 2,
+            "review": {
+              "approvals": 0,
+              "needed": 1,
+              "required": true
+            },
             "state": "active",
             "version": 1
           },
           {
             "changes": [],
+            "deployed_by": null,
             "model_providers": [],
             "project_admins": 1,
             "refusal": "the manifest answered differently on a second read",
+            "review": {
+              "approvals": 0,
+              "needed": 0,
+              "required": false
+            },
             "state": "refused",
             "version": 2
           }
@@ -453,6 +478,37 @@
         "examples": [
           {
             "version": 1
+          }
+        ]
+      },
+      "VersionReview": {
+        "type": "object",
+        "description": "What approving the version's changes takes under the project's review setting: whether the\nsetting requires a review, how many project admins' approvals its changes hold that did not yet\npass them, and how many more they need, none once they no longer wait. While it is required, a\nproject admin other than the person who deployed the version passes them, and two different\nones those of a deploy that named no one.",
+        "required": [
+          "required",
+          "approvals",
+          "needed"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "needed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "examples": [
+          {
+            "approvals": 1,
+            "needed": 1,
+            "required": true
           }
         ]
       }

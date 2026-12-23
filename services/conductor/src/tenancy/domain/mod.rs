@@ -1,7 +1,7 @@
 //! Tenancy's rules, without I/O: what a project's name and its trusted identity providers may be,
 //! and whether the team governs it, when a provider's client secret may be sealed, stored or used
-//! to sign in, how long a deploy credential lasts, where an invitation is redeemed, and the apps a
-//! project trusts.
+//! to sign in, how long a deploy credential lasts and whom it may name, where an invitation is
+//! redeemed, and the apps a project trusts.
 
 mod apps;
 mod providers;
@@ -17,6 +17,34 @@ pub const DEPLOY_CREDENTIAL_SECONDS: i32 = 3600;
 pub const NAME_MAX_CHARS: usize = 64;
 /// The most identity providers a project trusts.
 pub const ISSUERS_MAX: usize = 8;
+/// The longest subject a deploy credential's person is named by, in characters.
+pub const SUBJECT_MAX_CHARS: usize = 255;
+
+/// Why a deploy credential cannot name a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeployerRefusal {
+    /// The subject is empty, too long, or holds a control character.
+    Subject,
+    /// The issuer is none the project trusts.
+    Untrusted,
+}
+
+/// Whether a deploy credential may name the person `issuer` vouches for as `subject`: a subject of
+/// 1 to `SUBJECT_MAX_CHARS` characters, none of them a control character, at one of `trusted`.
+pub fn deployer(
+    (issuer, subject): (&str, &str),
+    trusted: &[String],
+) -> Result<(), DeployerRefusal> {
+    let length = subject.chars().count();
+    if length == 0 || length > SUBJECT_MAX_CHARS || subject.chars().any(char::is_control) {
+        return Err(DeployerRefusal::Subject);
+    }
+    if trusted.iter().any(|each| each == issuer) {
+        Ok(())
+    } else {
+        Err(DeployerRefusal::Untrusted)
+    }
+}
 
 /// A project to make: its name, the identity providers it trusts, and whether the builder's team
 /// governs it, taking its admins from the team issuer's role claim instead of an invitation.

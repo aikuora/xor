@@ -1,7 +1,8 @@
 //! Governance's ports to the other modules of conductor, through their public interfaces: runs,
-//! the record, the trees an approval is shown in, and deploys' newest version. Recording a
-//! revocation and judging its calls need both the record and runs, and a run's end tells the
-//! sessions and is recorded, so those ports are served by the platform's stores together.
+//! the record, the trees an approval is shown in, deploys' newest version, and tenancy's count of
+//! a project's admins. Recording a revocation and judging its calls need both the record and runs,
+//! and a run's end tells the sessions and is recorded, so those ports are served by the platform's
+//! stores together, as is the record of the review setting beside them.
 
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_description_in, newest_uses, newest_uses_in};
@@ -11,14 +12,22 @@ use crate::ids::{
 };
 use crate::platform::Platform;
 use crate::record::{
-    Answered, Change, EntryKind, record_act, record_answer, record_caller_refused, record_change,
-    record_event_in, record_failed_runs, settled,
+    Answered, Change, EntryKind, Refused, record_act, record_answer, record_caller_refused,
+    record_change, record_event_in, record_failed_runs, record_refused, settled,
 };
 use crate::runs::{RunState, allow_step, end_step, fail, hold_person};
+use crate::tenancy::{PgTenancy, project_admins};
 use crate::trees::{InterfaceTree, PgTrees, Shown, newest_tree, show_tree};
 
-use super::super::domain::{ApprovalState, Newest, NotApproved, Scope, ToolName};
-use super::super::ports::{Answer, ApprovalRecorder, RunQueue, Trees, Versions};
+use super::super::domain::{ApprovalState, Newest, NotApproved, ReviewRefusal, Scope, ToolName};
+use super::super::ports::{
+    Admins, Answer, ApprovalRecorder, ReviewRecorder, RunQueue, Trees, Versions,
+};
+
+/// How the record keeps the review setting's value: `on` while it requires a review.
+fn setting_outcome(required: bool) -> &'static str {
+    if required { "on" } else { "off" }
+}
 
 impl RunQueue for Platform {
     async fn asker(&self, work: &mut Work, run: &RunId) -> Result<Option<PersonId>, StoreError> {
@@ -173,6 +182,64 @@ impl ApprovalRecorder for Platform {
     }
 }
 
+impl ReviewRecorder for Platform {
+    async fn record_setting(
+        &self,
+        work: &mut Work,
+        (project, person): (&ProjectId, &PersonId),
+        required: bool,
+    ) -> Result<(), StoreError> {
+        let changed = Change {
+            person: Some(person),
+            outcome: Some(setting_outcome(required)),
+            ..Change::default()
+        };
+        let change = (EntryKind::ReviewChanged, changed);
+        record_change(&self.record, work, project, change).await
+    }
+
+    async fn record_review(
+        &self,
+        work: &mut Work,
+        (project, person): (&ProjectId, &PersonId),
+        version: &VersionId,
+    ) -> Result<(), StoreError> {
+        let reviewed = Change {
+            person: Some(person),
+            version: Some(version),
+            ..Change::default()
+        };
+        let change = (EntryKind::ChangesReviewed, reviewed);
+        record_change(&self.record, work, project, change).await
+    }
+
+    async fn record_review_refused(
+        &self,
+        (project, person): (&ProjectId, &PersonId),
+        refusal: ReviewRefusal,
+        version: Option<&VersionId>,
+    ) -> Result<(), StoreError> {
+        let kind = match version {
+            Some(_) => EntryKind::ChangesRefused,
+            None => EntryKind::ReviewRefused,
+        };
+        let refused = Refused {
+            kind,
+            person,
+            reason: refusal.code(),
+            run: None,
+            version,
+        };
+        record_refused(&self.record, project, refused).await
+    }
+}
+
+impl Admins for PgTenancy {
+    async fn project_admins(&self, project: &ProjectId) -> Result<u32, StoreError> {
+        project_admins(self, project).await
+    }
+}
+
 /// The kind of entry an approval left in `state` is recorded as: none for one cancelled, whose run
 /// the revocation that cancelled it records failed.
 fn answer_kind(state: ApprovalState) -> Option<EntryKind> {
@@ -188,6 +255,12 @@ fn answer_kind(state: ApprovalState) -> Option<EntryKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_review_setting_is_recorded_on_or_off() {
+        assert_eq!(setting_outcome(true), "on");
+        assert_eq!(setting_outcome(false), "off");
+    }
 
     #[test]
     fn an_approval_is_recorded_as_pending_approved_rejected_or_expired_and_never_when_cancelled() {

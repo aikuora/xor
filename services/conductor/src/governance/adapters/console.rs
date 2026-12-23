@@ -1,7 +1,8 @@
-//! The platform API's routes for `console` about Grants and revocations: the project's Grants,
-//! revoking one, and where a revocation stands, a Grant's or a credential's. Each checks the
-//! session and the project-admin role again, and revoking, which changes something, comes from the
-//! platform's own console with a JSON body.
+//! The governance API's routes about Grants, revocations and the review setting: the project's
+//! Grants, revoking one, where a revocation stands, a Grant's or a credential's, and the review
+//! setting. Each checks the governance token or the session, and the project-admin role, again, and
+//! revoking, which changes something, comes with a JSON body, from the platform's own console when
+//! a session sends it.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +25,10 @@ use crate::identity::{EmptyBody, Governor, governed};
 use crate::ids::{CredentialId, GrantId};
 use crate::platform::Platform;
 
-use super::super::application::{GrantView, RevokeRefusal, grants, revocation, revoke};
+use super::super::application::{
+    GrantView, RevokeRefusal, grants, review_setting, revocation, revoke,
+};
+use super::super::ports::Setting;
 
 /// One Grant not revoked: what its tool may call, with the values a project admin approved, and
 /// whether it applies to the project's newest version.
@@ -89,11 +93,44 @@ impl From<GrantView> for GrantBody {
     }
 }
 
+/// The project's review setting: whether a version's changes wait for a project admin other than
+/// the person who deployed it, and, when its deploy named no one, for two different project
+/// admins; and who set it when. A project that never set it does not require a review.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = ReviewSetting, examples(
+    json!({
+        "required": true,
+        "set_by": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94",
+        "set_at": "2026-12-12T22:00:00Z"
+    }),
+    json!({"required": false, "set_by": null, "set_at": null})
+))]
+pub struct ReviewSettingBody {
+    pub required: bool,
+    /// The project admin who set it, by the engine's opaque id; `null` while it was never set.
+    #[schema(required = true, format = "uuid")]
+    pub set_by: Option<String>,
+    /// When it was set; `null` while it was never set.
+    #[schema(required = true, format = "date-time")]
+    pub set_at: Option<String>,
+}
+
+impl From<Option<Setting>> for ReviewSettingBody {
+    fn from(setting: Option<Setting>) -> Self {
+        Self {
+            required: setting.as_ref().is_some_and(|setting| setting.required),
+            set_by: setting.as_ref().map(|setting| setting.set_by.to_string()),
+            set_at: setting.map(|setting| setting.set_at),
+        }
+    }
+}
+
 pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(grants_handler))
         .routes(routes!(revoke_handler))
         .routes(routes!(revocation_handler))
+        .routes(routes!(review_handler))
 }
 
 fn no_grant() -> Response {
@@ -204,17 +241,40 @@ async fn revocation_handler(
     revocation_answer(&found, &grant.into())
 }
 
+/// The project's review setting. It changes only as an act, `set_review`, after a fresh sign-in.
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/review",
+    operation_id = "readReview",
+    security(("governance" = []), ("session" = [])),
+    params(("project_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The review setting.", body = ReviewSettingBody),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
+        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+    ),
+)]
+async fn review_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
+    match review_setting(&platform.governance, &admin.project).await {
+        Ok(setting) => Json(ReviewSettingBody::from(setting)).into_response(),
+        Err(_) => internal(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::http::RevocationBody;
     use crate::http::contract::round_trips;
 
-    use super::{GrantBody, GrantsBody};
+    use super::{GrantBody, GrantsBody, ReviewSettingBody};
+
+    const GOVERNANCE: &str = "external/governance.openapi.json";
 
     #[test]
     fn its_bodies_match_the_governance_contract() {
-        round_trips::<GrantBody>("external/governance.openapi.json", "Grant");
-        round_trips::<GrantsBody>("external/governance.openapi.json", "Grants");
-        round_trips::<RevocationBody>("external/governance.openapi.json", "Revocation");
+        round_trips::<GrantBody>(GOVERNANCE, "Grant");
+        round_trips::<GrantsBody>(GOVERNANCE, "Grants");
+        round_trips::<RevocationBody>(GOVERNANCE, "Revocation");
+        round_trips::<ReviewSettingBody>(GOVERNANCE, "ReviewSetting");
     }
 }

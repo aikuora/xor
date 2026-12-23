@@ -1,5 +1,6 @@
 //! The deploy API: a builder, with a deploy credential of the project, uploads a version's bundle
-//! and reads how its build went and what waits for a project admin.
+//! and reads how its build went, what waits for a project admin, who deployed it, and what its
+//! review still needs.
 
 use axum::{
     Json,
@@ -49,12 +50,13 @@ pub struct AcceptedBody {
 }
 
 /// A version: whether it builds, runs or was refused and why, the changes it makes that wait for a
-/// project admin, how many project admins the project has, its invited first one included, and
-/// each model provider it declares, with whether its key is entered for that name and kind.
+/// project admin, how many project admins the project has, its invited first one included, each
+/// model provider it declares, with whether its key is entered for that name and kind, who deployed
+/// it, and what its review still needs.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = Version, examples(
-    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "project_admins": 1, "model_providers": [{"name": "anthropic", "kind": "anthropic", "key": "needed"}]}),
-    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "project_admins": 1, "model_providers": []})
+    json!({"version": 1, "state": "active", "changes": [{"kind": "tool", "name": "add_note", "uses": ["notes.create"]}], "project_admins": 2, "model_providers": [{"name": "anthropic", "kind": "anthropic", "key": "needed"}], "deployed_by": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94", "review": {"required": true, "approvals": 0, "needed": 1}}),
+    json!({"version": 2, "state": "refused", "refusal": "the manifest answered differently on a second read", "changes": [], "project_admins": 1, "model_providers": [], "deployed_by": null, "review": {"required": false, "approvals": 0, "needed": 0}})
 ))]
 pub struct VersionBody {
     #[schema(minimum = 1)]
@@ -66,6 +68,26 @@ pub struct VersionBody {
     pub changes: Vec<ChangeBody>,
     pub project_admins: u32,
     pub model_providers: Vec<ModelProviderBody>,
+    /// The person the deploy credential it was uploaded with names, by the engine's opaque id;
+    /// `null` for a deploy that named no one, as one from CI.
+    #[schema(required = true, format = "uuid")]
+    pub deployed_by: Option<String>,
+    pub review: ReviewBody,
+}
+
+/// What approving the version's changes takes under the project's review setting: whether the
+/// setting requires a review, how many project admins' approvals its changes hold that did not yet
+/// pass them, and how many more they need, none once they no longer wait. While it is required, a
+/// project admin other than the person who deployed the version passes them, and two different
+/// ones those of a deploy that named no one.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = VersionReview, examples(json!({"required": true, "approvals": 1, "needed": 1})))]
+pub struct ReviewBody {
+    pub required: bool,
+    #[schema(minimum = 0)]
+    pub approvals: u32,
+    #[schema(minimum = 0)]
+    pub needed: u32,
 }
 
 /// A model provider the version declares. It waits for no approval; a project admin enters its
@@ -102,6 +124,12 @@ impl From<VersionView> for VersionBody {
                 .into_iter()
                 .map(ModelProviderBody::from)
                 .collect(),
+            deployed_by: view.deployed_by.map(|person| person.to_string()),
+            review: ReviewBody {
+                required: view.review.required,
+                approvals: view.review.approvals,
+                needed: view.review.needed,
+            },
         }
     }
 }
@@ -184,14 +212,13 @@ async fn read_handler(
         return refusal(&DeployError::NotFound);
     };
     let secret = bearer(&headers).unwrap_or_default();
-    match read_version(
-        (&platform.deploys, &platform.tenancy, &platform.credentials),
-        &project,
-        secret,
-        number,
-    )
-    .await
-    {
+    let reading = (
+        &platform.deploys,
+        &platform.tenancy,
+        &platform.credentials,
+        &platform.governance,
+    );
+    match read_version(reading, &project, secret, number).await {
         Ok(view) => Json(VersionBody::from(view)).into_response(),
         Err(error) => refusal(&error),
     }
@@ -202,7 +229,7 @@ mod tests {
     use crate::http::contract::round_trips;
 
     use super::super::wire::ChangeBody;
-    use super::{AcceptedBody, ModelProviderBody, NewVersionBody, VersionBody};
+    use super::{AcceptedBody, ModelProviderBody, NewVersionBody, ReviewBody, VersionBody};
 
     const DEPLOY: &str = "external/deploy.openapi.json";
 
@@ -213,5 +240,6 @@ mod tests {
         round_trips::<VersionBody>(DEPLOY, "Version");
         round_trips::<ChangeBody>(DEPLOY, "Change");
         round_trips::<ModelProviderBody>(DEPLOY, "ModelProvider");
+        round_trips::<ReviewBody>(DEPLOY, "VersionReview");
     }
 }

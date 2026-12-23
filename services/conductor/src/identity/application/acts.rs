@@ -53,27 +53,37 @@ pub struct Proof<'a> {
     pub verifier: &'a str,
 }
 
-/// An act once performed: its kind, the revocation it made, when it revoked, and the secret it
-/// gave, when it added an app.
+/// An act once performed: its kind, the revocation it made, when it revoked, the secret it gave,
+/// when it added an app, and how many more approvals the changes need, when it approved them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Performed {
     pub kind: ActKind,
     pub revocation: Option<RevocationId>,
     pub secret: Option<String>,
+    pub needed: Option<u32>,
 }
 
-/// What an act's effect made: a revocation, or an app's secret.
+/// What an act's effect made: a revocation, an app's secret, or the approvals changes still need.
 #[derive(Debug, Default)]
 struct Made {
     revocation: Option<RevocationId>,
     secret: Option<String>,
+    needed: Option<u32>,
 }
 
 impl Made {
     fn revocation(revocation: RevocationId) -> Self {
         Self {
             revocation: Some(revocation),
-            secret: None,
+            ..Self::default()
+        }
+    }
+
+    /// An approval of a version's changes that still needs `needed` more.
+    fn approval(needed: u32) -> Self {
+        Self {
+            needed: Some(needed),
+            ..Self::default()
         }
     }
 }
@@ -135,10 +145,14 @@ async fn effect(
 ) -> Result<Made, EffectRefusal> {
     let acting = (&admin.project, admin.person());
     match (&state.act.target, sealed) {
-        (Target::Version { version, hash }, _) => {
-            effects.approve(acting, (version, hash)).await?;
-            Ok(Made::default())
-        }
+        (Target::Version { version, hash }, _) => effects
+            .approve(acting, (version, hash))
+            .await
+            .map(Made::approval),
+        (Target::Review { required }, _) => effects
+            .set_review(acting, *required)
+            .await
+            .map(|()| Made::default()),
         (Target::Connector(connector), Some(sealed)) => {
             ticketed(state, sealed)?;
             effects.enter(acting, connector, sealed).await?;
@@ -187,8 +201,8 @@ async fn app_effect(
     if kind == ActKind::AddApp {
         let secret = effects.add_app(acting, app).await?;
         Ok(Made {
-            revocation: None,
             secret: Some(secret),
+            ..Made::default()
         })
     } else {
         effects.remove_app(acting, app).await?;
@@ -260,5 +274,6 @@ pub async fn perform(
         kind: state.act.kind,
         revocation: made.revocation,
         secret: made.secret,
+        needed: made.needed,
     })
 }

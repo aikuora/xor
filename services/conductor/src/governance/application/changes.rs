@@ -1,14 +1,20 @@
 //! A version's changes, approved by a project admin: each tool's use of each endpoint the newest
 //! version declares becomes a Grant with its values, so what the next version keeps carries over
-//! and what it changes waits again. And where a tool's call of one endpoint stands.
+//! and what it changes waits again, unless the review setting refuses the approval or keeps it as
+//! the version's review. And where a tool's call of one endpoint stands.
 
 use crate::database::{StoreError, Work};
-use crate::ids::{PersonId, ProjectId};
+use crate::ids::{PersonId, ProjectId, VersionId};
 
 use std::collections::BTreeSet;
 
-use super::super::domain::{Approved, Effect, Endpoint, Standing, ToolName, Use, applies};
-use super::super::ports::{ApprovalRecorder, GovernanceStore, Kept, UseOf, Versions};
+use super::super::domain::{
+    Approved, Effect, Endpoint, Held, Newest, Passing, ReviewRefusal, Standing, ToolName, Use,
+    applies, judge,
+};
+use super::super::ports::{
+    ApprovalRecorder, GovernanceStore, Kept, ReviewRecorder, ReviewStore, UseOf, Versions,
+};
 
 /// A tool's use of an endpoint: the endpoint, whether it reads or writes, the facts it declares to
 /// travel in the body, and where its Grant stands.
@@ -38,6 +44,8 @@ pub enum ChangesRefusal {
     )]
     Outdated,
     #[error(transparent)]
+    Review(#[from] ReviewRefusal),
+    #[error(transparent)]
     Store(#[from] StoreError),
 }
 
@@ -50,30 +58,113 @@ pub struct GrantView {
 
 /// Approves, as `person`, the changes of the version `approved` names, only while it is the
 /// project's newest with that manifest: a Grant of each use it declares, with its values, written
-/// together with the record of the approval.
+/// together with the record of the approval. While the review setting requires a review, the
+/// person who deployed the version is refused, and the first approval of a version whose deploy
+/// named no one is kept as its review, recorded, and passes nothing; a refusal is recorded too.
+/// Approvals of a project's changes and changes of its setting happen one after the other.
 pub async fn approve_changes(
-    store: &impl GovernanceStore,
+    store: &(impl GovernanceStore + ReviewStore),
     versions: &impl Versions,
-    recorder: &impl ApprovalRecorder,
+    recorder: &(impl ApprovalRecorder + ReviewRecorder),
     (project, person): (&ProjectId, &PersonId),
     approved: &Approved,
-) -> Result<(), ChangesRefusal> {
+) -> Result<Passing, ChangesRefusal> {
+    let mut work = store.begin(project).await?;
+    store.hold_review(&mut work, project).await?;
     let newest = versions
-        .newest(project)
+        .newest_in(&mut work)
         .await?
         .ok_or(ChangesRefusal::Outdated)?;
     if newest.version != approved.version || newest.hash != approved.hash {
         return Err(ChangesRefusal::Outdated);
     }
-    let mut work = store.begin(project).await?;
-    store
-        .approve(&mut work, (project, person), approved, &newest.uses)
-        .await?;
-    recorder
-        .record_changes(&mut work, (project, person), &approved.version)
-        .await?;
-    work.commit().await?;
-    Ok(())
+    let (required, reviewed_by) = judged(store, &mut work, approved).await?;
+    let held = Held {
+        required,
+        deployed_by: newest.deployed_by.as_ref(),
+        reviewed_by: reviewed_by.as_ref(),
+    };
+    let passing = match judge(&held, person) {
+        Ok(passing) => passing,
+        Err(refusal) => {
+            let refused = (refusal, &approved.version);
+            return Err(refuse(recorder, work, (project, person), refused).await);
+        }
+    };
+    pass(
+        (store, recorder),
+        work,
+        (project, person),
+        (&newest, passing),
+    )
+    .await?;
+    Ok(passing)
+}
+
+/// Abandons `work` and records that the review setting refused `person` approving the changes of
+/// `version` for `refusal`: what approving them answers.
+async fn refuse(
+    recorder: &impl ReviewRecorder,
+    work: Work,
+    acting: (&ProjectId, &PersonId),
+    (refusal, version): (ReviewRefusal, &VersionId),
+) -> ChangesRefusal {
+    if let Err(error) = work.abandon().await {
+        return error.into();
+    }
+    match recorder
+        .record_review_refused(acting, refusal, Some(version))
+        .await
+    {
+        Ok(()) => refusal.into(),
+        Err(error) => error.into(),
+    }
+}
+
+/// What the review setting judges the changes `approved` names on, read as part of `work`: whether
+/// the project requires a review, and who reviewed them, if anyone did.
+async fn judged(
+    store: &impl ReviewStore,
+    work: &mut Work,
+    approved: &Approved,
+) -> Result<(bool, Option<PersonId>), StoreError> {
+    let setting = store.setting_in(work).await?;
+    let reviewed_by = store.reviewer_in(work, approved).await?;
+    Ok((setting.is_some_and(|setting| setting.required), reviewed_by))
+}
+
+/// Writes what `passing` does with the changes of `newest`, as part of `work`, with its record,
+/// and commits it: a Grant of each use for an approval, or the version's review.
+async fn pass(
+    (store, recorder): (
+        &(impl GovernanceStore + ReviewStore),
+        &(impl ApprovalRecorder + ReviewRecorder),
+    ),
+    mut work: Work,
+    acting: (&ProjectId, &PersonId),
+    (newest, passing): (&Newest, Passing),
+) -> Result<(), StoreError> {
+    let approved = Approved {
+        version: newest.version.clone(),
+        hash: newest.hash.clone(),
+    };
+    match passing {
+        Passing::Approves => {
+            store
+                .approve(&mut work, acting, &approved, &newest.uses)
+                .await?;
+            recorder
+                .record_changes(&mut work, acting, &approved.version)
+                .await?;
+        }
+        Passing::Reviews => {
+            store.review(&mut work, acting, &approved).await?;
+            recorder
+                .record_review(&mut work, acting, &approved.version)
+                .await?;
+        }
+    }
+    work.commit().await
 }
 
 /// What the project's admins approved: the values of every Grant not revoked, oldest first, which

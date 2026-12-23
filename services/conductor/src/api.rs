@@ -129,8 +129,8 @@ impl Modify for Callers {
 #[openapi(
     info(
         title = "Operation API",
-        version = "0.5.0",
-        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
+        version = "0.6.0",
+        description = "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each governed through its invitation or, on an engine with a team issuer, by the builder's team, whose role claim names its admins, each provider's client secret sealed for the project's key and stored once, the engine's own public key, which the team issuer checks the engine's client assertions with, the credentials that let a builder deploy a project for an hour, each naming the person who deploys with it, whom the operator states and the engine believes, or no one, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked."
     ),
     modifiers(&OPERATOR)
 )]
@@ -151,8 +151,8 @@ struct EventsDocument;
 #[openapi(
     info(
         title = "Deploy API",
-        version = "0.3.0",
-        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key."
+        version = "0.4.0",
+        description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, kept with the person its credential names, and read how its build went, what waits for a project admin, which model providers it declares still need a key, who deployed it, and how many more project admins' approvals the project's review setting needs for its changes."
     ),
     modifiers(&DEPLOY)
 )]
@@ -174,8 +174,8 @@ struct PlatformDocument;
 #[openapi(
     info(
         title = "Governance",
-        version = "0.1.0",
-        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. A governance client the installer registered sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token or a session cookie, never both, and checks it and the project-admin role again; every request with a session cookie that changes something comes from the platform's own origin, and every body but the code trade's is JSON. Its routes alone answer across origins, and only to an origin a registered governance client calls from: a preflight is answered `204`, allowing `GET` and `POST` with `authorization` and `content-type` for 600 seconds, and every answer allows that origin, never with credentials."
+        version = "0.2.0",
+        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the review setting, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app, turning the review setting on or off), revoking a Grant, and where each revocation stands. While the review setting is on, a version's changes pass only with the approval of a project admin other than the person who deployed it, and, when its deploy named no one, with those of two different project admins. A governance client the installer registered sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token or a session cookie, never both, and checks it and the project-admin role again; every request with a session cookie that changes something comes from the platform's own origin, and every body but the code trade's is JSON. Its routes alone answer across origins, and only to an origin a registered governance client calls from: a preflight is answered `204`, allowing `GET` and `POST` with `authorization` and `content-type` for 600 seconds, and every answer allows that origin, never with credentials."
     ),
     modifiers(&SessionCookie, &GovernanceTokens)
 )]

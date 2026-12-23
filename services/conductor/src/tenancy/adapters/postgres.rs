@@ -6,14 +6,14 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::database::{StoreError, Work, in_project, random as secret, unknown};
-use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
+use crate::ids::{DeployCredentialId, InvitationId, OperatorId, PersonId, ProjectId};
 
 use super::super::domain::{
     App, AppRefusal, AppSecret, NewProject, Provider, ProviderClient, SecretState,
 };
 use super::super::ports::{Claim, Created, DeployCredential, TenancyStore};
-use super::apps;
 use super::team::{self, INVITED_ROLE};
+use super::{apps, deployers};
 /// Serializes the making of the first operator, so two first starts make one credential.
 const FIRST_OPERATOR_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.first_operator'))";
 
@@ -195,39 +195,25 @@ impl TenancyStore for PgTenancy {
         )
     }
 
-    async fn make_deploy_credential(
-        &self,
-        project: &ProjectId,
-        seconds: i32,
-    ) -> Result<(Work, DeployCredential), StoreError> {
-        let mut work = Work::begin(&self.pool, project).await?;
-        let secret = secret(work.connection()).await?;
-        let expires_at: String = sqlx::query_scalar(
-            "INSERT INTO deploy_credential (project_id, secret_hash, expires_at)
-             VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), now() + make_interval(secs => $3))
-             RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
-        )
-        .bind(project.as_str())
-        .bind(&secret)
-        .bind(f64::from(seconds))
-        .fetch_one(work.connection())
-        .await?;
-        Ok((work, DeployCredential { secret, expires_at }))
+    async fn begin(&self, project: &ProjectId) -> Result<Work, StoreError> {
+        Work::begin(&self.pool, project).await
     }
 
-    async fn deploy_credential_valid(
+    async fn make_deploy_credential(
+        &self,
+        work: &mut Work,
+        made: (&ProjectId, i32),
+        person: Option<&PersonId>,
+    ) -> Result<DeployCredential, StoreError> {
+        deployers::make(work, made, person).await
+    }
+
+    async fn deploy_credential(
         &self,
         project: &ProjectId,
         secret: &str,
-    ) -> Result<bool, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM deploy_credential
-                            WHERE secret_hash = sha256(convert_to($1, 'UTF8')) AND expires_at > now())",
-        )
-        .bind(secret)
-        .fetch_one(&mut *transaction)
-        .await?)
+    ) -> Result<Option<(DeployCredentialId, Option<PersonId>)>, StoreError> {
+        deployers::find(&self.pool, project, secret).await
     }
 
     async fn project_name(&self, project: &ProjectId) -> Result<Option<String>, StoreError> {

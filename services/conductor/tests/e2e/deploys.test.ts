@@ -227,10 +227,12 @@ describe("deploys", () => {
     "the operator gets a deploy credential, and the deployer's notes fixture runs with its changes waiting",
     async (run) => {
       const project = projectOf(run);
-      const issued = await createDeployCredential(project, {
-        platform: run.platform,
-        bearer: run.operator,
-      });
+      // A credential naming no person, as a deploy from CI asks for one.
+      const issued = await createDeployCredential(
+        project,
+        {},
+        { platform: run.platform, bearer: run.operator },
+      );
       if (issued.status !== 201)
         throw new Error(`createDeployCredential answered ${issued.status}`);
       run.deployer = issued.data.credential;

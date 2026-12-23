@@ -17,7 +17,7 @@
 mod acts;
 mod apps;
 mod client_acts;
-mod clients;
+pub mod clients;
 mod cross_origin;
 mod end_users;
 pub mod exchange;
@@ -25,7 +25,7 @@ pub mod governed;
 pub mod modelled;
 mod sessions;
 mod sign_in;
-mod team;
+pub mod team;
 mod team_tokens;
 mod tokens;
 pub mod vault;

@@ -26,15 +26,18 @@ pub enum ActKind {
     AddApp,
     /// Removing an app, which stops every token traded through it.
     RemoveApp,
+    /// Turning the project's review setting on or off.
+    SetReview,
 }
 
 impl ActKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ApproveChanges,
         Self::EnterCredential,
         Self::RevokeCredential,
         Self::AddApp,
         Self::RemoveApp,
+        Self::SetReview,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +47,7 @@ impl ActKind {
             Self::RevokeCredential => "revoke_credential",
             Self::AddApp => "add_app",
             Self::RemoveApp => "remove_app",
+            Self::SetReview => "set_review",
         }
     }
 
@@ -58,7 +62,8 @@ impl ActKind {
 
     /// The act about `target`, only when its kind is about that kind of thing: approving names a
     /// version and its manifest's hash, entering and revoking a credential name its connector or
-    /// its model provider, and adding and removing an app name its issuer and client id.
+    /// its model provider, adding and removing an app name its issuer and client id, and setting
+    /// the review names the value it sets.
     pub fn about(self, target: Target) -> Option<Act> {
         let fits = matches!(
             (&target, self),
@@ -68,6 +73,7 @@ impl ActKind {
                     Self::EnterCredential | Self::RevokeCredential
                 )
                 | (Target::App { .. }, Self::AddApp | Self::RemoveApp)
+                | (Target::Review { .. }, Self::SetReview)
         );
         fits.then_some(Act { kind: self, target })
     }
@@ -86,6 +92,8 @@ pub enum Target {
     /// An app of a trusted provider, by its issuer and its client id there, both as a trusted
     /// provider's are written.
     App { issuer: String, client_id: String },
+    /// The project's review setting, by whether it is to require a review.
+    Review { required: bool },
 }
 
 impl Target {

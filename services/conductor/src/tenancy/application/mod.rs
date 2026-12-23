@@ -1,6 +1,6 @@
 //! Tenancy's use cases: making the first operator, making a project, giving a builder an hour to
-//! deploy it and checking that credential, storing each provider's client secret once, the
-//! project's admins, and the apps it trusts.
+//! deploy it, for the person the operator names or for no one, and checking that credential,
+//! storing each provider's client secret once, the project's admins, and the apps it trusts.
 
 mod admins;
 mod apps;
@@ -13,10 +13,12 @@ pub use apps::{add_app, app_added, apps, authenticated_app, remove_app};
 pub use providers::{SealedSecret, SignInRefusal, sealing, sign_in_client, store_client_secret};
 
 use crate::database::StoreError;
-use crate::ids::{OperatorId, ProjectId};
+use crate::ids::{DeployCredentialId, OperatorId, PersonId, ProjectId};
 
-use super::domain::{DEPLOY_CREDENTIAL_SECONDS, Issuers, NewProject};
-use super::ports::{Created, DeployCredential, Made, Recorder, TenancyStore, VaultError};
+use super::domain::{
+    DEPLOY_CREDENTIAL_SECONDS, DeployerRefusal, Issuers, NewProject, SUBJECT_MAX_CHARS, deployer,
+};
+use super::ports::{Created, DeployCredential, Made, People, Recorder, TenancyStore, VaultError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TenancyError {
@@ -30,6 +32,10 @@ pub enum TenancyError {
     NoTeamIssuer,
     #[error("the project does not trust that identity provider")]
     Untrusted,
+    #[error(
+        "a deploy credential names a person of the team issuer, on a project the team governs, or of an identity provider the project trusts"
+    )]
+    Deployer,
     #[error("the provider's client secret is stored, and is never replaced")]
     SecretStored,
     #[error("the ticket is not the one issued for this provider's secret, or was already used")]
@@ -104,30 +110,64 @@ pub async fn create_project(
     Ok(created)
 }
 
-/// A deploy credential of `project`, for the operator who made it, recorded with the operator in
-/// the transaction that makes it; another operator's project is not found.
+/// A deploy credential of `project`, for the operator who made it, deploying for the person
+/// `deployer` names by issuer and subject, found or added, or for no one; recorded with the
+/// operator and that person in the transaction that makes it. Another operator's project is not
+/// found, and a person of an issuer the project does not trust is refused.
 pub async fn issue_deploy_credential(
-    (store, recorder): (&impl TenancyStore, &impl Recorder),
+    (store, people, recorder): (&impl TenancyStore, &impl People, &impl Recorder),
     secret: &str,
     project: &ProjectId,
+    deployer: Option<(&str, &str)>,
 ) -> Result<DeployCredential, TenancyError> {
     let operator = owned(store, secret, project).await?;
-    let (mut work, credential) = store
-        .make_deploy_credential(project, DEPLOY_CREDENTIAL_SECONDS)
+    if let Some(named) = deployer {
+        trusted_deployer(store, project, named).await?;
+    }
+    let mut work = store.begin(project).await?;
+    let person = match deployer {
+        Some(named) => Some(people.person(&mut work, project, named).await?),
+        None => None,
+    };
+    let made = (project, DEPLOY_CREDENTIAL_SECONDS);
+    let credential = store
+        .make_deploy_credential(&mut work, made, person.as_ref())
         .await?;
-    let made = (Made::DeployCredential, &operator);
+    let made = (Made::DeployCredential(person.as_ref()), &operator);
     recorder.record_made(&mut work, project, made).await?;
     work.commit().await?;
     Ok(credential)
 }
 
-/// Whether `secret` lets its bearer deploy `project` now.
-pub async fn deploy_allowed(
+/// That a deploy credential of `project` may name `person`: one of the team issuer on a team
+/// project, or of a provider the project trusts.
+async fn trusted_deployer(
+    store: &impl TenancyStore,
+    project: &ProjectId,
+    person: (&str, &str),
+) -> Result<(), TenancyError> {
+    let mut trusted = store.issuers(project).await?;
+    if store.is_team(project).await?
+        && let Some(team) = store.team_issuer()
+    {
+        trusted.push(team.issuer.clone());
+    }
+    deployer(person, &trusted).map_err(|refusal| match refusal {
+        DeployerRefusal::Subject => TenancyError::Invalid(format!(
+            "the person's subject must be 1 to {SUBJECT_MAX_CHARS} printable characters"
+        )),
+        DeployerRefusal::Untrusted => TenancyError::Deployer,
+    })
+}
+
+/// The deploy credential `secret` is of `project` while it lets its bearer deploy it: its id, and
+/// the person it deploys for, if it names one.
+pub async fn deploy_credential(
     store: &impl TenancyStore,
     project: &ProjectId,
     secret: &str,
-) -> Result<bool, StoreError> {
-    store.deploy_credential_valid(project, secret).await
+) -> Result<Option<(DeployCredentialId, Option<PersonId>)>, StoreError> {
+    store.deploy_credential(project, secret).await
 }
 
 /// The name the operator gave `project`, as `console` shows it; `None` for no such project.

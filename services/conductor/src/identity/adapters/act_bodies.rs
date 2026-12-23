@@ -40,8 +40,9 @@ pub struct AppNameBody {
 /// An act to ask for, with what it is about: approving a version's changes names the version and
 /// its manifest's hash as shown, entering or revoking a connector's credential names the connector,
 /// entering or revoking a model provider's key names the purpose `model` and the provider's name
-/// and kind, and adding or removing an app names it. Any other field, an issuer among them, is
-/// ignored: its sign-in is always made at the issuer its person signed in through.
+/// and kind, adding or removing an app names it, and setting the review names whether it is
+/// `required`. Any other field, an issuer among them, is ignored: its sign-in is always made at
+/// the issuer its person signed in through.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = ActRequest, examples(
     json!({"kind": "enter_credential", "connector": "notes"}),
@@ -58,7 +59,8 @@ pub struct AppNameBody {
     json!({
         "kind": "add_app",
         "app": {"issuer": "https://accounts.acme.example", "client_id": "notes-web"}
-    })
+    }),
+    json!({"kind": "set_review", "required": true})
 ))]
 pub struct ActRequestBody {
     #[schema(schema_with = kinds)]
@@ -86,6 +88,11 @@ pub struct ActRequestBody {
     /// The app `add_app` adds or `remove_app` removes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<AppNameBody>,
+    /// Whether `set_review` turns the project's review setting on, so a version's changes wait
+    /// for a project admin other than the person who deployed it, or off. It is turned on only
+    /// while the project has two project admins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
 }
 
 impl ActRequestBody {
@@ -96,9 +103,22 @@ impl ActRequestBody {
     }
 
     /// What it names: a version with its hash, a connector, a model provider with the purpose
-    /// `model`, or an app, and nothing else beside it.
+    /// `model`, an app, or the review setting's value, and nothing else beside it.
     fn target(&self) -> Option<Target> {
         let version = (&self.version_id, &self.manifest_hash);
+        if let Some(required) = self.required {
+            let alone = matches!(
+                (
+                    version,
+                    &self.connector,
+                    &self.purpose,
+                    &self.provider,
+                    &self.app
+                ),
+                ((None, None), None, None, None, None)
+            );
+            return alone.then_some(Target::Review { required });
+        }
         if let Some(app) = &self.app {
             let alone = matches!(
                 (version, &self.connector, &self.purpose, &self.provider),
@@ -210,7 +230,9 @@ pub struct ActBody {
 }
 
 /// An act, once performed; revoking a credential names its revocation, whose state the console
-/// follows, and adding an app carries the secret it was given.
+/// follows, adding an app carries the secret it was given, and approving a version's changes says
+/// how many more project admins' approvals they need: none once they pass, and one after the first
+/// approval of a version whose deploy named no one, under the review setting.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = PerformedAct, examples(
     json!({
@@ -225,6 +247,13 @@ pub struct ActBody {
         "state": "performed",
         "revocation_id": null,
         "secret": "11111111-2222-4333-8444-555555555555"
+    }),
+    json!({
+        "id": "3f6b2d1e-8c4a-4e7f-9b2d-1c5e8a7f6d40",
+        "kind": "approve_changes",
+        "state": "performed",
+        "revocation_id": null,
+        "needed": 1
     })
 ))]
 pub struct PerformedBody {
@@ -240,4 +269,9 @@ pub struct PerformedBody {
     /// was performed, and only now, since only its SHA-256 is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    /// How many more project admins' approvals the version's changes need: only when
+    /// `approve_changes` was performed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0)]
+    pub needed: Option<u32>,
 }

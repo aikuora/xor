@@ -31,6 +31,8 @@ pub struct Refused<'a> {
     pub reason: &'a str,
     /// The run whose call was refused, when a run's call was.
     pub run: Option<&'a RunId>,
+    /// The version whose changes were refused, when approving them was.
+    pub version: Option<&'a VersionId>,
 }
 
 /// Records, as part of `work`, an approval's answer or its expiry as `kind`, so the entry commits
@@ -87,6 +89,7 @@ pub async fn record_caller_refused(
         person,
         reason,
         run: None,
+        version: None,
     };
     Ok(append_refused(store, (work, recorded), project, refused).await?)
 }
@@ -104,6 +107,7 @@ async fn append_refused(
     }
     let entry = NewEntry {
         run: refused.run,
+        version: refused.version,
         actor: Some(refused.person),
         outcome: Some(refused.reason),
         ..entry(refused.kind)
@@ -128,6 +132,7 @@ pub async fn record_call_refused(
         person: &person,
         reason,
         run: Some(run),
+        version: None,
     };
     record_refused(store, project, refused).await
 }

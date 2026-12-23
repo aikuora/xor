@@ -1,9 +1,11 @@
 //! Governance against conductor's own migrations in PostgreSQL 18, through the platform API and
 //! the internal APIs as `conductor serve` serves them, with fakes of `vault` and `egress`: what a
 //! deploy asks a project admin to approve, what approving writes, revoking a Grant, and what the
-//! record keeps of each. Each attack the security zones name has its own test, named as the attack.
+//! record keeps of each; the review setting's in `reviews`. Each attack the security zones name has
+//! its own test, named as the attack.
 
 mod approvals;
+mod reviews;
 
 use serde_json::{Value, json};
 use tower::ServiceExt;
