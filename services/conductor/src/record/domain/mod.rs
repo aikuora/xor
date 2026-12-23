@@ -2,9 +2,11 @@
 //! refuses a run's call, and, in `models`, which model call may leave. Which of a run's calls may
 //! be recorded is runs' rule, which the record applies again.
 
+mod logged;
 mod models;
 mod steps;
 
+pub use logged::{Declared, Logged, Named};
 pub use models::{
     ModelCall, ModelCallTime, ModelRefusal, Observed, SessionStep, answer_content, judge_model_call,
 };

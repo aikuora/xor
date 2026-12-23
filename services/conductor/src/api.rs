@@ -8,7 +8,9 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::platform::Platform;
-use crate::{agents, credentials, deploys, governance, identity, metering, record, runs, tenancy};
+use crate::{
+    agents, credentials, deploys, events, governance, identity, metering, record, runs, tenancy,
+};
 
 /// Declares the bearer credential a document's operations name in their `security`.
 struct Bearer(&'static str);
@@ -137,6 +139,17 @@ struct OperationDocument;
 #[derive(OpenApi)]
 #[openapi(
     info(
+        title = "Events",
+        version = "0.1.0",
+        description = "What happened in the engine, for the operator that runs it: every entry of each project's action record, once it commits, as a CloudEvents 1.0 event in structured JSON, with the entry's number in its project (`seq`) and its place in the whole engine (`position`), each a string of decimal digits. An event's `data` names only ids, kinds, outcomes, declared names, numbers and usage, never content or personal data, and holds no field its schema does not name. The operator reads the events of every project it runs by position, and one project's by `seq`, page by page or streamed as server-sent events after `Last-Event-ID`, with at most 8 streams open on a replica. Events are kept 30 days unless the operator configured otherwise; a cursor below the highest one retention deleted is answered `410` with the oldest kept, one at or above it is answered even when nothing is kept after it, and no cursor starts at the oldest event kept."
+    ),
+    modifiers(&OPERATOR)
+)]
+struct EventsDocument;
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
         title = "Deploy API",
         version = "0.3.0",
         description = "What a builder asks of the platform, with a deploy credential of the project: upload a version's bundle, and read how its build went, what waits for a project admin, and which model providers it declares still need a key."
@@ -215,6 +228,11 @@ pub fn operation() -> OpenApiRouter<Platform> {
         .merge(tenancy::operation_router())
         .merge(agents::operation_router())
         .merge(metering::operation_router())
+}
+
+/// The events API, for operators: `contracts/external/events.openapi.json`.
+pub fn events() -> OpenApiRouter<Platform> {
+    OpenApiRouter::with_openapi(EventsDocument::openapi()).merge(events::router())
 }
 
 /// The deploy API, for builders: `contracts/external/deploy.openapi.json`.

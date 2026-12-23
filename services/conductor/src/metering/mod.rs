@@ -10,6 +10,6 @@ mod ports;
 mod tests;
 
 pub use adapters::http::router as operation_router;
-pub use adapters::postgres::PgMetering;
+pub use adapters::postgres::{PgMetering, usage_of};
 pub use application::{meter_compute, meter_execution, meter_model_tokens, model_tokens_of};
 pub use domain::Execution;

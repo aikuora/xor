@@ -13,7 +13,7 @@ mod tests;
 
 pub use adapters::console::router as governance_router;
 pub use adapters::http::router as platform_router;
-pub use adapters::postgres::{PgGovernance, endpoint_of};
+pub use adapters::postgres::{PgGovernance, approvals_of, endpoint_of};
 pub use adapters::sweep::serve_expiry;
 pub use application::{
     Called, ChangesRefusal, DecideError, Opened, Opening, approval_answer, approve_changes,

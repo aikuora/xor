@@ -19,7 +19,7 @@ use crate::requests::Requests;
 use crate::requests::testing::{model_request, signed};
 use crate::{internal_api, platform_api};
 
-use super::{deploy, governance, operation, platform, record, work};
+use super::{deploy, events, governance, operation, platform, record, work};
 
 const PLATFORM: &str = "external/platform.openapi.json";
 const GOVERNANCE: &str = "external/governance.openapi.json";
@@ -27,6 +27,7 @@ const WORK: &str = "internal/work.openapi.json";
 const RECORD: &str = "internal/record.openapi.json";
 const OPERATION: &str = "external/operation.openapi.json";
 const DEPLOY: &str = "external/deploy.openapi.json";
+const EVENTS: &str = "external/events.openapi.json";
 
 const REQUEST_TOOL_CALL: Operation = Operation {
     contract: PLATFORM,
@@ -88,6 +89,7 @@ fn its_documents_are_committed() {
         (PLATFORM, platform()),
         (GOVERNANCE, governance()),
         (OPERATION, operation()),
+        (EVENTS, events()),
         (DEPLOY, deploy()),
         (WORK, work()),
         (RECORD, record()),

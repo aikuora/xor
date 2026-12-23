@@ -26,7 +26,7 @@ off the loopback without `sslmode=verify-full` and an `sslrootcert`, so a unit r
 only over TLS, verifying the server's certificate for its name against the authority that file
 holds, `address` reads an address and
 port with a default, `json` reads JSON of a given type, and `seconds` reads a duration written as
-whole seconds, minutes or hours (`90s`, `30m`, `12h`), leaving its bounds to the unit; each error
+whole seconds, minutes, hours or days (`90s`, `30m`, `12h`, `30d`), leaving its bounds to the unit; each error
 names the setting and what it must be. `every_interface(port)` is the default address a unit listens on in its container.
 Interface: `Settings`, `SettingError`, `ServerFiles`, `environment`, `every_interface`,
 `invalid`.

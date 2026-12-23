@@ -1,6 +1,6 @@
 //! Usage in conductor's PostgreSQL, each row confined to its project, added only.
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::database::{StoreError, Work, in_project, unknown};
 use crate::ids::{PersonId, ProjectId};
@@ -19,6 +19,21 @@ impl PgMetering {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// Every quantity metered against one of `entries`, read in the caller's transaction confined to
+/// their project, as `(entry, meter, kind, quantity)`, by entry, then meter and kind.
+pub async fn usage_of(
+    connection: &mut PgConnection,
+    entries: &[i64],
+) -> Result<Vec<(i64, String, String, i64)>, StoreError> {
+    Ok(sqlx::query_as(
+        "SELECT entry_id, meter, kind, quantity FROM usage
+         WHERE entry_id = ANY($1) ORDER BY entry_id, meter, kind",
+    )
+    .bind(entries)
+    .fetch_all(connection)
+    .await?)
 }
 
 /// A kind's quantity for one person, as the period's query sums it.

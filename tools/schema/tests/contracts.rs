@@ -39,7 +39,7 @@ fn read(path: &Path) -> anyhow::Result<Value> {
 
 #[test]
 fn the_contracts_exist() {
-    assert_eq!(documents().unwrap().len(), 9);
+    assert_eq!(documents().unwrap().len(), 10);
 }
 
 #[test]
@@ -191,6 +191,17 @@ fn closed(schema: &Value) -> bool {
     schema.get("additionalProperties") == Some(&Value::Bool(false))
 }
 
+/// The one published answer closed to fields added later, by its document and its schema: an
+/// event's `data`, which holds only what its schema names, so that nothing holding content or
+/// personal data enters it without the contract changing first.
+const CLOSED_ANSWER: (&str, &str) = ("events.openapi.json", "EventData");
+
+/// Whether `schema` of `document`'s answers is the one closed by design.
+fn closed_by_design(document: &Path, value: &Value, schema: &Value) -> bool {
+    let (file, name) = CLOSED_ANSWER;
+    document.ends_with(file) && value["components"]["schemas"][name] == *schema
+}
+
 #[test]
 fn published_answers_accept_unknown_fields() {
     let mut checked = 0;
@@ -200,7 +211,7 @@ fn published_answers_accept_unknown_fields() {
         if folder.ends_with("external") {
             for schema in answers(folder, &value) {
                 assert!(
-                    !closed(&schema),
+                    !closed(&schema) || closed_by_design(&document, &value, &schema),
                     "{}: an answer refuses unknown fields: {schema}",
                     document.display()
                 );

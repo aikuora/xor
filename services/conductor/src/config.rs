@@ -8,6 +8,7 @@ use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
 use protocol::RequestKeys;
 
 use crate::callers::Callers;
+use crate::events::Retention;
 use crate::governance::ApprovalLifetime;
 use crate::identity::{
     Address, Console, Governing, Lifetime, Signing, TokenKeys, TokenLifetime, read_clients,
@@ -36,6 +37,7 @@ const GOVERNANCE_CLIENTS: &str = "XOR_CONDUCTOR_GOVERNANCE_CLIENTS";
 const GOVERNANCE_TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_GOVERNANCE_TOKEN_LIFETIME";
 const REQUEST_KEYS_FILE: &str = "XOR_CONDUCTOR_REQUEST_KEYS_FILE";
 const APPROVAL_LIFETIME: &str = "XOR_CONDUCTOR_APPROVAL_LIFETIME";
+const EVENTS_RETENTION: &str = "XOR_CONDUCTOR_EVENTS_RETENTION";
 const TLS_CERT_FILE: &str = "XOR_CONDUCTOR_TLS_CERT_FILE";
 const TLS_KEY_FILE: &str = "XOR_CONDUCTOR_TLS_KEY_FILE";
 const CA_FILE: &str = "XOR_CONDUCTOR_CA_FILE";
@@ -45,6 +47,7 @@ const PUBLIC: &str = "the platform's https origin, or an http one on localhost, 
 const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
 const TOKEN: &str = "a duration such as 90s, 15m or 1h, positive and at most 1h";
 const APPROVAL: &str = "a duration such as 15m or 24h, positive and at most 168h";
+const RETENTION: &str = "a duration such as 30d or 36h, at least 1d";
 const CLIENTS: &str = "a JSON list of {\"id\", \"redirect_uris\", \"origins\"}: each id 1 to 64 of a-z, 0-9 and -, once; at least one redirect address, https or http on 127.0.0.1 or [::1], without a fragment; each origin https, or http on this machine, with nothing after its port";
 const TOKEN_KEYS: &str =
     "a file of one or two lines, each an Ed25519 private key in PKCS#8, in base64";
@@ -90,6 +93,8 @@ pub struct ServeConfig {
     pub requests: RequestKeys,
     /// How long an approval waits for its answer before it expires.
     pub approvals: ApprovalLifetime,
+    /// How long the event feed keeps an event.
+    pub retention: Retention,
     /// The internal listener's certificate, and the authority `vault` and `egress` are trusted for.
     pub tls: Tls,
     /// The internal APIs' callers, each known by the key of its pair with conductor, read from
@@ -122,6 +127,7 @@ impl fmt::Debug for ServeConfig {
             .field("token_lifetime", &self.signing.lifetime)
             .field("governing", &self.governing)
             .field("approvals", &self.approvals)
+            .field("retention", &self.retention)
             .field("tls", &self.tls)
             .finish_non_exhaustive()
     }
@@ -137,6 +143,7 @@ impl ServeConfig {
         let (signing, requests) = signing_keys(settings)?;
         let (tls, callers) = internal(settings)?;
         let (console, governing) = governors(settings)?;
+        let (approvals, retention) = waits(settings)?;
         Ok(Self {
             database_url,
             platform_address,
@@ -152,7 +159,8 @@ impl ServeConfig {
             signing,
             governing,
             requests,
-            approvals: approvals(settings)?,
+            approvals,
+            retention,
             tls,
             callers,
         })
@@ -350,6 +358,25 @@ fn approvals(
     }
 }
 
+/// How long an approval waits for its answer, and how long the event feed keeps an event.
+fn waits(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(ApprovalLifetime, Retention), SettingError> {
+    Ok((approvals(settings)?, retention(settings)?))
+}
+
+/// How long the event feed keeps an event, 30 days when unset.
+fn retention(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<Retention, SettingError> {
+    match settings.seconds(EVENTS_RETENTION, RETENTION)? {
+        None => Ok(Retention::default()),
+        Some(seconds) => {
+            Retention::new(seconds).ok_or_else(|| invalid(EVENTS_RETENTION, RETENTION))
+        }
+    }
+}
+
 /// Local issuers only when the operator of a platform on one machine sets `true`.
 fn issuers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Issuers, SettingError> {
     match settings.optional(LOCAL_ISSUERS).as_deref() {
@@ -450,6 +477,21 @@ mod tests {
         assert_eq!(config.signing.lifetime.seconds(), 900);
         assert_eq!(config.approvals.seconds(), 86_400);
         assert!(!format!("{config:?}").contains(EXAMPLE_KEY));
+    }
+
+    #[test]
+    fn events_are_kept_30_days_unless_set_to_at_least_a_day() {
+        let kept = |text: &str| {
+            ServeConfig::read(&complete(&[(EVENTS_RETENTION, text)]))
+                .map(|config| config.retention.seconds())
+        };
+        assert_eq!(kept(""), Ok(2_592_000));
+        assert_eq!(kept("1d"), Ok(86_400));
+        assert_eq!(kept("36h"), Ok(129_600));
+        for text in ["23h", "86399s", "0s", "30", "a month"] {
+            let refused = invalid(EVENTS_RETENTION, RETENTION);
+            assert_eq!(kept(text), Err(refused), "{text:?}");
+        }
     }
 
     #[test]

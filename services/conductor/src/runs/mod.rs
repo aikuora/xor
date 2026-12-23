@@ -10,7 +10,7 @@ mod ports;
 mod tests;
 
 pub use adapters::http::{internal_router, platform_router};
-pub use adapters::postgres::PgRuns;
+pub use adapters::postgres::{PgRuns, names_of};
 pub use application::{
     allow_step, call_of, end_step, fail, hold_person, mark_step, person_in, person_of,
     request_session_tool_call, running_tool, session_run, session_runs, step_of,

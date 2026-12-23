@@ -12,6 +12,7 @@ mod domain;
 mod ports;
 
 pub use adapters::http::internal_router;
+pub use adapters::logged::logged;
 pub use adapters::postgres::PgRecord;
 #[cfg(test)]
 pub use adapters::turns as testing;
@@ -22,7 +23,9 @@ pub use application::{
     record_refused_sign_in, record_started, refused_sign_ins, session_model_steps, settled,
     step_answer,
 };
-pub use domain::{EntryKind, KeptOutcome, KeptStep, ModelCallTime, SessionStep};
+#[cfg(test)]
+pub use domain::{Declared, Named};
+pub use domain::{EntryKind, KeptOutcome, KeptStep, Logged, ModelCallTime, SessionStep};
 pub use ports::{Pending, Turns};
 
 #[cfg(test)]

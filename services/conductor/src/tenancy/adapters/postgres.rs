@@ -3,7 +3,7 @@
 //! other row inside its project's row-level security. A ticket to seal a client secret is such a
 //! random value too, kept as it is, since it opens nothing: `vault` keeps every ticket it spent.
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::database::{StoreError, Work, in_project, random as secret, unknown};
 use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
@@ -60,6 +60,16 @@ impl Claim for PgClaim {
         self.transaction.commit().await?;
         Ok(())
     }
+}
+
+/// The operator that runs the project the caller's transaction is confined to; `None` for no such
+/// project.
+pub async fn operator_of(connection: &mut PgConnection) -> Result<Option<OperatorId>, StoreError> {
+    let id: Option<String> = sqlx::query_scalar("SELECT operator_id::text FROM project")
+        .fetch_optional(connection)
+        .await?;
+    id.map(|id| OperatorId::parse(&id).map_err(|error| unknown(&error.0)))
+        .transpose()
 }
 
 impl TenancyStore for PgTenancy {

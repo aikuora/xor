@@ -58,6 +58,24 @@ const TABLES: &str = "
     WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
     ORDER BY c.relname";
 
+/// Whether a table's rows are isolated by the operator that runs each project: a restrictive
+/// policy that applies to the application role reads `operator_id` from the setting `$3`, or every
+/// permissive one does. `$1` is the application role, `$2` the table.
+const BY_OPERATOR: &str = "
+    WITH applying AS (
+        SELECT p.permissive, coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '') AS expression
+        FROM pg_policies p
+        WHERE p.tablename = $2
+          AND EXISTS (SELECT 1 FROM unnest(p.roles) AS granted
+                      WHERE CASE WHEN granted = 'public' THEN true ELSE pg_has_role($1, granted, 'USAGE') END)
+    ), reads AS (
+        SELECT permissive, expression LIKE '%operator_id%' AND strpos(expression, $3) > 0 AS reads
+        FROM applying
+    )
+    SELECT EXISTS (SELECT 1 FROM reads WHERE permissive = 'RESTRICTIVE' AND reads)
+        OR (EXISTS (SELECT 1 FROM reads WHERE permissive = 'PERMISSIVE')
+            AND NOT EXISTS (SELECT 1 FROM reads WHERE permissive = 'PERMISSIVE' AND NOT reads))";
+
 /// How a table isolates projects, or customer organizations, by its `project_id` or `org_id`.
 #[derive(PartialEq, Eq)]
 enum Isolation {
@@ -134,6 +152,9 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
             .await?,
         );
     }
+    for (table, setting) in &params.operator_tables {
+        found.extend(by_operator(database, &params.application_role, (table, setting)).await?);
+    }
     found.extend(roles::run(database, params).await?);
     found.extend(views(database).await?);
     found.extend(privileges(database, &params.application_role, &tables).await?);
@@ -189,7 +210,8 @@ fn judge_table(table: &Table, params: &Params) -> Vec<Finding> {
             format!("{name} does not enable and force row-level security"),
         ));
     }
-    if table.project == Isolation::Unenforced {
+    // A table isolated by its operator is judged by `by_operator` instead.
+    if table.project == Isolation::Unenforced && !params.operator_tables.contains_key(name) {
         found.push(finding(
             "project-id-not-in-policy",
             format!("{name} has project_id but no policy uses it"),
@@ -208,6 +230,28 @@ fn judge_table(table: &Table, params: &Params) -> Vec<Finding> {
         ));
     }
     found
+}
+
+/// A table isolated by the operator that runs each project lets the application role see only the
+/// current operator's rows.
+async fn by_operator(
+    database: &Database,
+    app: &str,
+    (table, setting): (&str, &str),
+) -> Result<Option<Finding>, CheckError> {
+    let isolated: bool = sqlx::query_scalar(BY_OPERATOR)
+        .bind(app)
+        .bind(table)
+        .bind(setting)
+        .fetch_one(&database.admin)
+        .await
+        .map_err(database_failed)?;
+    Ok((!isolated).then(|| {
+        finding(
+            "operator-id-not-in-policy",
+            format!("{table} is isolated by its operator, but no policy reads operator_id from {setting}"),
+        )
+    }))
 }
 
 /// A restricted table is readable only by its own role: no policy names another role or PUBLIC.

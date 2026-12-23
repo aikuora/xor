@@ -70,6 +70,15 @@ fn fails_when_the_application_role_truncates_content() -> Result<()> {
 }
 
 #[test]
+fn fails_on_the_feed_isolated_by_its_project_rather_than_its_operator() -> Result<()> {
+    fails_with(
+        "fail-operator-table-without-operator-policy",
+        "operator-id-not-in-policy",
+        "event",
+    )
+}
+
+#[test]
 fn fails_on_a_table_with_project_id_whose_policy_ignores_it() -> Result<()> {
     fails_with(
         "fail-project-id-not-in-policy",

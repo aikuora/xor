@@ -1,7 +1,7 @@
 //! The decider: it governs tool calls, hands out runs to `sandbox`, and records every call before
 //! `egress` sends it. `conductor migrate` runs the database migrations; `conductor install` makes
-//! the operator's credential at first start and prints it; `conductor serve` serves its APIs and
-//! takes up agents' turns.
+//! the operator's credential at first start and prints it; `conductor serve` serves its APIs, takes
+//! up agents' turns and writes the event feed.
 
 mod agents;
 mod api;
@@ -11,6 +11,7 @@ mod console;
 mod credentials;
 mod database;
 mod deploys;
+mod events;
 mod governance;
 mod http;
 mod identity;
@@ -20,6 +21,7 @@ mod platform;
 mod record;
 mod requests;
 mod runs;
+mod streams;
 mod tenancy;
 mod trees;
 mod vault;
@@ -77,7 +79,7 @@ async fn install(url: &str) -> Result<(), ServeError> {
 }
 
 /// The public listener's APIs: the platform API, for apps and people, the governance API, for a
-/// project's admins, and the operation and deploy APIs.
+/// project's admins, and the operation, events and deploy APIs.
 fn platform_api(platform: Platform) -> Router {
     let (governance, _) = api::governance().split_for_parts();
     // Only the governance routes answer across origins, and only the registered clients' origins.
@@ -87,6 +89,7 @@ fn platform_api(platform: Platform) -> Router {
     ));
     let (routes, _) = api::platform()
         .merge(api::operation())
+        .merge(api::events())
         .merge(api::deploy())
         .split_for_parts();
     routes
@@ -159,10 +162,13 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TlsListener::new(TcpListener::bind(config.internal_address).await?, &identity);
     let public = axum::serve(public, public_api(platform.clone(), files));
+    let origin = platform.console.address.origin().to_owned();
+    let feed = tokio::spawn(events::serve_feed(pool.clone(), origin, config.retention));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));
     let internal = axum::serve(internal, internal_api(platform));
     let served = tokio::try_join!(public.into_future(), internal.into_future());
+    feed.abort();
     turns.abort();
     expiry.abort();
     served?;

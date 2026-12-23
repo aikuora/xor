@@ -7,22 +7,18 @@
 //! piece once 15 seconds passed since, however busy the stream, so a sign-out or the app's removal
 //! ends it, as does the token's expiry.
 
-use std::collections::{HashMap, VecDeque};
-use std::convert::Infallible;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgListener;
-use tokio::sync::mpsc::{self, Receiver, Sender};
+use tokio::sync::mpsc::Receiver;
 use tokio::time::Instant;
 use tokio::time::error::Elapsed;
 use utoipa::ToSchema;
@@ -34,6 +30,9 @@ use crate::http::{PlatformError, internal, platform_error};
 use crate::identity::{Bearer, EndUser, token_counts};
 use crate::ids::{AgentSessionId, ProjectId};
 use crate::platform::Platform;
+use crate::streams::{
+    Listening, Open, PAGE, QUIET, QUIET_COMMENT, Slot, event_stream, frame, last_event_id,
+};
 
 use super::super::domain::Kept;
 use super::http::{INVALID, event_body, found, not_theirs, refused};
@@ -42,20 +41,6 @@ use super::postgres::{EVENTS_CHANNEL, PIECES_CHANNEL, events_in};
 /// Why a stream was refused when the session has as many streams open as it may, as the record
 /// keeps it.
 const TOO_MANY_STREAMS: &str = "too_many_streams";
-
-/// The most streams one session has open on a replica; one more is refused.
-pub const STREAMS_PER_SESSION: usize = 8;
-/// How many signals a stream holds before it is let go as too slow, to reconnect from its last
-/// event.
-const SIGNALS_HELD: usize = 1024;
-/// How often a quiet stream sends a comment to keep its connection, and reads the events kept
-/// meanwhile in case a signal was lost while the listening connection came back.
-const QUIET: Duration = Duration::from_secs(15);
-/// The events read at once.
-const EVENTS_PAGE: u32 = 500;
-/// How long the listening connection waits before it is opened again after it failed.
-const RELISTEN: Duration = Duration::from_secs(1);
-const LAST_EVENT_ID: &str = "last-event-id";
 
 /// What a stream is told, in the order it happened: a live piece of text, or that its session
 /// kept the event of this sequence.
@@ -75,14 +60,11 @@ pub struct LiveTextBody {
 }
 
 type Key = (String, String);
-/// Each session's open streams, by their ids, with where each is told.
-type Open = HashMap<Key, Vec<(u64, Sender<Signal>)>>;
 
 struct Inner {
     pool: PgPool,
-    open: Mutex<Open>,
-    next: AtomicU64,
-    listening: tokio::sync::Mutex<bool>,
+    open: Arc<Open<Key, Signal>>,
+    listening: Listening,
 }
 
 /// The open streams of a replica, and its one listening connection, opened with the first stream.
@@ -94,69 +76,28 @@ pub struct Streams {
     pub(crate) recheck: Duration,
 }
 
-/// An open stream's place among its session's, given back when the stream ends.
-struct Slot {
-    inner: Arc<Inner>,
-    key: Key,
-    id: u64,
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.inner.remove(&self.key, self.id);
-    }
-}
-
-impl Inner {
-    fn open(&self) -> MutexGuard<'_, Open> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn remove(&self, key: &Key, id: u64) {
-        let mut open = self.open();
-        if let Some(streams) = open.get_mut(key) {
-            streams.retain(|(open, _)| *open != id);
-            if streams.is_empty() {
-                open.remove(key);
-            }
+/// Hands `payload` of `channel` to each open stream of its session; one too slow to take it is
+/// let go.
+fn hand_out(open: &Open<Key, Signal>, channel: &str, payload: &str) {
+    let Ok(told) = serde_json::from_str::<Value>(payload) else {
+        return;
+    };
+    let key = (
+        told["project_id"].as_str().unwrap_or_default().to_owned(),
+        told["session_id"].as_str().unwrap_or_default().to_owned(),
+    );
+    let signal = if channel == PIECES_CHANNEL {
+        match serde_json::from_value(told) {
+            Ok(piece) => Signal::Piece(piece),
+            Err(_) => return,
         }
-    }
-
-    /// Hands `payload` of `channel` to each open stream of its session; one too slow to take it
-    /// is let go.
-    fn hand_out(&self, channel: &str, payload: &str) {
-        let Ok(told) = serde_json::from_str::<Value>(payload) else {
-            return;
-        };
-        let key = (
-            told["project_id"].as_str().unwrap_or_default().to_owned(),
-            told["session_id"].as_str().unwrap_or_default().to_owned(),
-        );
-        let signal = if channel == PIECES_CHANNEL {
-            match serde_json::from_value(told) {
-                Ok(piece) => Signal::Piece(piece),
-                Err(_) => return,
-            }
-        } else {
-            match told["seq"].as_i64() {
-                Some(seq) => Signal::Kept(seq),
-                None => return,
-            }
-        };
-        if let Some(streams) = self.open().get_mut(&key) {
-            streams.retain(|(_, sender)| sender.try_send(signal.clone()).is_ok());
+    } else {
+        match told["seq"].as_i64() {
+            Some(seq) => Signal::Kept(seq),
+            None => return,
         }
-    }
-}
-
-/// Hands out what the listening connection hears until the process stops.
-async fn listen(inner: Arc<Inner>, mut listener: PgListener) {
-    loop {
-        match listener.recv().await {
-            Ok(told) => inner.hand_out(told.channel(), told.payload()),
-            Err(_) => tokio::time::sleep(RELISTEN).await,
-        }
-    }
+    };
+    open.tell(&key, &signal);
 }
 
 impl Streams {
@@ -164,9 +105,8 @@ impl Streams {
         Self {
             inner: Arc::new(Inner {
                 pool,
-                open: Mutex::new(HashMap::new()),
-                next: AtomicU64::new(0),
-                listening: tokio::sync::Mutex::new(false),
+                open: Open::new(),
+                listening: Listening::default(),
             }),
             recheck: QUIET,
         }
@@ -174,39 +114,23 @@ impl Streams {
 
     /// Opens the listening connection, once, before a stream reads anything kept.
     async fn listening(&self) -> Result<(), StoreError> {
-        let mut listening = self.inner.listening.lock().await;
-        if !*listening {
-            let mut listener = PgListener::connect_with(&self.inner.pool).await?;
-            listener
-                .listen_all([PIECES_CHANNEL, EVENTS_CHANNEL])
-                .await?;
-            tokio::spawn(listen(Arc::clone(&self.inner), listener));
-            *listening = true;
-        }
-        Ok(())
+        let open = Arc::clone(&self.inner.open);
+        let hear = move |channel: &str, payload: &str| hand_out(&open, channel, payload);
+        let channels = [PIECES_CHANNEL, EVENTS_CHANNEL];
+        self.inner
+            .listening
+            .start(&self.inner.pool, &channels, hear)
+            .await
     }
 
-    /// A place for one more stream of `session`, unless it has `STREAMS_PER_SESSION` open.
+    /// A place for one more stream of `session`, unless it has `STREAMS_MAX` open.
     fn take(
         &self,
         project: &ProjectId,
         session: &AgentSessionId,
-    ) -> Option<(Slot, Receiver<Signal>)> {
+    ) -> Option<(Slot<Key, Signal>, Receiver<Signal>)> {
         let key = (project.to_string(), session.to_string());
-        let mut open = self.inner.open();
-        let streams = open.entry(key.clone()).or_default();
-        if streams.len() >= STREAMS_PER_SESSION {
-            return None;
-        }
-        let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
-        let (sender, receiver) = mpsc::channel(SIGNALS_HELD);
-        streams.push((id, sender));
-        let slot = Slot {
-            inner: Arc::clone(&self.inner),
-            key,
-            id,
-        };
-        Some((slot, receiver))
+        self.inner.open.take(key)
     }
 }
 
@@ -221,7 +145,7 @@ struct Streaming {
     last: i64,
     pending: VecDeque<String>,
     signals: Receiver<Signal>,
-    _slot: Slot,
+    _slot: Slot<Key, Signal>,
 }
 
 impl Streaming {
@@ -248,11 +172,11 @@ impl Streaming {
     /// the token that opened the stream no longer counts.
     async fn read_kept(&mut self, until: Option<i64>) -> bool {
         loop {
-            let left = until.map_or(i64::from(EVENTS_PAGE), |until| until - self.last);
+            let left = until.map_or(i64::from(PAGE), |until| until - self.last);
             if left <= 0 {
                 return true;
             }
-            let limit = u32::try_from(left).map_or(EVENTS_PAGE, |left| left.min(EVENTS_PAGE));
+            let limit = u32::try_from(left).map_or(PAGE, |left| left.min(PAGE));
             let Some(kept) = self.batch((self.last, limit)).await else {
                 return false;
             };
@@ -260,8 +184,7 @@ impl Streaming {
             for kept in kept {
                 self.last = kept.seq;
                 let data = serde_json::to_string(&event_body(kept)).unwrap_or_default();
-                self.pending
-                    .push_back(format!("id: {}\ndata: {data}\n\n", self.last));
+                self.pending.push_back(frame(self.last, &data));
             }
             if !full {
                 return true;
@@ -287,7 +210,7 @@ impl Streaming {
             Ok(Some(Signal::Kept(seq))) => self.read_kept(Some(seq)).await,
             Ok(None) => false,
             Err(_) => {
-                self.pending.push_back(": quiet\n\n".to_owned());
+                self.pending.push_back(QUIET_COMMENT.to_owned());
                 self.read_kept(None).await
             }
         }
@@ -310,15 +233,6 @@ impl Streaming {
 
 pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new().routes(routes!(stream_handler))
-}
-
-/// The sequence `Last-Event-ID` names, 0 without one; `None` when it names none.
-fn last_event(headers: &HeaderMap) -> Option<i64> {
-    let Some(value) = headers.get(LAST_EVENT_ID) else {
-        return Some(0);
-    };
-    let seq: i64 = value.to_str().ok()?.trim().parse().ok()?;
-    (seq >= 0).then_some(seq)
 }
 
 /// Streams the durable events of a session of the token's person, each with `id: <seq>` and the
@@ -354,7 +268,7 @@ async fn stream_handler(
     let Ok(session) = AgentSessionId::parse(&session) else {
         return not_theirs(&platform, &acting).await;
     };
-    let Some(last) = last_event(&headers) else {
+    let Ok(last) = last_event_id(&headers).map(Option::unwrap_or_default) else {
         let invalid = platform_error(StatusCode::BAD_REQUEST, "`Last-Event-ID` is not a sequence");
         return refused(&platform, &acting, (INVALID, invalid)).await;
     };
@@ -388,13 +302,9 @@ async fn stream_handler(
     }
     let frames = stream::unfold(streaming, |mut streaming| async move {
         let frame = streaming.next().await?;
-        Some((Ok::<_, Infallible>(frame), streaming))
+        Some((frame, streaming))
     });
-    let headers = [
-        (header::CONTENT_TYPE, "text/event-stream"),
-        (header::CACHE_CONTROL, "no-store"),
-    ];
-    (headers, Body::from_stream(frames)).into_response()
+    event_stream(frames)
 }
 
 #[cfg(test)]

@@ -183,8 +183,8 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         read(text.trim_end_matches(['\n', '\r'])).map_err(|_| invalid(name, expected))
     }
 
-    /// The duration in `name`, a whole number of seconds, minutes or hours such as `90s`, `30m`
-    /// or `12h`, in seconds; `None` when it is not set or set to nothing. `expected` says what it
+    /// The duration in `name`, a whole number of seconds, minutes, hours or days such as `90s`,
+    /// `30m`, `12h` or `30d`, in seconds; `None` when it is not set or set to nothing. `expected` says what it
     /// must be, its bounds included, which the caller checks.
     ///
     /// # Errors
@@ -222,7 +222,7 @@ const POSTGRES_URL: &str = "a PostgreSQL URL";
 const POSTGRES_TLS: &str = "a PostgreSQL URL with sslmode=verify-full and the authority as sslrootcert, unless on the loopback";
 
 /// The seconds in each unit a duration may be written in.
-const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
+const SECONDS_PER: [(char, u32); 4] = [('s', 1), ('m', 60), ('h', 3600), ('d', 86_400)];
 
 /// `port` on every interface, the default address a unit listens on in its container.
 #[must_use]
@@ -402,16 +402,23 @@ mod tests {
     }
 
     #[test]
-    fn a_duration_is_whole_seconds_minutes_or_hours() {
+    fn a_duration_is_whole_seconds_minutes_hours_or_days() {
         let pairs = [
             ("S", "90s"),
             ("M", "30m"),
             ("H", "12h"),
+            ("D", "30d"),
             ("Z", "0s"),
             ("E", ""),
         ];
         let read = settings(&pairs);
-        for (name, seconds) in [("S", 90), ("M", 1800), ("H", 43_200), ("Z", 0)] {
+        for (name, seconds) in [
+            ("S", 90),
+            ("M", 1800),
+            ("H", 43_200),
+            ("D", 2_592_000),
+            ("Z", 0),
+        ] {
             assert_eq!(
                 read.seconds(name, "a duration"),
                 Ok(Some(seconds)),
@@ -425,9 +432,10 @@ mod tests {
             "h",
             "1.5h",
             "-1m",
-            "1d",
+            "1w",
             "99999999999h",
             "1193047h",
+            "49711d",
             "5 s",
         ] {
             assert_eq!(

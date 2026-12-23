@@ -1,6 +1,7 @@
 //! The functions that run with their owner's rights instead of their caller's. Only the erasure
-//! function and the work functions may. Each work function returns only project ids, is owned by a
-//! role that reads nothing but the columns it names, and only the application role calls it.
+//! function, the work functions and the event feed's expiry may. Each work function returns only
+//! project ids, is owned by a role that reads nothing but the columns its functions name, and only
+//! the application role calls it, as it alone calls the expiry.
 
 use sqlx::Row;
 
@@ -57,17 +58,54 @@ pub async fn run(database: &Database, params: &Params) -> Result<Vec<Finding>, C
         .into_iter()
         .filter(|name| params.erasure_function.as_ref() != Some(name))
         .filter(|name| work.iter().all(|work| *name != work.name))
+        .filter(|name| params.expiry_function.as_ref() != Some(name))
         .map(|name| {
             finding(
                 "definer-function",
-                format!("{name} runs with its owner's rights, and only the erasure and work functions may"),
+                format!("{name} runs with its owner's rights, and only the erasure, work and expiry functions may"),
             )
         })
         .collect();
-    for work in work {
-        found.extend(work_function(database, work, &params.application_role).await?);
+    for function in work {
+        // Functions that share an owner share what it may read.
+        let columns: Vec<&String> = work
+            .iter()
+            .filter(|other| other.owner == function.owner)
+            .flat_map(|other| &other.columns)
+            .collect();
+        found
+            .extend(work_function(database, (function, &columns), &params.application_role).await?);
+    }
+    if let Some(name) = &params.expiry_function {
+        found.extend(expiry_function(database, name, &params.application_role).await?);
     }
     Ok(found)
+}
+
+/// The expiry exists and only the application role, or its owner, may execute it.
+async fn expiry_function(
+    database: &Database,
+    name: &str,
+    app: &str,
+) -> Result<Vec<Finding>, CheckError> {
+    let Some(described) = describe(database, name).await? else {
+        return Ok(vec![finding(
+            "expiry-function-missing",
+            format!("the expiry function {name} does not exist"),
+        )]);
+    };
+    Ok(described
+        .callers
+        .iter()
+        .find(|caller| **caller != described.owner && *caller != app)
+        .map(|caller| {
+            finding(
+                "expiry-function-callers",
+                format!("{caller} may execute {name}; only {app} may"),
+            )
+        })
+        .into_iter()
+        .collect())
 }
 
 /// The work function as the catalog describes it.
@@ -95,7 +133,7 @@ async fn describe(database: &Database, name: &str) -> Result<Option<Described>, 
 
 async fn work_function(
     database: &Database,
-    work: &WorkFunction,
+    (work, columns): (&WorkFunction, &[&String]),
     app: &str,
 ) -> Result<Vec<Finding>, CheckError> {
     let Some(described) = describe(database, &work.name).await? else {
@@ -106,7 +144,7 @@ async fn work_function(
     };
     let mut found = judge(work, &described, app);
     found.extend(owner_powers(database, work, app).await?);
-    found.extend(owner_privileges(database, work).await?);
+    found.extend(owner_privileges(database, &work.owner, columns).await?);
     Ok(found)
 }
 
@@ -169,10 +207,11 @@ async fn owner_powers(
 
 async fn owner_privileges(
     database: &Database,
-    work: &WorkFunction,
+    owner: &str,
+    columns: &[&String],
 ) -> Result<Vec<Finding>, CheckError> {
     let rows = sqlx::query(OWNER_PRIVILEGES)
-        .bind(&work.owner)
+        .bind(owner)
         .fetch_all(&database.admin)
         .await
         .map_err(database_failed)?;
@@ -183,7 +222,7 @@ async fn owner_privileges(
             row.try_get(1).map_err(database_failed)?,
             row.try_get(2).map_err(database_failed)?,
         );
-        let allowed = privilege == "SELECT" && work.columns.contains(&column);
+        let allowed = privilege == "SELECT" && columns.contains(&&column);
         if !allowed {
             let what = if column.is_empty() {
                 table
@@ -192,7 +231,7 @@ async fn owner_privileges(
             };
             found.push(finding(
                 "work-role-privilege",
-                format!("{} holds {privilege} on {what}", work.owner),
+                format!("{owner} holds {privilege} on {what}"),
             ));
         }
     }

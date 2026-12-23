@@ -54,6 +54,20 @@ pub fn endpoint_of(row: &PgRow) -> Result<Endpoint, StoreError> {
     })
 }
 
+/// The approval opened for each of `steps` that has one, read in the caller's transaction confined
+/// to their project, as `(step, approval)`.
+pub async fn approvals_of(
+    connection: &mut PgConnection,
+    steps: &[String],
+) -> Result<Vec<(String, String)>, StoreError> {
+    Ok(sqlx::query_as(
+        "SELECT step_id::text, id::text FROM approval WHERE step_id = ANY($1::uuid[])",
+    )
+    .bind(steps)
+    .fetch_all(connection)
+    .await?)
+}
+
 /// The Grants `condition` selects, with the columns a Grant is read with.
 macro_rules! grants {
     ($condition:literal) => {
