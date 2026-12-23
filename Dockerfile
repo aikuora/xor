@@ -92,18 +92,21 @@ COPY cli/tests/deployed/package.json cli/tests/deployed/
 RUN pnpm install --frozen-lockfile --prod --filter compiler
 COPY services/sandbox/compiler/compile.mjs services/sandbox/compiler/
 
-# The user has a home only for the Wasmtime cache of ComponentizeJS's own engine, which the code it
-# compiles cannot reach, and a folder for the projects' kept compiled components, which lives as
-# long as the container, since the key that tags them is drawn anew at each start.
+# The main process runs as root, with only the capabilities Compose leaves it, and starts each
+# project's process under a user of its own, to whom it gives the project's folder of kept compiled
+# components and a home, where the build's Node keeps the Wasmtime cache of ComponentizeJS's own
+# engine. Both folders live as long as the container, since the key that tags kept components is
+# drawn anew at each start; only root lists them, and only root reaches `keys`, where sandbox's key
+# to conductor is mounted.
 FROM node:26.15.0-trixie-slim AS sandbox
-RUN useradd --system --uid 10001 --create-home xor \
-    && install --directory --owner xor --mode 0700 /var/lib/xor/compiled
+RUN install --directory --mode 0711 /var/lib/xor/compiled /var/lib/xor/homes \
+    && install --directory --mode 0700 /var/lib/xor/keys
 COPY --from=compiler /src /opt/xor
 COPY contracts/external/tool.wit /opt/xor/tool.wit
 COPY --from=build /out/sandbox /usr/local/bin/sandbox
 ENV XOR_SANDBOX_NODE=/usr/local/bin/node \
     XOR_SANDBOX_COMPILER=/opt/xor/services/sandbox/compiler/compile.mjs \
     XOR_SANDBOX_WIT=/opt/xor/tool.wit \
-    XOR_SANDBOX_COMPILED=/var/lib/xor/compiled
-USER xor
+    XOR_SANDBOX_COMPILED=/var/lib/xor/compiled \
+    XOR_SANDBOX_HOMES=/var/lib/xor/homes
 ENTRYPOINT ["sandbox"]

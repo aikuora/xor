@@ -1,7 +1,18 @@
 //! The supervisor's rule, without I/O: each project with work gets one process, and a project whose
-//! process still runs gets no other.
+//! process still runs gets no other; and each process a user of its own.
 
 use std::collections::BTreeSet;
+
+/// The first uid, and gid, a project process gets at each start of `sandbox`: above every user an
+/// image or a host names.
+pub const FIRST_USER: u32 = 100_000;
+
+/// The uid and gid of each project process, in the order they start: a counter from `FIRST_USER`,
+/// the same number for both, which never gives the same one twice, and ends before `u32::MAX`,
+/// which the kernel reads as no user at all.
+pub fn users() -> impl Iterator<Item = (u32, u32)> {
+    (FIRST_USER..u32::MAX).map(|id| (id, id))
+}
 
 /// The projects to start a process for: each with work, once, whose process is not running, and
 /// whose id is a UUID, since it becomes an argument of the process.
@@ -42,6 +53,22 @@ mod tests {
         assert_eq!(to_start(&ids(&[FIRST, SECOND]), &running), ids(&[SECOND]));
         let shouted = FIRST.to_ascii_uppercase();
         assert_eq!(to_start(&ids(&[&shouted]), &running), Vec::<String>::new());
+    }
+
+    #[test]
+    fn each_process_gets_a_user_no_other_process_ever_had() {
+        let mut given = users();
+        assert_eq!(given.next(), Some((FIRST_USER, FIRST_USER)));
+        let next: Vec<(u32, u32)> = given.take(1000).collect();
+        let distinct: BTreeSet<u32> = next.iter().map(|(uid, _)| *uid).collect();
+        assert_eq!(distinct.len(), 1000);
+        assert!(
+            next.iter()
+                .all(|(uid, gid)| uid == gid && *uid > FIRST_USER)
+        );
+        // As many as from `FIRST_USER` to just before `u32::MAX`: the last is never no user.
+        let all = usize::try_from(u32::MAX - FIRST_USER).unwrap();
+        assert_eq!(users().size_hint(), (all, Some(all)));
     }
 
     #[test]

@@ -221,14 +221,22 @@ services:
     build: { <<: *build, target: sandbox }
     # An init process reaps the processes a killed build leaves to PID 1.
     init: true
+    # The main process, root, keeps only what it needs to start each project's process under a user
+    # of its own and give it its folders; no process gains a privilege by running a program.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
     environment:
       XOR_SANDBOX_CONDUCTOR_URL: https://conductor:8081
-      XOR_SANDBOX_CONDUCTOR_KEY_FILE: /run/secrets/sandbox-key
+      XOR_SANDBOX_CONDUCTOR_KEY_FILE: /var/lib/xor/keys/sandbox-key
       XOR_SANDBOX_EGRESS_URL: https://egress:8080
       XOR_SANDBOX_CA_FILE: /run/secrets/ca
-    # Its key to conductor, the root of every project's own key, and the authority: sandbox serves
-    # nothing.
-    secrets: [sandbox-key, ca]
+    # Its key to conductor, the root of every project's own key, in a folder only root reaches;
+    # and the authority, which every process reads: sandbox serves nothing.
+    secrets:
+      - source: sandbox-key
+        target: /var/lib/xor/keys/sandbox-key
+      - ca
     # Only with conductor and egress, its only way out.
     networks: [sandbox]
     depends_on: [conductor, egress]

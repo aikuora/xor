@@ -19,6 +19,7 @@ fn compiler(script: &Path, limit: Duration) -> NodeCompiler {
         node: PathBuf::from("/bin/sh"),
         script: script.to_owned(),
         wit: PathBuf::from("tool.wit"),
+        home: None,
         limit,
     }
 }
@@ -76,6 +77,37 @@ async fn each_build_compiles_alone_in_an_empty_folder_with_no_environment() {
             version.version_id
         );
     }
+}
+
+#[tokio::test]
+async fn a_build_gets_only_its_users_home_for_its_working_files_and_cache() {
+    let script = script("home");
+    let home = std::env::temp_dir().join(format!("xor-compiler-home-{}", std::process::id()));
+    let compiler = NodeCompiler {
+        home: Some(home.clone()),
+        ..compiler(&script, COMPILE_LIMIT)
+    };
+    let version = build(
+        "a04b3f85-6c2d-4e9b-8d3a-4f5e6a7b8c93",
+        "export const c = 3;",
+    );
+    let seen = String::from_utf8(compiler.compile(&version).await.unwrap()).unwrap();
+    let mut set: Vec<&str> = seen
+        .lines()
+        .skip(2)
+        .filter(|line| {
+            !["PWD=", "SHLVL=", "OLDPWD=", "_="]
+                .iter()
+                .any(|own| line.starts_with(own))
+        })
+        .collect();
+    set.sort_unstable();
+    let home = home.display();
+    assert_eq!(
+        set,
+        [format!("HOME={home}"), format!("TMPDIR={home}")],
+        "{seen}"
+    );
 }
 
 #[tokio::test]

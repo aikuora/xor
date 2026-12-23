@@ -15,10 +15,26 @@ connection. It serves flow 1, the governed write, and the deploy's build.
 `sandbox`'s main process asks `conductor`'s internal listener (`XOR_SANDBOX_CONDUCTOR_URL`) which
 projects have work, with `sandbox`'s key to `conductor`, which it alone reads, from the file
 `XOR_SANDBOX_CONDUCTOR_KEY_FILE`, every `XOR_SANDBOX_POLL_MILLIS` (100 by default), and starts one process per
-project with work and none running: `sandbox project <id>`, the same binary with the same settings,
-so no two projects' runs or builds share a process, its memory or its folder. At start, before any
-project process, it empties `XOR_SANDBOX_COMPILED`, every project's folder and file, and refuses to
-start if it cannot; then it draws a key of 32 bytes from `/dev/urandom`. Each project process gets
+project with work and none running: `sandbox project <id>`, the same binary, so no two projects'
+runs or builds share a process, its memory or its folder. The main process runs as root in its
+container, with every capability dropped but `SETUID`, `SETGID`, `CHOWN`, `FOWNER` and
+`DAC_OVERRIDE`, and with `no-new-privileges`, and starts each project process under a user of its
+own, through `std`'s `CommandExt::uid` and `gid`, which also drop the supplementary groups: its uid
+and gid come from a counter that starts at 100000 at each start and never gives one twice, so the
+process holds no capability, and the kernel refuses it the memory, environment and tracing of every
+other process (`/proc/<pid>/mem` and `environ` included). At each start of a project process, the
+main process gives the project's kept folder, `<project>/` in `XOR_SANDBOX_COMPILED`, to that
+process's user with mode 0700, only the folder and never what an earlier process left in it, nor a
+folder that is a link; it makes the process a home of its own user in `XOR_SANDBOX_HOMES`, mode
+0700, as its `HOME`, `TMPDIR` and working folder, where a build's Node keeps its cache, and removes
+it once the process exited. It passes a project process only the settings it reads, its home and
+its folders: `XOR_SANDBOX_CONDUCTOR_URL`, `XOR_SANDBOX_EGRESS_URL`, `XOR_SANDBOX_COMPILED`,
+`XOR_SANDBOX_POLL_MILLIS`, `XOR_SANDBOX_NODE`, `XOR_SANDBOX_COMPILER`, `XOR_SANDBOX_WIT`,
+`XOR_SANDBOX_PROJECT_RUNS` and `XOR_SANDBOX_PROJECT_MEMORY_MIB` when set. `sandbox`'s key to
+`conductor` is mounted in a folder only root reaches (`/var/lib/xor/keys/` in the image), and
+`XOR_SANDBOX_HOMES` too is read only by the main process. At start, before any project process, it
+empties `XOR_SANDBOX_COMPILED`, every project's folder and file, and `XOR_SANDBOX_HOMES`, and
+refuses to start if it cannot; then it draws a key of 32 bytes from `/dev/urandom`. Each project process gets
 only its project's keys, written to its standard input, which then closes, never through an
 argument, the environment or a file: the key that tags its kept components, the HMAC-SHA256 of the
 project's id under the drawn key, then its project's own key to `conductor`, the HMAC-SHA256 of the
@@ -148,17 +164,21 @@ runs, and the next process compiles it again. After `sandbox` restarts, every pr
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,
 writing its project's keys to it; an id that is not a UUID starts nothing, since it becomes an
-argument. The processes die with it. Interface: `supervise`, `Ports`, and the adapters
-`ConductorIndex` and `Processes`.
+argument, each under the next user of `users`, with its folders as `Lodging` names them. The
+processes end with the container, which ends when the main process does. Interface: `supervise`,
+`Ports`, `users`, and the adapters `ConductorIndex`, `Processes` and `Lodging`.
 
 **builds** owns nothing persistent either. Asking for the next build changes nothing in
 `conductor`, so a build whose process stopped before reporting is handed out again. The compiler
 runs `compiler/compile.mjs` with ComponentizeJS in a process group of its own per build, in an
-empty folder that holds only the bundle, with an empty environment, and kills the whole group past
-120 seconds, the process ComponentizeJS starts to run the bundle included. The
-bundle's top-level code runs while it compiles, inside ComponentizeJS's WebAssembly sandbox, which
-has no sockets and sees only the generated sources; the folder and the environment leave it nothing
-else to read. The reader calls `manifest` twice, each time in a fresh Wasmtime store and
+empty folder of its process's home that holds only the bundle, with an environment of only that
+home, as `HOME` and `TMPDIR`, and kills the whole group past 120 seconds, the process ComponentizeJS
+starts to run the bundle included. The bundle's top-level code runs while it compiles, inside
+ComponentizeJS's WebAssembly sandbox, wizer, which has no sockets and sees only the generated
+sources, and of the environment only `HOME`, which wizer's Wasmtime needs to find its cache in the
+home, since the process's user has no entry in the image's users; the folder and the environment
+leave it nothing else to read. Each process's home, and so that cache, is its own, so no project's
+build reads native code another project's build left. The reader calls `manifest` twice, each time in a fresh Wasmtime store and
 instance with no WASI and a connector import that stops the component, with 512 MiB of memory and an
 epoch deadline of 5 seconds, in an engine of the build's own; nothing the first read leaves reaches
 the second, and any other import makes the component fail to load. The version is kept only when both
@@ -215,7 +235,14 @@ restarted (`a_file_kept_before_a_restart_under_another_main_key_is_not_loaded`),
 itself (`everything_kept_before_a_start_is_gone_once_the_folder_is_emptied` and
 `a_start_whose_folder_cannot_be_emptied_fails`), not that the start calls it; the key's path has
 `the_keys_reach_a_project_process_only_on_its_standard_input` in
-`src/supervisor/adapters/processes.rs`. A run that would load a component its version's build did
+`src/supervisor/adapters/processes/tests.rs`. A project process reading another's memory,
+environment, kept folder or `sandbox`'s key is refused by its user of its own: the counter
+(`each_process_gets_a_user_no_other_process_ever_had`, in `src/supervisor/domain/mod.rs`), each process's user, group, kept folder and
+home, its own with mode 0700, which tests running as root check under users from 100000
+(`a_process_runs_as_its_own_user_with_its_kept_folder_and_home_its_own`), a kept folder that is a
+link (`a_kept_folder_that_is_a_link_starts_no_process`), a home removed once its process exited
+(`a_process_that_exited_is_forgotten_with_its_home`), and only the settings a project process
+reads (`the_keys_reach_a_project_process_only_on_its_standard_input`). A run that would load a component its version's build did
 not keep has its tests in `src/runs/adapters/component/tests/versions.rs`: bytes whose SHA-256 is
 not the one the run's version keeps
 (`a_component_whose_sha256_is_not_the_one_its_version_keeps_is_neither_run_nor_kept`), and runs of
