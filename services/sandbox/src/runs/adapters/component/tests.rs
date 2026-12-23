@@ -5,6 +5,7 @@
 //! is a fraction of a second here, so no test waits for the production one.
 
 use std::future::{Future, pending, ready};
+use std::path::PathBuf;
 
 use tokio::sync::{Barrier, Notify};
 
@@ -16,6 +17,10 @@ mod kept;
 mod versions;
 
 const RUN: &str = "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22";
+/// The version every run of a test's one component names, and that component's SHA-256 as the
+/// runtime caches it.
+const VERSION: &str = "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60";
+const SHA256: &str = "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10";
 /// The time limit of most runs here, in milliseconds.
 const LIMIT_MILLIS: u64 = 200;
 /// The time limit of a run that computes beside others, long enough that they end well before it
@@ -184,8 +189,8 @@ impl ComponentSource for Source {
     }
 }
 
-/// The runtime of a project whose component's core `run` function has `body`, compiled here and
-/// never kept, its runs within `time_millis`.
+/// The runtime of a project whose version's component's core `run` function has `body`, compiled
+/// here and never kept, its runs within `time_millis`.
 fn runtime(body: &str, time_millis: u64) -> ComponentRuntime<Source> {
     let limits = RunLimits {
         time_millis,
@@ -193,9 +198,9 @@ fn runtime(body: &str, time_millis: u64) -> ComponentRuntime<Source> {
     };
     let key = Key::read(&[0; KEY_BYTES][..]).unwrap();
     let kept = Kept::new(PathBuf::from("unused"), key);
-    let runtime = ComponentRuntime::new(None, Source::default(), kept, limits).unwrap();
+    let runtime = ComponentRuntime::new(Source::default(), kept, limits).unwrap();
     let compiled = Component::new(&runtime.engine, component(body)).unwrap();
-    runtime.compiled.set(compiled).unwrap();
+    runtime.cell(SHA256).unwrap().set(compiled).unwrap();
     runtime
 }
 
@@ -219,14 +224,18 @@ async fn run_from(
     runtime.run(&work, exits).await
 }
 
-/// Runs `tool` from the placed component in `runtime`, through `route` and `gate`.
+/// Runs `tool` from the component of the version `runtime` holds, through `route` and `gate`.
 async fn run_tool(
     runtime: &ComponentRuntime<Source>,
     tool: &str,
     route: &Route,
     gate: &Gate,
 ) -> Result<ToolRun, PortError> {
-    run_from(runtime, (tool, Tools::Placed), route, gate).await
+    let tools = Tools::Kept {
+        version: VERSION.to_owned(),
+        sha256: SHA256.to_owned(),
+    };
+    run_from(runtime, (tool, tools), route, gate).await
 }
 
 /// Runs `body` as a tool, through `gate`: what the run gave, and the calls asked of `conductor`.

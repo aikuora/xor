@@ -17,7 +17,6 @@ use axum::Router;
 use tokio::net::TcpListener;
 
 use crate::config::{ServeConfig, migration_database_url};
-use credentials::ConfiguredCredentials;
 use database::StoreError;
 use vault::{Start, StartError, Vault};
 
@@ -56,8 +55,7 @@ async fn serve(config: ServeConfig) -> Result<(), VaultError> {
         conductor_key: &config.conductor_key,
         egress_key: &config.egress_key,
     };
-    let configured = ConfiguredCredentials::new(config.credentials);
-    let vault = Vault::start(&pool, &start, configured).await?;
+    let vault = Vault::start(&pool, &start).await?;
     let listener = TcpListener::bind(config.address).await?;
     axum::serve(listener, credential_api(vault)).await?;
     Ok(())

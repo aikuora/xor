@@ -21,8 +21,8 @@ use anyhow::{Context, Result, ensure};
 use link::Link;
 use stack::{Stack, root};
 
-/// The project the deploys build, the walking skeleton's.
-const PROJECT_FOLDER: &str = "services/conductor/tests/e2e/add-note";
+/// The project the deploys build, whose connector's host its build reads.
+const PROJECT_FOLDER: &str = "cli/tests/deployed";
 const WAIT: Duration = Duration::from_secs(120);
 
 /// The first UUID on a line that names the operator's credential, as `conductor install` prints it.

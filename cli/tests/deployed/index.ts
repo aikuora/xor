@@ -1,4 +1,4 @@
-// The end-to-end test's project, with one tool, `add_note`.
+// The deploy end-to-end test's project, with one tool, `add_note`.
 import { project } from "@aikuora/xor";
 
 import { addNote } from "./tools/add-note.ts";

@@ -145,13 +145,12 @@ fn the_work_contract_declares_the_output_limit_sandbox_enforces() {
 }
 
 #[test]
-fn a_run_names_its_versions_component_by_a_version_id_and_a_sha256_or_runs_the_placed_one() {
+fn a_run_names_its_versions_component_by_a_version_id_and_a_sha256() {
     let version = "7D1E0C52-3F9A-4B6E-9A0D-1C2B3D4E5F60";
     let sha256 = "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10";
     let named = |version: Option<&str>, sha256: Option<&str>| {
         Tools::named(version.map(str::to_owned), sha256.map(str::to_owned))
     };
-    assert_eq!(named(None, None), Tools::Placed);
     assert_eq!(
         named(Some(version), Some(sha256)),
         Tools::Kept {
@@ -160,6 +159,7 @@ fn a_run_names_its_versions_component_by_a_version_id_and_a_sha256_or_runs_the_p
         }
     );
     for (version, sha256) in [
+        (None, None),
         (Some(version), None),
         (None, Some(sha256)),
         (Some("../../builds/next"), Some(sha256)),

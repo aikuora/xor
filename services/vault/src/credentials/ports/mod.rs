@@ -1,17 +1,12 @@
-//! What credentials needs from outside: the credentials vault's configuration names, where sealed
-//! credentials and spent tickets are kept, and the keys module's opening of sealed bytes.
+//! What credentials needs from outside: where sealed credentials and spent tickets are kept, and
+//! the keys module's opening of sealed bytes.
 
 use std::future::Future;
 
 use crate::database::StoreError;
 use crate::ids::ProjectId;
 
-use super::domain::{Credential, Entry, Envelope};
-
-pub trait CredentialSource: Send + Sync {
-    /// The credential the configuration gives `connector` of `project`, if any.
-    fn credential(&self, project: &ProjectId, connector: &str) -> Option<Credential>;
-}
+use super::domain::{Entry, Envelope};
 
 /// How a sealed credential was stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

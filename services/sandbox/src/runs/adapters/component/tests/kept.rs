@@ -1,5 +1,6 @@
 //! Kept compiled components, through a project's runtime, each test a runtime of a process started
-//! after idling. What one runtime keeps, a new one of the same project and key loads without
+//! after idling, whose run names the version whose component is the project's file, which
+//! `conductor` answers. What one runtime keeps, a new one of the same project and key loads without
 //! compiling; any other file is removed and the component compiled again. A kept file is told
 //! apart from a fresh compile by what it runs: a test keeps, under the name of a component that
 //! answers, one that traps, as this sandbox would have kept it, so a run that traps loaded the
@@ -9,6 +10,7 @@ use hmac::Mac as _;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use crate::digest::sha256;
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const OTHER: &str = "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94";
@@ -38,15 +40,22 @@ fn project(test: &str, body: &str) -> Project {
     }
 }
 
-/// A new runtime of `project`, its compiled component kept under `key`.
+/// A new runtime of `project`, its compiled component kept under `key`, `conductor` answering the
+/// project's file as `VERSION`'s component.
 fn runtime(project: &Project, key: &Key) -> ComponentRuntime<Source> {
     let limits = RunLimits {
         time_millis: LIMIT_MILLIS,
         memory_bytes: RUN_MEMORY_MAX_BYTES,
     };
     let kept = Kept::new(project.kept.clone(), key.clone());
-    let placed = Some(project.component.clone());
-    ComponentRuntime::new(placed, Source::default(), kept, limits).unwrap()
+    let source = Source {
+        components: HashMap::from([(
+            VERSION.to_owned(),
+            std::fs::read(&project.component).unwrap(),
+        )]),
+        asked: Mutex::default(),
+    };
+    ComponentRuntime::new(source, kept, limits).unwrap()
 }
 
 /// What a component that answers returns.
@@ -57,7 +66,17 @@ const TRAPPED: &str = "the tool stopped with an error";
 /// What the tool returned in a new runtime of `project` under `key`, or why its run stopped.
 async fn ran(project: &Project, key: &Key) -> String {
     let runtime = runtime(project, key);
-    let ran = run_tool(&runtime, "curate", &Route::default(), &Gate::default()).await;
+    let tools = Tools::Kept {
+        version: VERSION.to_owned(),
+        sha256: sha256(&std::fs::read(&project.component).unwrap()),
+    };
+    let ran = run_from(
+        &runtime,
+        ("curate", tools),
+        &Route::default(),
+        &Gate::default(),
+    )
+    .await;
     ran.map_or_else(
         |stopped| stopped.0,
         |run| returned(run).unwrap_or_else(|failure| failure),

@@ -102,7 +102,7 @@ moon run local:up
 with `deploy/local/run.sh` under a Compose project of its own, `xor-e2e-console-<pid>`, with console
 sessions lasting 60 seconds and `egress` reading a model's answer for 45 seconds
 (`XOR_MODEL_CALL_TIME`), and removes when it ends, whatever the outcome. `moon run repo:e2e` runs
-it after the walking skeleton's tests, with `console`'s build, the notes web app's build,
+it after the deploy's test, with `console`'s build, the notes web app's build,
 `target/debug/xor`, the SDK's build and Playwright's Chromium (`moon run repo:browsers`); alone,
 against a stack it starts itself, it runs with `pnpm --filter console run e2e`. It:
 

@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::database::testing::{OTHER_PROJECT, PROJECT};
 
 use super::{
-    CONDUCTOR_KEY, CONFIGURED, DELETE, EGRESS_KEY, For, Key, OPEN, STORE, Stack, connector, key,
-    model, notes, open, sealed, stack, store, ticket,
+    CONDUCTOR_KEY, DELETE, EGRESS_KEY, For, Key, OPEN, STORE, Stack, connector, key, model, notes,
+    open, sealed, stack, store, ticket,
 };
 
 const MAIN: [&str; 3] = [PROJECT, "model", "main"];
@@ -207,8 +207,8 @@ async fn two_providers_of_one_kind_each_open_only_their_own_key_in_postgres() {
     }
 }
 
-/// Attack 8: under one name, a model key and a connector's credential, the configured one
-/// included, each open only for their own purpose.
+/// Attack 8: under one name, a model key and a connector's credential each open only for their own
+/// purpose.
 #[tokio::test]
 async fn a_model_key_and_a_connector_of_one_name_each_open_only_as_their_own_in_postgres() {
     let stack = stack().await;
@@ -219,8 +219,7 @@ async fn a_model_key_and_a_connector_of_one_name_each_open_only_as_their_own_in_
     let model_path = [PROJECT, "model", "notes"];
     assert_eq!(store(&stack.vault, model_path, &model_notes).await, 201);
     let as_connector = connector(PROJECT, "notes");
-    let opened = open(&stack.vault, &as_connector).await.1;
-    assert_eq!(opened.as_deref(), Some(CONFIGURED));
+    assert_eq!(open(&stack.vault, &as_connector).await.0, 404);
     let connector_notes = notes(&key, PROJECT, &ticket(2), "connector-key");
     let connector_path = [PROJECT, "connector", "notes"];
     assert_eq!(

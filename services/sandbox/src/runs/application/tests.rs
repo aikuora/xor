@@ -171,7 +171,7 @@ fn work(run_id: &str) -> Work {
         run_id: run_id.to_owned(),
         tool: "add_note".to_owned(),
         input: "{\"text\":\"hello\"}".to_owned(),
-        tools: Tools::Placed,
+        tools: Tools::Missing,
     }
 }
 

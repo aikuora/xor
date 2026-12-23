@@ -2,10 +2,11 @@
 // app, end to end on one machine: the local stack under a Compose project of the test's own, with
 // a short console session and a short time for egress to read a model's answer; `xor` signs in,
 // creates a project trusting the stack's Dex and deploys `examples/notes`, which says its model
-// provider needs a key, and whose runs load the component its build kept, with no component
-// placed; then Chromium, through Dex for each sign-in, redeems the invitation, adds the test app on
-// the Apps page, approves the version's changes, enters the notes API's key sealed in the browser,
-// while the platform API makes the calls; enters the model provider's key the same way, and an app
+// provider needs a key, and whose runs load the component its build kept; then Chromium, through
+// Dex for each sign-in, redeems the invitation, adds the test app on the Apps page, approves the
+// version's changes, enters the notes API's key sealed in the browser, while the platform API makes
+// the calls, each write recorded before the notes API receives it, and none sent while the record
+// store refuses to record it; enters the model provider's key the same way, and an app
 // talks to the agent through `@aikuora/xor/client`, at the test model provider (`agents.ts`). The
 // project admin then adds the notes app on the Apps page, and the test gives it the secret the
 // page showed once, through `run.sh app-secret`; in Chromium, the end user signs in to the app
@@ -17,8 +18,8 @@
 // the flow, searches every log, every container's configuration, both databases, every answer,
 // event, step and prompt (`search.ts`) for both keys it entered, raw and in each encoding an echo
 // could carry them in, for both apps' secrets, for the key platform tokens are signed with, and
-// for the header every platform token begins with: the notes API's key is one it accepts that
-// never enters vault's configuration, so a call that carried it used the sealed one. Each step is
+// for the header every platform token begins with: the notes API's key is the only one it accepts,
+// and vault's configuration holds none, so a call that carried it used the sealed one. Each step is
 // a test of its own, named for what it shows, and goes on from where the one before left the
 // stack. With XOR_E2E_MEASURE=1 it also measures the time the platform adds per tool call with 50
 // calls at once (`latency.ts`); the time of a token exchange, the time the platform adds to 50
@@ -426,14 +427,40 @@ async function call(run: Run, note: string): Promise<{ id: string; state: string
   return { id, ...(await run.api.finished(id)) };
 }
 
-/** Criterion 3: an approved call reaches the notes API with the key entered, which the tool's
- * answer does not show. */
+/** Criterion 3: an approved call reaches the notes API with the key entered, the only one it
+ * opens with, which the tool's answer does not show; and the call's record entry is no later than
+ * the moment the notes API received the note. */
 async function called(run: Run): Promise<void> {
   const note = `sealed in the browser ${process.pid}`;
   const done = await call(run, note);
   expect(done.state).toBe("succeeded");
   expect(done.body).not.toContain(run.key);
-  expect(await notesWith(run.notes, run.key, note)).toEqual([{ text: note, key: "entered" }]);
+  const kept = await notesWith(run.notes, run.key, note);
+  expect(kept.map((each) => each.text)).toEqual([note]);
+  const recordedFirst = await run.stack.sql(
+    "postgres",
+    `SELECT recorded_at <= '${kept[0]?.receivedAt}'::timestamptz FROM record_entry WHERE project_id = '${run.api.project}' AND run_id = '${done.id}' AND kind = 'external_call'`,
+  );
+  expect(recordedFirst).toBe("t");
+}
+
+/** Quality attribute 4: while the record store refuses every external call's entry, an approved
+ * write fails and nothing reaches the notes API. */
+async function unrecorded(run: Run): Promise<void> {
+  await run.stack.sql(
+    "postgres",
+    "CREATE FUNCTION refuse_external_call() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.kind = 'external_call' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_external_call BEFORE INSERT ON record_entry FOR EACH ROW EXECUTE FUNCTION refuse_external_call();",
+  );
+  const note = `never recorded ${process.pid}`;
+  try {
+    expect((await call(run, note)).state).toBe("failed");
+  } finally {
+    await run.stack.sql(
+      "postgres",
+      "DROP TRIGGER refuse_external_call ON record_entry; DROP FUNCTION refuse_external_call();",
+    );
+  }
+  expect(await notesWith(run.notes, run.key, note)).toEqual([]);
 }
 
 /** Criterion 4: the key revoked after a new sign-in, shown as confirmed; no call leaves with it
@@ -725,6 +752,10 @@ describe("console", () => {
     await approved(on, admin.page);
     await entered(on, admin.page);
     await called(on);
+  });
+
+  step("sends nothing the record store refuses to record", async (on) => {
+    await unrecorded(on);
   });
 
   step("lets an app talk to the agent once its model key is entered", async (on, { admin }) => {

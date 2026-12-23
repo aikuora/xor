@@ -116,9 +116,8 @@ public interface; the `layers` check keeps it so.
   values the version declares for it (the connector's host and credential kind, the endpoint's
   method, path, effect and facts), in place of the Grant of the same use. A Grant applies only while
   the project's newest version declares that use with those values, so a version that changes or
-  removes them stops it when it is kept, and approving that version makes it apply again; the
-  walking skeleton's fixture Grant keeps no values and applies only while the project has no
-  version. A tool is called only while every endpoint it uses has a Grant that applies, and each
+  removes them stops it when it is kept, and approving that version makes it apply again; a Grant
+  kept with no values, as only tests keep one, applies only while the project has no version. A tool is called only while every endpoint it uses has a Grant that applies, and each
   call its run makes to an endpoint whose Grant is a write waits for the approval of that call's
   exact effect (the tool, the connector, endpoint, method and path, and the call's facts in
   canonical form), opened for its step with the person its run acts for, the person who asked, who
@@ -709,8 +708,7 @@ erDiagram
   performed.
 - **connector_credential:** a connector's credential or a model provider's key, never its bytes:
   its purpose (`connector` or `model`), the connector's or provider's name, a model key's kind
-  (`anthropic` or `openai`), who entered it and when (no one for the walking skeleton's fixture),
-  and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
+  (`anthropic` or `openai`), who entered it and when, and once revoked, who revoked it, when, and when `vault` deleted it. At most one is live per
   purpose and name. `xor_conductor` may add
   one, and only mark one revoked or deleted.
 

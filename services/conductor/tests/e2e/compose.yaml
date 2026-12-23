@@ -1,9 +1,7 @@
-# The end-to-end fixture over the platform's compose.yaml: the notes API, the project's Grant for
-# `add_note`, the tool's component, and the `notes` connector with its key, configured in vault for
-# the fixture's project only. The key comes from
-# `deploy/local/run.sh`, which makes one per worktree and keeps it in target/local/; it also makes,
-# per Compose project, a second key the notes API accepts, which a project admin enters in console.
-# Compose reads every path from the first file's folder, the repository's root.
+# The end-to-end tests' external system over the platform's compose.yaml: the notes API, which
+# egress reaches as the `notes` connector. Its one key comes from `deploy/local/run.sh`, which makes
+# one per Compose project; a project admin enters it in console, and vault's configuration never
+# holds it. Compose reads every path from the first file's folder, the repository's root.
 
 services:
   notes:
@@ -11,54 +9,14 @@ services:
     command: ["node", "/app/server.ts"]
     user: node
     environment:
-      NOTES_API_KEY: ${XOR_NOTES_KEY:-}
-      # The key a project admin enters in console, sealed; it never reaches vault's configuration.
-      NOTES_API_ENTERED_KEY: ${XOR_NOTES_ENTERED_KEY:-}
+      NOTES_API_KEY: ${XOR_NOTES_ENTERED_KEY:-}
     volumes:
       - ./services/conductor/tests/e2e/notes-api:/app:ro
     ports:
       - "127.0.0.1::8080"
-
-  seed:
-    image: postgres:18-alpine
-    # The issuer the fixture's project trusts and the app it lists there, with its secret's
-    # SHA-256, as `deploy/local/run.sh` makes them per Compose project.
-    command:
-      - psql
-      - "-v"
-      - ON_ERROR_STOP=1
-      - "-v"
-      - "issuer=${XOR_FIXTURE_ISSUER:-}"
-      - "-v"
-      - "app=${XOR_FIXTURE_APP:-}"
-      - "-v"
-      - "app_secret_sha256=${XOR_FIXTURE_APP_SECRET_SHA256:-}"
-      - "-f"
-      - /seed/seed.sql
-    environment:
-      PGHOST: postgres
-      PGUSER: postgres
-      PGPASSWORD: postgres # betterleaks:allow -- the password of a throwaway local database
-    volumes:
-      - ./services/conductor/tests/e2e/seed.sql:/seed/seed.sql:ro
-    depends_on:
-      conductor-migrate: { condition: service_completed_successfully }
-    restart: "no"
-
-  vault:
-    environment:
-      XOR_VAULT_CREDENTIALS: '{"0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01": {"notes": "${XOR_NOTES_KEY:-}"}}'
 
   egress:
     environment:
       XOR_EGRESS_CONNECTORS: '{"notes": "http://notes:8080"}'
     depends_on: [notes]
 
-  # The fixture project has no version, so it runs the component placed for it.
-  sandbox:
-    environment:
-      XOR_SANDBOX_TOOLS: /tools
-    volumes:
-      - ./target/e2e/tools:/tools:ro
-    depends_on:
-      seed: { condition: service_completed_successfully }

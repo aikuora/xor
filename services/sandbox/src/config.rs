@@ -9,7 +9,6 @@ use crate::runs::{NoRunFits, Parallelism, RUN_LIMITS};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
-const TOOLS: &str = "XOR_SANDBOX_TOOLS";
 const COMPILED: &str = "XOR_SANDBOX_COMPILED";
 const POLL_MILLIS: &str = "XOR_SANDBOX_POLL_MILLIS";
 const NODE: &str = "XOR_SANDBOX_NODE";
@@ -31,9 +30,6 @@ pub struct Config {
     pub conductor_url: String,
     /// `egress`, where a run's call goes.
     pub egress_url: String,
-    /// The folder of components placed for projects with no version, each `<project>.wasm`, when
-    /// one is set: only the walking skeleton's fixture runs from it.
-    pub tools: Option<PathBuf>,
     /// The folder where each project's compiled component is kept, in a folder of its own.
     pub compiled: PathBuf,
     /// How long to wait before asking again when there is no work.
@@ -58,8 +54,7 @@ impl Config {
             wit: existing(settings, WIT, Kind::File)?,
             conductor_url: settings.required(CONDUCTOR_URL)?,
             egress_url: settings.required(EGRESS_URL)?,
-            tools: tools(settings)?,
-            compiled: compiled(settings)?,
+            compiled: existing(settings, COMPILED, Kind::Folder)?,
             poll: poll(settings)?,
             parallelism: parallelism(settings)?,
         })
@@ -126,33 +121,6 @@ fn existing(
         .ok_or_else(|| invalid(name, expected))
 }
 
-/// The folder of placed components, when the setting is set, which must then be a folder that
-/// exists.
-fn tools(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<Option<PathBuf>, SettingError> {
-    settings
-        .optional(TOOLS)
-        .map(|_| existing(settings, TOOLS, Kind::Folder))
-        .transpose()
-}
-
-/// The compiled folder, which every start empties, so it may neither be the tools folder, when one
-/// is set, nor hold it or lie inside it: a start would delete the placed components.
-fn compiled(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<PathBuf, SettingError> {
-    let compiled = existing(settings, COMPILED, Kind::Folder)?;
-    let Some(tools) = tools(settings)? else {
-        return Ok(compiled);
-    };
-    let (Ok(inner), Ok(outer)) = (compiled.canonicalize(), tools.canonicalize()) else {
-        return Err(invalid(COMPILED, "a folder that exists"));
-    };
-    if inner.starts_with(&outer) || outer.starts_with(&inner) {
-        return Err(invalid(COMPILED, "a folder apart from the tools folder"));
-    }
-    Ok(compiled)
-}
-
 #[derive(Clone, Copy)]
 enum Kind {
     Folder,
@@ -166,13 +134,11 @@ mod tests {
     use super::*;
 
     fn read(extra: &[(&str, &str)], skipped: Option<&str>) -> Result<Config, SettingError> {
-        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/compiler");
         let compiled = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         let mut pairs: BTreeMap<String, String> = [
             (CONDUCTOR_URL, "http://conductor:8081"),
             (EGRESS_URL, "http://egress:8080"),
-            (TOOLS, tools),
             (COMPILED, compiled),
             (NODE, file),
             (COMPILER, file),
@@ -194,14 +160,6 @@ mod tests {
         assert_eq!(config.poll, DEFAULT_POLL);
         let config = read(&[(POLL_MILLIS, "250")], None).unwrap();
         assert_eq!(config.poll, Duration::from_millis(250));
-    }
-
-    #[test]
-    fn without_a_tools_folder_no_component_is_placed() {
-        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/compiler");
-        assert_eq!(read(&[], None).unwrap().tools, Some(PathBuf::from(tools)));
-        assert_eq!(read(&[], Some(TOOLS)).unwrap().tools, None);
-        assert_eq!(read(&[(TOOLS, "")], None).unwrap().tools, None);
     }
 
     fn bounds(runs: usize, memory_mib: usize) -> Parallelism {
@@ -258,19 +216,8 @@ mod tests {
             assert!(read(&[], Some(name)).is_err(), "{name}");
         }
         assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());
-        assert!(read(&[(TOOLS, "/no/such/folder")], None).is_err());
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         assert!(read(&[(COMPILED, file)], None).is_err());
         assert!(read(&[(WIT, "/no/such/file.wit")], None).is_err());
-    }
-
-    #[test]
-    fn a_compiled_folder_that_is_holds_or_lies_in_the_tools_folder_is_refused() {
-        let root = env!("CARGO_MANIFEST_DIR");
-        let inside = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-        for (tools, compiled) in [(inside, inside), (inside, root), (root, inside)] {
-            let read = read(&[(TOOLS, tools), (COMPILED, compiled)], None);
-            assert!(read.is_err(), "{tools} and {compiled}");
-        }
     }
 }

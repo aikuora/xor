@@ -48,11 +48,10 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 
 ## The end-to-end tests
 
-`moon run repo:e2e` runs three tests, one after the other, each on the local stack in Docker under a
-Compose project of its own, removed when it ends: the governed write
-(`services/conductor/tests/e2e_governed_write.rs`), deploys of the walking skeleton's project and of
-every example (`cli/tests/e2e_deploy.rs`), and a project admin governing a deployed project in
-`console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
+`moon run repo:e2e` runs two tests, one after the other, each on the local stack in Docker under a
+Compose project of its own, removed when it ends: deploys of the deploy test's own project
+(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`), and a project admin
+governing a deployed project in `console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
 and an end user approves and rejects its writes in the notes web app
 (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
 [`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the

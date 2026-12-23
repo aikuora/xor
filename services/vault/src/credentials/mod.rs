@@ -9,7 +9,5 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::configured::ConfiguredCredentials;
 pub use adapters::http::router;
 pub use adapters::postgres::PgSealed;
-pub use domain::Credential;

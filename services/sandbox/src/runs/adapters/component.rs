@@ -10,7 +10,6 @@
 //! thread the runs beside it need. An attempt a call stopped ends there, as that call says.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,28 +31,18 @@ const TICK: Duration = Duration::from_millis(10);
 
 pub struct ComponentRuntime<S> {
     engine: Engine,
-    /// The component placed for a project with no version, when this sandbox has one.
-    placed: Option<PathBuf>,
     source: S,
     kept: Kept,
     limits: RunLimits,
-    /// The placed component, once loaded.
-    compiled: OnceCell<Component>,
     /// Each version's component this process loaded, by its SHA-256.
     loaded: Mutex<HashMap<String, Arc<OnceCell<Component>>>>,
 }
 
 impl<S: ComponentSource> ComponentRuntime<S> {
-    /// The runtime of a project whose versions' components are read from `source`, and whose
-    /// placed component, for a project with no version, is the file `placed`; each compiled once
-    /// and kept in `kept`, each run within `limits`. A thread advances the engine's epoch until
-    /// the engine is gone.
-    pub fn new(
-        placed: Option<PathBuf>,
-        source: S,
-        kept: Kept,
-        limits: RunLimits,
-    ) -> Result<Self, wasmtime::Error> {
+    /// The runtime of a project whose versions' components are read from `source`, each compiled
+    /// once and kept in `kept`, each run within `limits`. A thread advances the engine's epoch
+    /// until the engine is gone.
+    pub fn new(source: S, kept: Kept, limits: RunLimits) -> Result<Self, wasmtime::Error> {
         let mut config = Config::new();
         config.epoch_interruption(true);
         let engine = Engine::new(&config)?;
@@ -67,11 +56,9 @@ impl<S: ComponentSource> ComponentRuntime<S> {
         });
         Ok(Self {
             engine,
-            placed,
             source,
             kept,
             limits,
-            compiled: OnceCell::new(),
             loaded: Mutex::new(HashMap::new()),
         })
     }
@@ -80,7 +67,6 @@ impl<S: ComponentSource> ComponentRuntime<S> {
     /// while the runs beside it wait without holding theirs; taken from the cache after.
     async fn component(&self, tools: &Tools) -> Result<Component, PortError> {
         match tools {
-            Tools::Placed => self.placed().await,
             Tools::Kept { version, sha256 } => {
                 let cell = self.cell(sha256)?;
                 cell.get_or_try_init(|| self.read(version, sha256))
@@ -95,25 +81,6 @@ impl<S: ComponentSource> ComponentRuntime<S> {
     fn cell(&self, sha256: &str) -> Result<Arc<OnceCell<Component>>, PortError> {
         let mut loaded = self.loaded.lock().map_err(|_| not_loaded())?;
         Ok(Arc::clone(loaded.entry(sha256.to_owned()).or_default()))
-    }
-
-    /// The component placed for a project with no version, from its kept file or compiled.
-    async fn placed(&self) -> Result<Component, PortError> {
-        let (engine, kept) = (self.engine.clone(), self.kept.clone());
-        let load = || async move {
-            let Some(file) = self.placed.clone() else {
-                return Err(PortError("the project has no version deployed".to_owned()));
-            };
-            let loaded = tokio::task::spawn_blocking(move || {
-                let bytes = std::fs::read(&file)?;
-                kept.load(&engine, &bytes)
-            });
-            match loaded.await {
-                Ok(Ok(component)) => Ok(component),
-                _ => Err(not_loaded()),
-            }
-        };
-        self.compiled.get_or_try_init(load).await.cloned()
     }
 
     /// The component of `version`, whose SHA-256 is `sha256`: its kept file, found by that name
