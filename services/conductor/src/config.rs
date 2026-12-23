@@ -4,7 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use ::config::{SettingError, Settings, every_interface, invalid};
+use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
 
 use crate::governance::ApprovalLifetime;
 use crate::identity::{Address, Console, Lifetime, Signing, TokenKeys, TokenLifetime};
@@ -26,8 +26,9 @@ const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
 const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
 const APPROVAL_LIFETIME: &str = "XOR_CONDUCTOR_APPROVAL_LIFETIME";
-/// What a URL of another unit must be.
-const BASE_URL: &str = "an http or https URL";
+const TLS_CERT_FILE: &str = "XOR_CONDUCTOR_TLS_CERT_FILE";
+const TLS_KEY_FILE: &str = "XOR_CONDUCTOR_TLS_KEY_FILE";
+const CA_FILE: &str = "XOR_CONDUCTOR_CA_FILE";
 /// What the platform's address must be: a browser keeps `__Host-` cookies, which are `Secure`, only
 /// from https or from this machine.
 const PUBLIC: &str = "the platform's https origin, or an http one on localhost, without a path";
@@ -50,9 +51,9 @@ pub struct ServeConfig {
     pub database_url: String,
     /// Where the platform API listens: apps and people.
     pub platform_address: SocketAddr,
-    /// Where the internal APIs listen: only the platform's own units reach it.
+    /// Where the internal APIs listen: only the platform's own units reach it, over TLS.
     pub internal_address: SocketAddr,
-    /// `vault`'s credential API, an http or https URL.
+    /// `vault`'s credential API, an https URL.
     pub vault_url: String,
     /// The service key conductor sends `vault`, read from its file.
     pub vault_key: String,
@@ -70,6 +71,17 @@ pub struct ServeConfig {
     pub signing: Signing,
     /// How long an approval waits for its answer before it expires.
     pub approvals: ApprovalLifetime,
+    /// The internal listener's certificate, and the authority `vault` and `egress` are trusted for.
+    pub tls: Tls,
+}
+
+/// The files of conductor's TLS, read once at start.
+#[derive(Debug)]
+pub struct Tls {
+    /// The internal listener's certificate and key.
+    pub internal: ServerFiles,
+    /// The installation's authority, the only one trusted for `vault` and `egress`.
+    pub authority: PathBuf,
 }
 
 /// Every setting but the service key and the token keys, which are never shown.
@@ -87,6 +99,7 @@ impl fmt::Debug for ServeConfig {
             .field("model_calls", &self.model_calls)
             .field("token_lifetime", &self.signing.lifetime)
             .field("approvals", &self.approvals)
+            .field("tls", &self.tls)
             .finish_non_exhaustive()
     }
 }
@@ -96,21 +109,22 @@ impl ServeConfig {
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
         let (platform_address, internal_address) = addresses(settings)?;
-        let database_url = database_url(settings, DATABASE_URL)?;
-        let (vault_url, vault_key) = vault(settings)?;
+        let database_url = settings.postgres_url(DATABASE_URL)?;
+        let (vault_url, vault_key, egress_url) = units(settings)?;
         Ok(Self {
             database_url,
             platform_address,
             internal_address,
             vault_url,
             vault_key,
-            egress_url: base_url(settings, EGRESS_URL)?,
+            egress_url,
             console: console(settings)?,
             console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
             issuers: issuers(settings)?,
             model_calls: model_calls(settings)?,
             signing: signing(settings)?,
             approvals: approvals(settings)?,
+            tls: tls(settings)?,
         })
     }
 }
@@ -125,42 +139,38 @@ fn addresses(
     ))
 }
 
-/// Where `vault` is reached, and the service key conductor reaches it with, read from its file.
-fn vault(
+/// Where `vault` is reached, the service key conductor reaches it with, read from its file, and
+/// where `egress` is reached.
+fn units(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<(String, String), SettingError> {
+) -> Result<(String, String, String), SettingError> {
     Ok((
-        base_url(settings, VAULT_URL)?,
+        settings.internal_url(VAULT_URL)?,
         settings.secret_file(VAULT_KEY_FILE)?,
+        settings.internal_url(EGRESS_URL)?,
     ))
+}
+
+/// The internal listener's certificate and key, and the installation's authority.
+fn tls(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Tls, SettingError> {
+    Ok(Tls {
+        internal: settings.server_files(TLS_CERT_FILE, TLS_KEY_FILE)?,
+        authority: settings.file(CA_FILE)?,
+    })
 }
 
 /// The URL `conductor install` connects with, as the application role.
 pub fn application_database_url(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
 ) -> Result<String, SettingError> {
-    database_url(settings, DATABASE_URL)
+    settings.postgres_url(DATABASE_URL)
 }
 
 /// The URL `conductor migrate` connects with, as the role that owns the tables.
 pub fn migration_database_url(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
 ) -> Result<String, SettingError> {
-    database_url(settings, MIGRATION_DATABASE_URL)
-}
-
-/// Another unit's base URL: http or https, with a host.
-fn base_url(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-    name: &str,
-) -> Result<String, SettingError> {
-    let url = settings.required(name)?;
-    let base = link::Url::parse(&url).map_err(|_| invalid(name, BASE_URL))?;
-    if matches!(base.scheme(), "http" | "https") && base.has_host() {
-        Ok(url)
-    } else {
-        Err(invalid(name, BASE_URL))
-    }
+    settings.postgres_url(MIGRATION_DATABASE_URL)
 }
 
 /// Whether a browser keeps `Secure` cookies from `url`: https, or http on this machine.
@@ -258,18 +268,6 @@ fn issuers(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Issue
     }
 }
 
-fn database_url(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-    name: &str,
-) -> Result<String, SettingError> {
-    let url = settings.required(name)?;
-    if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-        Ok(url)
-    } else {
-        Err(invalid(name, "a PostgreSQL URL"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,17 +305,28 @@ mod tests {
         file("vault-key", "conductor-key\n")
     }
 
+    /// A database reached verifying its certificate against the installation's authority.
+    const DATABASE: &str = "postgres://xor@db/x?sslmode=verify-full&sslrootcert=/run/secrets/ca";
+
     /// Every required setting, and `more`.
     fn complete(more: &[(&str, &str)]) -> Settings<impl Fn(&str) -> Option<String> + use<>> {
         let key = key_file();
         let token_keys = file("token-keys", &format!("{EXAMPLE_KEY}\n"));
+        let (certificate, tls_key, authority) = (
+            file("conductor.pem", "a certificate"),
+            file("conductor.key", "a key"),
+            file("ca.pem", "the authority"),
+        );
         let mut pairs = vec![
-            (DATABASE_URL, "postgres://db/x"),
-            (VAULT_URL, "http://vault:8080"),
+            (DATABASE_URL, DATABASE),
+            (VAULT_URL, "https://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
-            (EGRESS_URL, "http://egress:8080"),
+            (EGRESS_URL, "https://egress:8080"),
             (PUBLIC_URL, "https://xor.acme.example"),
             (TOKEN_KEYS_FILE, token_keys.as_str()),
+            (TLS_CERT_FILE, certificate.as_str()),
+            (TLS_KEY_FILE, tls_key.as_str()),
+            (CA_FILE, authority.as_str()),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -334,7 +343,10 @@ mod tests {
         assert_eq!(config.console.lifetime.seconds(), 43_200);
         assert_eq!(config.console_dir, None);
         assert_eq!(config.issuers, Issuers::Https);
-        assert_eq!(config.egress_url, "http://egress:8080");
+        assert_eq!(config.egress_url, "https://egress:8080");
+        assert!(config.tls.internal.certificate.ends_with("conductor.pem"));
+        assert!(config.tls.internal.key.ends_with("conductor.key"));
+        assert!(config.tls.authority.ends_with("ca.pem"));
         assert_eq!(config.model_calls.seconds(), 600);
         assert_eq!(config.signing.lifetime.seconds(), 900);
         assert_eq!(config.approvals.seconds(), 86_400);
@@ -390,10 +402,10 @@ mod tests {
         }
         let key = key_file();
         let unset = with(&[
-            (DATABASE_URL, "postgres://db/x"),
-            (VAULT_URL, "http://vault:8080"),
+            (DATABASE_URL, DATABASE),
+            (VAULT_URL, "https://vault:8080"),
             (VAULT_KEY_FILE, key.as_str()),
-            (EGRESS_URL, "http://egress:8080"),
+            (EGRESS_URL, "https://egress:8080"),
             (PUBLIC_URL, "https://xor.acme.example"),
         ]);
         assert_eq!(
@@ -421,18 +433,30 @@ mod tests {
         }
     }
 
+    /// What `::config` says another unit's address must be.
+    fn internal(name: &str) -> SettingError {
+        invalid(name, "an https URL, or an http one on the loopback")
+    }
+
     #[test]
-    fn egress_is_reached_at_an_http_url() {
-        for url in ["egress:8080", "ftp://egress", "http://"] {
+    fn egress_is_reached_over_https_unless_on_the_loopback() {
+        for url in [
+            "egress:8080",
+            "ftp://egress",
+            "http://",
+            "http://egress:8080",
+        ] {
             assert_eq!(
                 ServeConfig::read(&complete(&[(EGRESS_URL, url)])).unwrap_err(),
-                invalid(EGRESS_URL, BASE_URL),
+                internal(EGRESS_URL),
                 "{url}"
             );
         }
+        let local = ServeConfig::read(&complete(&[(EGRESS_URL, "http://127.0.0.1:41234")]));
+        assert_eq!(local.unwrap().egress_url, "http://127.0.0.1:41234");
         let without = with(&[
-            (DATABASE_URL, "postgres://db/x"),
-            (VAULT_URL, "http://vault:8080"),
+            (DATABASE_URL, DATABASE),
+            (VAULT_URL, "https://vault:8080"),
             (VAULT_KEY_FILE, key_file().as_str()),
         ]);
         assert_eq!(
@@ -515,23 +539,34 @@ mod tests {
     }
 
     #[test]
-    fn vault_is_reached_at_an_http_url_with_a_key_from_a_file() {
-        for url in ["vault:8080", "ftp://vault", "http://"] {
+    fn vault_is_reached_over_https_with_a_key_from_a_file() {
+        for url in ["vault:8080", "ftp://vault", "http://", "http://vault:8080"] {
             assert_eq!(
                 ServeConfig::read(&complete(&[(VAULT_URL, url)])).unwrap_err(),
-                invalid(VAULT_URL, BASE_URL),
+                internal(VAULT_URL),
                 "{url}"
             );
         }
         assert!(ServeConfig::read(&complete(&[(VAULT_KEY_FILE, "/nowhere/vault-key")])).is_err());
-        let without_key = with(&[
-            (DATABASE_URL, "postgres://db/x"),
-            (VAULT_URL, "http://vault:8080"),
-        ]);
+        let without_key = with(&[(DATABASE_URL, DATABASE), (VAULT_URL, "https://vault:8080")]);
         assert_eq!(
             ServeConfig::read(&without_key).unwrap_err(),
             SettingError::Missing(VAULT_KEY_FILE.to_owned())
         );
+    }
+
+    #[test]
+    fn the_internal_listener_serves_tls_from_its_files_trusting_the_authority_file() {
+        let folder = std::env::temp_dir().display().to_string();
+        for name in [TLS_CERT_FILE, TLS_KEY_FILE, CA_FILE] {
+            for path in ["/nowhere/file", "", folder.as_str()] {
+                assert_eq!(
+                    ServeConfig::read(&complete(&[(name, path)])).unwrap_err(),
+                    invalid(name, "the path of a file that exists"),
+                    "{name} {path}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -544,6 +579,20 @@ mod tests {
             ServeConfig::read(&with(&[(DATABASE_URL, "mysql://db")])).unwrap_err(),
             invalid(DATABASE_URL, "a PostgreSQL URL")
         );
+        for unverified in ["postgres://xor@db/x", "postgres://xor@db/x?sslmode=require"] {
+            assert!(
+                ServeConfig::read(&complete(&[(DATABASE_URL, unverified)])).is_err(),
+                "{unverified}"
+            );
+            let migration = with(&[(MIGRATION_DATABASE_URL, unverified)]);
+            assert!(migration_database_url(&migration).is_err(), "{unverified}");
+            let application = with(&[(DATABASE_URL, unverified)]);
+            assert!(
+                application_database_url(&application).is_err(),
+                "{unverified}"
+            );
+        }
+
         assert_eq!(
             ServeConfig::read(&complete(&[(PLATFORM_ADDRESS, "everywhere")])).unwrap_err(),
             invalid(PLATFORM_ADDRESS, "an address and port")

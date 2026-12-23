@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use link::{ClientError, Link, Outgoing};
+use link::{Link, Outgoing};
 use protocol::{ProjectKey, Purpose, Sealed};
 
 use crate::ids::ProjectId;
@@ -52,16 +52,12 @@ pub struct VaultApi {
 }
 
 impl VaultApi {
-    /// `vault` at `base`, asked with conductor's service `key`.
-    ///
-    /// # Errors
-    ///
-    /// When `base` is not an http or https URL.
-    pub fn new(base: &str, key: &str) -> Result<Self, ClientError> {
-        Link::new(base).map(|client| Self {
+    /// `vault` through `client`, asked with conductor's service `key`.
+    pub fn new(client: Link, key: &str) -> Self {
+        Self {
             client,
             key: key.to_owned(),
-        })
+        }
     }
 
     async fn send(

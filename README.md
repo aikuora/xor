@@ -43,8 +43,16 @@ holds; a model provider's key to enter in `console`, which the test model provid
 it accepts any; and the notes web app's address and its client id at Dex, to add in `console`. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
 kept in `target/local/<Compose project>/`, never committed; the platform's, Dex's and the notes web
 app's host ports are kept there too, since Dex's configuration names them, and every other host port
-is left to Docker. The images' cargo target cache is named after the worktree, so a worktree's build
-never reuses what another compiled. The notes web app starts once
+is left to Docker. So are the installation's authority, each server's certificate and key, made for
+its name alone, and `conductor`'s request keys, which `tools/keys` makes in `keys/` there; the units
+reach each other, PostgreSQL and OpenBao only over TLS 1.3, each trusting only that authority, and
+each is only on the Compose networks of the peers it reaches, which are internal: only `egress`
+is on the network of the test external systems and the internet. Docker publishes no port from an
+internal network, so the platform listener's and PostgreSQL's ports each have a network of their
+own, which the notes app alone shares with conductor. PostgreSQL takes a network connection only over TLS, so a client
+on this machine reaches its published port with `sslmode=require` at least; `docker exec` with
+`psql` reaches it through its local socket. The images' cargo target
+cache is named after the worktree, so a worktree's build never reuses what another compiled. The notes web app starts once
 `sh deploy/local/run.sh app-secret <project id>` gives it the secret `console` showed when its client
 id was added ([how](examples/notes/README.md#on-this-repositorys-local-run)).
 `moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
@@ -110,7 +118,7 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call, a code exchange or a model call needs |
 | [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system, built only from the facts its request names, and an agent's model call to its provider, each once `conductor` recorded it, and has `conductor` keep each one's outcome, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
 | [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, each run from the one its version's build kept, a project's runs at once, each in its own instance and its only way out its calls, an attempt ending where a call waits for its approval; builds each version's component and keeps it compiled |
-| [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
+| [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else, to another unit over TLS 1.3 trusting only the installation's authority; and the TLS 1.3 listener the server units serve with |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
 | [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, deploys them, and lists a project's agent sessions and each one's trace, without content |
@@ -119,9 +127,10 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 | [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key and each declared model provider's key, sealed in the browser, revokes an action or a key, and adds or removes an app, its secret shown once |
 
 `tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
-shared checks, with jsonschema, and [`tools/model`](tools/model/README.md) is the test model
+shared checks, with jsonschema, [`tools/model`](tools/model/README.md) is the test model
 provider the tests script and the local run answers every model call with, never deployed
-elsewhere.
+elsewhere, and [`tools/keys`](tools/keys/README.md) makes an installation's authority, a
+certificate for each server's name and `conductor`'s request keys, once per local run.
 
 ## Documentation
 

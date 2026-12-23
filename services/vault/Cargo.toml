@@ -13,8 +13,8 @@ base64.workspace = true
 config.workspace = true
 hpke.workspace = true
 # The named adapter of the key service: OpenBao is reached only at the base URL the operator
-# configures.
-link.workspace = true
+# configures, over TLS trusting only the installation's authority; and vault's own TLS listener.
+link = { workspace = true, features = ["tls", "serve"] }
 protocol.workspace = true
 schemars.workspace = true
 serde.workspace = true

@@ -2,6 +2,7 @@
 //! with an error before listening when any is missing or invalid.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
 
@@ -64,16 +65,78 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         Ok(secret.to_owned())
     }
 
-    /// The PostgreSQL connection URL in `name`.
+    /// The path in `name` of a file that exists, such as a certificate, which the unit reads
+    /// once at start.
     ///
     /// # Errors
     ///
-    /// When it is not set, or its scheme is not `postgres` or `postgresql`.
+    /// When it is not set, or names no file.
+    pub fn file(&self, name: &str) -> Result<PathBuf, SettingError> {
+        let path = PathBuf::from(self.required(name)?);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(invalid(name, "the path of a file that exists"))
+        }
+    }
+
+    /// Where a server's certificate chain and its private key are, in `certificate` and `key`.
+    ///
+    /// # Errors
+    ///
+    /// When either is not set, or names no file.
+    pub fn server_files(&self, certificate: &str, key: &str) -> Result<ServerFiles, SettingError> {
+        Ok(ServerFiles {
+            certificate: self.file(certificate)?,
+            key: self.file(key)?,
+        })
+    }
+
+    /// The base URL in `name` of another of the platform's units: https, which its client
+    /// reaches over TLS trusting only the installation's authority, or http only on the loopback,
+    /// where tests serve in-process fakes.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, has no host, or is not https and not on the loopback.
+    pub fn internal_url(&self, name: &str) -> Result<String, SettingError> {
+        let text = self.required(name)?;
+        let refused = || invalid(name, INTERNAL_URL);
+        let url = link::Url::parse(&text).map_err(|_| refused())?;
+        let reached = match url.scheme() {
+            "https" => true,
+            "http" => link::on_loopback(&url),
+            _ => false,
+        };
+        (reached && url.has_host())
+            .then_some(text)
+            .ok_or_else(refused)
+    }
+
+    /// The PostgreSQL connection URL in `name`, which verifies the server's certificate for its
+    /// name against the authority it names, unless it is on the loopback.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, its scheme is not `postgres` or `postgresql`, or it names another host
+    /// than the loopback without `sslmode=verify-full` and an `sslrootcert`.
     pub fn postgres_url(&self, name: &str) -> Result<String, SettingError> {
-        let url = self.required(name)?;
-        match url.split_once("://") {
-            Some(("postgres" | "postgresql", _)) => Ok(url),
-            _ => Err(invalid(name, "a PostgreSQL URL")),
+        let text = self.required(name)?;
+        let url = link::Url::parse(&text).map_err(|_| invalid(name, POSTGRES_URL))?;
+        if !matches!(url.scheme(), "postgres" | "postgresql") {
+            return Err(invalid(name, POSTGRES_URL));
+        }
+        let setting = |key: &str| {
+            url.query_pairs()
+                .find(|(named, _)| named == key)
+                .map(|(_, value)| value.into_owned())
+        };
+        let verified = setting("sslmode").as_deref() == Some("verify-full")
+            && setting("sslrootcert").is_some_and(|path| !path.is_empty());
+        if verified || link::on_loopback(&url) {
+            Ok(text)
+        } else {
+            Err(invalid(name, POSTGRES_TLS))
         }
     }
 
@@ -127,6 +190,20 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         count.checked_mul(*per).map(Some).ok_or_else(refused)
     }
 }
+
+/// Where a server's certificate chain and its private key are, both in PEM, which it serves TLS
+/// with; it reads them once at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFiles {
+    pub certificate: PathBuf,
+    pub key: PathBuf,
+}
+
+/// What another unit's base URL must be.
+const INTERNAL_URL: &str = "an https URL, or an http one on the loopback";
+const POSTGRES_URL: &str = "a PostgreSQL URL";
+/// What a database's address must be off the loopback, as PostgreSQL's own clients name it.
+const POSTGRES_TLS: &str = "a PostgreSQL URL with sslmode=verify-full and the authority as sslrootcert, unless on the loopback";
 
 /// The seconds in each unit a duration may be written in.
 const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
@@ -212,16 +289,100 @@ mod tests {
     #[test]
     fn a_postgres_url_names_its_scheme() {
         let read = settings(&[
-            ("SHORT", "postgres://db/x"),
-            ("LONG", "postgresql://db/x"),
-            ("OTHER", "mysql://db/x"),
+            ("SHORT", "postgres://127.0.0.1/x"),
+            ("LONG", "postgresql://localhost/x"),
+            ("OTHER", "mysql://127.0.0.1/x"),
             ("BARE", "postgres"),
         ]);
-        assert_eq!(read.postgres_url("SHORT").unwrap(), "postgres://db/x");
-        assert_eq!(read.postgres_url("LONG").unwrap(), "postgresql://db/x");
-        for name in ["OTHER", "BARE", "UNSET"] {
-            assert!(read.postgres_url(name).is_err(), "{name}");
+        assert_eq!(
+            read.postgres_url("SHORT").unwrap(),
+            "postgres://127.0.0.1/x"
+        );
+        assert_eq!(
+            read.postgres_url("LONG").unwrap(),
+            "postgresql://localhost/x"
+        );
+        for name in ["OTHER", "BARE"] {
+            assert_eq!(read.postgres_url(name), Err(invalid(name, POSTGRES_URL)));
         }
+        assert!(read.postgres_url("UNSET").is_err());
+    }
+
+    #[test]
+    fn a_database_off_the_loopback_is_reached_only_verifying_its_certificate() {
+        let verified = "postgres://xor@postgres:5432/x?sslmode=verify-full&sslrootcert=/run/ca.pem";
+        assert_eq!(
+            settings(&[("URL", verified)]).postgres_url("URL").unwrap(),
+            verified
+        );
+        for refused in [
+            "postgres://xor@postgres:5432/x",
+            "postgres://xor@postgres:5432/x?sslmode=require&sslrootcert=/run/ca.pem",
+            "postgres://xor@postgres:5432/x?sslmode=verify-ca&sslrootcert=/run/ca.pem",
+            "postgres://xor@postgres:5432/x?sslmode=verify-full",
+            "postgres://xor@postgres:5432/x?sslmode=verify-full&sslrootcert=",
+            "postgres://xor@10.0.0.7:5432/x?sslmode=disable",
+        ] {
+            assert_eq!(
+                settings(&[("URL", refused)]).postgres_url("URL"),
+                Err(invalid("URL", POSTGRES_TLS)),
+                "{refused}"
+            );
+        }
+        let local = "postgres://xor@127.0.0.1:5432/x?sslmode=disable";
+        assert_eq!(
+            settings(&[("URL", local)]).postgres_url("URL").unwrap(),
+            local
+        );
+    }
+
+    #[test]
+    fn another_units_address_is_https_or_http_only_on_the_loopback() {
+        for taken in [
+            "https://vault:8080",
+            "https://conductor:8081/internal",
+            "http://127.0.0.1:41234",
+            "http://localhost:41234",
+            "http://[::1]:41234",
+        ] {
+            let read = settings(&[("URL", taken)]).internal_url("URL");
+            assert_eq!(read.as_deref(), Ok(taken), "{taken}");
+        }
+        for refused in [
+            "http://vault:8080",
+            "http://10.0.0.7:8080",
+            "ftp://vault",
+            "vault:8080",
+            "https://",
+        ] {
+            assert_eq!(
+                settings(&[("URL", refused)]).internal_url("URL"),
+                Err(invalid("URL", INTERNAL_URL)),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_setting_names_a_file_that_exists() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let pairs = [
+            ("FILE", file),
+            ("FOLDER", env!("CARGO_MANIFEST_DIR")),
+            ("NONE", "/no/such/file"),
+        ];
+        let read = settings(&pairs);
+        assert_eq!(read.file("FILE").unwrap(), PathBuf::from(file));
+        for name in ["FOLDER", "NONE"] {
+            assert_eq!(
+                read.file(name),
+                Err(invalid(name, "the path of a file that exists"))
+            );
+        }
+        assert_eq!(
+            read.file("UNSET"),
+            Err(SettingError::Missing("UNSET".to_owned()))
+        );
     }
 
     #[test]

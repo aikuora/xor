@@ -17,15 +17,9 @@ pub struct ConductorRecords {
 }
 
 impl ConductorRecords {
-    /// `conductor`'s internal listener at `base`.
-    ///
-    /// # Errors
-    ///
-    /// When `base` is not an http or https URL.
-    pub fn new(base: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
-        })
+    /// `conductor`'s internal listener through `client`.
+    pub fn new(client: Link) -> Self {
+        Self { client }
     }
 
     /// The entry `conductor` recorded at `path` for `body`.

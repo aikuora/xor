@@ -20,6 +20,8 @@ mod project;
 mod runs;
 mod supervisor;
 
+use link::{Authority, Link};
+
 use crate::config::Config;
 use crate::keys::Key;
 use crate::project::{Builds, IDLE_LIMIT, Runs};
@@ -56,6 +58,23 @@ impl Builds for ProjectBuilds {
     }
 }
 
+/// The clients of `conductor` and `egress` a process reaches them with, each built once and shared
+/// by everything the process runs, trusting only the installation's authority.
+struct Units {
+    conductor: Link,
+    egress: Link,
+}
+
+impl Units {
+    fn new(config: &Config) -> anyhow::Result<Self> {
+        let authority = Authority::read(&config.authority)?;
+        Ok(Self {
+            conductor: Link::internal(&config.conductor_url, &authority)?,
+            egress: Link::internal(&config.egress_url, &authority)?,
+        })
+    }
+}
+
 /// The main process: one round per poll, each starting a process for every project with work and
 /// none running. Its key is drawn anew at each start, and it empties the kept components' folder
 /// before it starts any project process, or refuses to start.
@@ -67,7 +86,7 @@ async fn supervise(config: &Config) -> anyhow::Result<()> {
         )
     })?;
     let mut ports = supervisor::Ports {
-        index: ConductorIndex::new(&config.conductor_url)?,
+        index: ConductorIndex::new(Units::new(config)?.conductor),
         workers: Processes::new(std::env::current_exe()?, Key::drawn()?),
     };
     loop {
@@ -78,24 +97,29 @@ async fn supervise(config: &Config) -> anyhow::Result<()> {
 }
 
 /// The runs of `project`, which is a checked id, its compiled components kept under `key`.
-fn project_runs(config: &Config, project: &str, key: Key) -> anyhow::Result<ProjectRuns> {
+fn project_runs(
+    config: &Config,
+    project: &str,
+    key: Key,
+    units: &Units,
+) -> anyhow::Result<ProjectRuns> {
     let kept = Kept::new(config.compiled.join(project), key);
-    let components = ConductorComponents::new(&config.conductor_url, project)?;
+    let components = ConductorComponents::new(units.conductor.clone(), project);
     let ports = runs::Ports {
-        work: ConductorWork::new(&config.conductor_url, project)?,
+        work: ConductorWork::new(units.conductor.clone(), project),
         runtime: ComponentRuntime::new(components, kept, RUN_LIMITS)?,
         exits: Exits {
-            calls: ConductorCalls::new(&config.conductor_url, project)?,
-            egress: EgressGate::new(&config.egress_url)?,
+            calls: ConductorCalls::new(units.conductor.clone(), project),
+            egress: EgressGate::new(units.egress.clone()),
         },
     };
     Ok(Running::new(ports, config.parallelism))
 }
 
-/// The builds of `project`, which is a checked id.
-fn project_builds(config: Config, project: &str) -> anyhow::Result<ProjectBuilds> {
+/// The builds of `project`, which is a checked id, asked of `conductor` through `client`.
+fn project_builds(config: Config, project: &str, client: Link) -> anyhow::Result<ProjectBuilds> {
     Ok(builds::Ports {
-        builds: ConductorBuilds::new(&config.conductor_url, project)?,
+        builds: ConductorBuilds::new(client, project),
         compiler: NodeCompiler {
             node: config.node,
             script: config.compiler,
@@ -117,8 +141,9 @@ async fn work(config: Config, project: &str) -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("no project key on the standard input: {error}"))?;
     let project = project.to_ascii_lowercase();
     let poll = config.poll;
-    let runs = project_runs(&config, &project, key)?;
-    let builds = project_builds(config, &project)?;
+    let units = Units::new(&config)?;
+    let runs = project_runs(&config, &project, key, &units)?;
+    let builds = project_builds(config, &project, units.conductor)?;
     project::serve(runs, &builds, poll, IDLE_LIMIT).await;
     Ok(())
 }

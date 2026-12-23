@@ -1,8 +1,10 @@
 # The platform's units, built from the one Cargo workspace: `docker build --target <unit> .`.
 # Compose builds every unit from here; the build stage is shared, and its caches persist between
-# builds so a change recompiles only what it touches. egress is built on its own, since cargo unifies
-# the features of the packages one build names: built together, its TLS would reach every unit.
-# The local run's test model provider, `model`, has a stage of its own that no unit's image builds.
+# builds so a change recompiles only what it touches. Every unit is built in one cargo build, each
+# with `link`'s TLS: the units reach each other, PostgreSQL and OpenBao over TLS, trusting only the
+# installation's authority.
+# The local run's test model provider, `model`, and the tool that makes an installation's keys,
+# `keys`, have stages of their own that no unit's image builds.
 # Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
 # argument XOR_CARGO_TARGET, which Compose sets per worktree: a build never reuses artifacts another
 # worktree compiled from other sources. The registry cache, which holds only downloaded crates, stays
@@ -16,8 +18,7 @@ FROM source AS build
 ARG XOR_CARGO_TARGET=xor-cargo-target
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
-    cargo build --release --locked -p conductor -p vault -p sandbox \
-    && cargo build --release --locked -p egress \
+    cargo build --release --locked -p conductor -p egress -p sandbox -p vault \
     && mkdir -p /out \
     && cp target/release/conductor target/release/vault target/release/egress \
       target/release/sandbox /out/
@@ -63,6 +64,21 @@ FROM runtime AS model
 COPY --from=model-build /out/model /usr/local/bin/model
 EXPOSE 8080 8081
 ENTRYPOINT ["model"]
+
+# The tool that makes an installation's authority, its servers' certificates and conductor's
+# request keys, for the local run only: built in a cargo build of its own, and copied into no
+# unit's image. It writes into the folder mounted at `/keys`, as the user who runs it.
+FROM source AS keys-build
+ARG XOR_CARGO_TARGET=xor-cargo-target
+RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
+    cargo build --release --locked -p keys \
+    && mkdir -p /out \
+    && cp target/release/keys /out/
+
+FROM debian:trixie-slim AS keys
+COPY --from=keys-build /out/keys /usr/local/bin/keys
+ENTRYPOINT ["keys", "/keys"]
 
 # sandbox's builds compile a bundle with ComponentizeJS on Node: its dependencies come from the
 # lockfile, and only the compiler's own reach the image.

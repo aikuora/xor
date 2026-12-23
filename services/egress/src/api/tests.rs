@@ -111,11 +111,16 @@ async fn fake() -> (String, Outcomes) {
     (base, outcomes)
 }
 
+/// A client of the in-process fake at `base`, on the loopback.
+pub fn local(base: &str) -> link::Link {
+    link::Link::new(base).unwrap()
+}
+
 fn ports(conductor: &str, others: &str) -> EgressPorts {
     let connectors = BTreeMap::from([("notes".to_owned(), others.to_owned())]);
     Ports {
-        recorder: ConductorRecorder::new(conductor).unwrap(),
-        credentials: VaultCredentials::new(others, VAULT_KEY).unwrap(),
+        recorder: ConductorRecorder::new(local(conductor)),
+        credentials: VaultCredentials::new(local(others), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
     }
 }

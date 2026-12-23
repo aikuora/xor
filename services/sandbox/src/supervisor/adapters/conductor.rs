@@ -1,6 +1,6 @@
 //! `conductor`'s answer on which projects have work.
 
-use link::{ClientError, Link, Outgoing};
+use link::{Link, Outgoing};
 
 use super::super::ports::{PortError, WorkIndex};
 
@@ -11,10 +11,9 @@ pub struct ConductorIndex {
 }
 
 impl ConductorIndex {
-    pub fn new(base: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
-        })
+    /// `conductor` through `client`.
+    pub fn new(client: Link) -> Self {
+        Self { client }
     }
 }
 

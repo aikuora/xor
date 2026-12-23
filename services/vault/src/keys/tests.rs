@@ -91,7 +91,7 @@ async fn openbao() -> (ContainerAsync<GenericImage>, String) {
 #[tokio::test]
 async fn the_master_key_wraps_and_unwraps_a_private_key_in_openbao() {
     let (_container, base) = openbao().await;
-    let master = OpenBaoTransit::new(&base, ROOT_TOKEN).unwrap();
+    let master = OpenBaoTransit::new(link::Link::new(&base).unwrap(), ROOT_TOKEN);
     let private = PrivateKey::new(vec![7; 32]);
     let wrapped = master.wrap(&private).await.unwrap();
     assert!(wrapped.0.starts_with("vault:v1:"), "{}", wrapped.0);
@@ -103,7 +103,7 @@ async fn the_master_key_wraps_and_unwraps_a_private_key_in_openbao() {
         master.unwrap(&wrapped).await.unwrap().reveal(),
         private.reveal()
     );
-    let stranger = OpenBaoTransit::new(&base, "not-a-token").unwrap();
+    let stranger = OpenBaoTransit::new(link::Link::new(&base).unwrap(), "not-a-token");
     assert!(stranger.unwrap(&wrapped).await.is_err());
     assert!(stranger.wrap(&private).await.is_err());
 }

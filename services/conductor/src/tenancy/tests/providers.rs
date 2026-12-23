@@ -151,7 +151,7 @@ async fn operator() -> Operator {
         .unwrap()
         .unwrap();
     let (vault, base) = fake_vault().await;
-    let client = VaultApi::new(&base, CONDUCTOR_KEY).unwrap();
+    let client = VaultApi::new(crate::platform::testing::local(&base), CONDUCTOR_KEY);
     let platform = crate::platform::testing::with(&database.app, Some(client), None);
     let api = Served::start(platform_api(platform)).await.unwrap();
     let new = json!({"name": "acme-notes", "oidc": [

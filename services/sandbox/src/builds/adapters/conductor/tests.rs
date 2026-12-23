@@ -61,7 +61,10 @@ async fn builds(component: StatusCode) -> (ConductorBuilds, Arc<Mutex<Vec<Receiv
     let address = listener.local_addr().unwrap();
     let app = Router::new().fallback(received).with_state(fake);
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let builds = ConductorBuilds::new(&format!("http://{address}"), PROJECT).unwrap();
+    let builds = ConductorBuilds::new(
+        link::Link::new(&format!("http://{address}")).unwrap(),
+        PROJECT,
+    );
     (builds, seen)
 }
 

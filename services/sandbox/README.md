@@ -26,7 +26,10 @@ A project process asks `conductor` for its project's runs while it can admit one
 next build when none is under way. It runs each run as a task of its own and reports its result as
 soon as it ends; each round waits the same interval at most, or less if a run ends and frees room
 or the build ends. It counts as busy while any run is in flight, exits once it has taken no run,
-built nothing, and had no run in flight and no build under way for 30 seconds, and sends a run's call to `egress` (`XOR_SANDBOX_EGRESS_URL`). Two settings bound its runs,
+built nothing, and had no run in flight and no build under way for 30 seconds, and sends a run's call to `egress` (`XOR_SANDBOX_EGRESS_URL`). `conductor` and `egress`
+are `https` URLs (`http` only on the loopback, where the tests' fakes listen), reached over TLS 1.3
+trusting only the installation's authority, in the file `XOR_SANDBOX_CA_FILE`; each process builds
+one client of each at start, shared by its runs and its build. Two settings bound its runs,
 with no other cap in the code:
 
 | Setting | Default | What it bounds |

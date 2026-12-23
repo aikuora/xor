@@ -15,9 +15,14 @@ struck from every line.
 
 ## How it works
 
-`egress` listens on `XOR_EGRESS_ADDRESS` (`0.0.0.0:8080` by default). It reaches `conductor`'s
-internal listener at `XOR_EGRESS_CONDUCTOR_URL`, `vault` at `XOR_EGRESS_VAULT_URL` with the service
-key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential, each
+`egress` listens on `XOR_EGRESS_ADDRESS` (`0.0.0.0:8080` by default), over TLS 1.3 with `link`'s
+listener, with the certificate and key in the files `XOR_EGRESS_TLS_CERT_FILE` and
+`XOR_EGRESS_TLS_KEY_FILE`, read once at start. It reaches `conductor`'s
+internal listener at `XOR_EGRESS_CONDUCTOR_URL` and `vault` at `XOR_EGRESS_VAULT_URL`, with the
+service key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential: both `https` URLs
+(`http` only on the loopback, where the tests' fakes listen), each reached with one client of
+`link`'s, built at start, that trusts only the installation's authority in the file
+`XOR_EGRESS_CA_FILE`, never the system's roots. It reaches each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
@@ -38,8 +43,8 @@ duration such as `90s` or `10m`, positive and at most `600s`, the default, and t
 to start when any setting is missing or invalid. Every connection goes
 through the `link` crate, which reaches only its configured base URL, follows no redirect, uses
 no proxy, and reads at most 64 KiB of an external system's or an OIDC provider's answer. `egress`
-turns on `link`'s `tls` feature, so it reaches model providers over HTTPS, verified against the
-system's certificate authorities, which its image carries.
+reaches connectors' external systems, OIDC providers and model providers over HTTPS, verified
+against the system's certificate authorities, which its image alone carries.
 
 ```mermaid
 flowchart LR

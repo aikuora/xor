@@ -129,12 +129,17 @@ pub mod testing {
         }
     }
 
+    /// A client of the in-process fake at `base`, on the loopback.
+    pub fn local(base: &str) -> link::Link {
+        link::Link::new(base).unwrap()
+    }
+
     /// conductor with `vault` and `egress` at the given bases, or nowhere.
     pub fn with(pool: &PgPool, vault: Option<VaultApi>, egress: Option<&str>) -> Platform {
         let units = Units {
-            vault: vault.unwrap_or_else(|| VaultApi::new(NOWHERE, "unused-key").unwrap()),
-            egress: EgressApi::new(egress.unwrap_or(NOWHERE)).unwrap(),
-            models: EgressModels::new(egress.unwrap_or(NOWHERE), ModelCallTime::default()).unwrap(),
+            vault: vault.unwrap_or_else(|| VaultApi::new(local(NOWHERE), "unused-key")),
+            egress: EgressApi::new(local(egress.unwrap_or(NOWHERE))),
+            models: EgressModels::new(local(egress.unwrap_or(NOWHERE)), ModelCallTime::default()),
         };
         let configured = Configured {
             console: console(Lifetime::default()),

@@ -1,7 +1,7 @@
 //! `conductor`'s record, reached through its internal listener: each call before it leaves, and
 //! how it ended once it did.
 
-use link::{ClientError, Link};
+use link::Link;
 
 use super::super::domain::{Call, Outcome};
 use super::super::ports::{PortError, Recorder};
@@ -16,10 +16,9 @@ pub struct ConductorRecorder {
 }
 
 impl ConductorRecorder {
-    pub fn new(base: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
-        })
+    /// `conductor`'s internal listener through `client`.
+    pub fn new(client: Link) -> Self {
+        Self { client }
     }
 }
 

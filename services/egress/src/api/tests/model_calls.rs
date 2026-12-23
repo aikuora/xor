@@ -17,6 +17,7 @@ use schema::{Operation, Served};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use super::local;
 use super::outbound::{NOWHERE, PROJECT};
 use crate::models::{
     self, ANSWER_LIMITS, Addresses, CallModel, ConductorRecords, ModelPorts, RigProviders,
@@ -129,8 +130,8 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
         .map(|(kind, base)| ((*kind).to_owned(), (*base).to_owned()))
         .collect();
     CallModel::new(models::Ports {
-        records: ConductorRecords::new(platform).unwrap(),
-        keys: VaultKeys::new(platform, VAULT_KEY).unwrap(),
+        records: ConductorRecords::new(local(platform)),
+        keys: VaultKeys::new(local(platform), VAULT_KEY),
         providers: RigProviders::new(&Addresses::replaced(&bases).unwrap(), limits).unwrap(),
     })
 }
@@ -138,8 +139,8 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
 /// Model calls that reach nothing, for the tests of the other outbound routes.
 pub fn unreached() -> ModelPorts {
     CallModel::new(models::Ports {
-        records: ConductorRecords::new(NOWHERE).unwrap(),
-        keys: VaultKeys::new(NOWHERE, VAULT_KEY).unwrap(),
+        records: ConductorRecords::new(local(NOWHERE)),
+        keys: VaultKeys::new(local(NOWHERE), VAULT_KEY),
         providers: RigProviders::new(&Addresses::official(), ANSWER_LIMITS).unwrap(),
     })
 }
@@ -149,7 +150,7 @@ pub async fn egress(models: ModelPorts) -> Served {
     let providers = oidc::providers(&BTreeMap::new()).unwrap();
     let ports = oidc::Ports {
         sites: ProviderLinks::new(&providers).unwrap(),
-        secrets: VaultSecrets::new(NOWHERE, VAULT_KEY).unwrap(),
+        secrets: VaultSecrets::new(local(NOWHERE), VAULT_KEY),
         clock: Box::new(SystemClock::new()) as Box<dyn Clock>,
     };
     Served::start(outbound_api(Oidc::new(&providers, ports), models))

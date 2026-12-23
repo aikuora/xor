@@ -315,8 +315,10 @@ async fn conductor_never_asks_vault_for_a_credential_in_postgres() {
 #[tokio::test]
 async fn an_entry_asked_while_vault_cannot_be_reached_keeps_no_act_in_postgres() {
     let platform = crate::identity::tests::platformed_with(|mut platform| {
-        platform.vault =
-            crate::vault::VaultApi::new("http://127.0.0.1:1", "conductor-key").unwrap();
+        platform.vault = crate::vault::VaultApi::new(
+            crate::platform::testing::local("http://127.0.0.1:1"),
+            "conductor-key",
+        );
         platform
     })
     .await;

@@ -2,7 +2,8 @@
 
 The HTTP client a unit uses to call another `Xor` unit, `egress` a connector's external system, an
 OIDC provider or a model provider, and `cli` a platform or GitHub: each client reaches one base URL, which the
-operator configures for a unit, and nothing else. It serves flow 1, the governed write, flow 2,
+operator configures for a unit, and nothing else; and the one TLS listener every server unit
+serves its API with. It serves flow 1, the governed write, flow 2,
 deploying a project, and flow 3, where `egress` reaches a project's OIDC providers.
 
 ## How it works
@@ -12,16 +13,35 @@ flowchart LR
   unit["a unit: sandbox or egress"]
   link["link: one base URL, nothing else"]
   base["the configured base URL"]
+  server["a server unit: conductor, egress or vault"]
+  listener["TlsListener: TLS 1.3, each handshake in its own task"]
   unit -- "a path and a body" --> link
-  link -- "HTTP with JSON, or a form" --> base
+  link -- "HTTP with JSON, or a form; to a unit over TLS 1.3, trusting only the authority" --> base
+  listener -- "finished connections only" --> server
 ```
 
 **link** owns nothing. `Link::new` takes the base URL and refuses anything but `http` or `https`.
-It speaks plain HTTP unless built with its `tls` feature, which `cli` and `egress` turn on: then it speaks
+It speaks plain HTTP unless built with its `tls` feature, which `cli` and every unit turn on: then it speaks
 HTTPS with rustls on the aws-lc-rs provider, with post-quantum key exchange, trusting the operating
-system's certificate store, set on each client so nothing is installed for the whole process. A
-build of the whole workspace, as the tests are, unifies features, so the units' tests build with
-`tls` while the images of the units other than `egress` do not.
+system's certificate store, set on each client so nothing is installed for the whole process;
+`cli` and `egress` reach the systems outside the platform so. A unit reaches another with
+`Link::internal` instead, built with `tls`: it takes the base URL and the installation's
+`Authority`, read once at start from its PEM file (`Authority::read`), and trusts only that
+authority, never the system's roots, so a certificate a public authority issued for a unit's name
+does not stand in for the unit; it speaks TLS 1.3 alone and checks that the certificate names the
+base URL's host. It refuses an `http` base (`NotInternal`) anywhere but on the loopback
+(`localhost`, `127.0.0.0/8`, `::1`, as `on_loopback` says), where only the tests' in-process
+fakes listen. A unit builds each such client once at start and clones it into every adapter
+that reaches that unit, so all of them share one pool of connections and their TLS sessions.
+With its `serve` feature, which `conductor`, `egress` and `vault` turn on, `link` gives the
+listener they serve with: `Identity::read` reads a server's certificate chain and its PKCS#8 key
+from their PEM files once at start, refusing a file without one or a key that is not the
+certificate's (`ServeError`), and `TlsListener` wraps a TCP listener as axum's `Listener`. It
+speaks TLS 1.3 alone, so a client in plain HTTP or TLS 1.2 gets no answer, and runs each
+connection's handshake in a task of its own, dropped once `HANDSHAKE_LIMIT` (10 seconds) passes,
+so a client that stalls its handshake holds up no other connection: axum gets only the
+connections whose handshake finished. `deny.toml` lets no crate but `link` use tokio-rustls
+directly, apart from the HTTP crates that wrap it.
 `Link::url` refuses any path that leads outside the base: another host or scheme, `//`, a `..`
 in any spelling that climbs out of the base's path, or a path outside it. Under a base with no
 path, such as `http://notes:8080`, every path of that host is below it, so `link` does not limit
@@ -43,8 +63,9 @@ caller's, so its tests give short ones. `path_of` gives the path and query of an
 base, the one way to turn a full address a library builds back into a path `link` sends. `HeaderMap`
 is re-exported so a caller builds headers as `link` sends them.
 Interface: `Link`, `Outgoing`, `Basic`, `Answer`, `ClientError`, `Url`, `HeaderMap`,
-`StreamRequest`, `StreamLimits`, `Streamed`. `deny.toml` names the few crates
-that may wrap an HTTP client, `link` among them.
+`StreamRequest`, `StreamLimits`, `Streamed`, `on_loopback`; with `tls`, `Authority` and
+`Link::internal`; with `serve`, `Identity`, `TlsListener`, `ServeError` and `HANDSHAKE_LIMIT`.
+`deny.toml` names the few crates that may wrap an HTTP client, `link` among them.
 
 ## Contracts
 

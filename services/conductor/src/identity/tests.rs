@@ -43,7 +43,7 @@ use tower::ServiceExt;
 
 use crate::database::testing::{Database, database};
 use crate::platform::Platform;
-use crate::platform::testing::{ORIGIN, with};
+use crate::platform::testing::{ORIGIN, local, with};
 use crate::tenancy::{PgTenancy, install};
 use crate::vault::VaultApi;
 use crate::{internal_api, platform_api};
@@ -340,7 +340,7 @@ pub async fn platformed_with(change: impl FnOnce(Platform) -> Platform) -> Platf
     egress.0.lock().unwrap().keys.push(key.public.clone());
     let base = fake_egress(egress.clone()).await;
     let vault = Vault::default();
-    let vault_api = VaultApi::new(&fake_vault(vault.clone()).await, CONDUCTOR_KEY).unwrap();
+    let vault_api = VaultApi::new(local(&fake_vault(vault.clone()).await), CONDUCTOR_KEY);
     let platform = change(with(&database.app, Some(vault_api), Some(&base)));
     let router = platform_api(platform.clone());
     let internal = internal_api(platform.clone());

@@ -9,7 +9,8 @@
 #   5. revokes vault's previous token and writes a fresh one, with no default policy, to the
 #      `openbao-token` volume, which vault mounts read-only.
 #
-# It runs as root in OpenBao's own image, whose `bao` client reaches the server at BAO_ADDR.
+# It runs as root in OpenBao's own image, whose `bao` client reaches the server at BAO_ADDR over
+# TLS, trusting only the installation's authority in BAO_CACERT.
 set -eu
 
 unseal=/openbao/unseal

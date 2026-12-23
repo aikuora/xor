@@ -208,7 +208,7 @@ pub async fn reached(reaches: BTreeMap<String, Reach>, vault: &str, clock: &Fake
     let providers = oidc::providers(&reaches).unwrap();
     let ports = Ports {
         sites: ProviderLinks::new(&providers).unwrap(),
-        secrets: VaultSecrets::new(vault, VAULT_KEY).unwrap(),
+        secrets: VaultSecrets::new(super::local(vault), VAULT_KEY),
         clock: Box::new(clock.clone()) as Box<dyn Clock>,
     };
     Served::start(outbound_api(Oidc::new(&providers, ports), unreached()))

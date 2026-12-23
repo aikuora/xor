@@ -21,14 +21,22 @@ install`, connected as the application role, makes the operator's credential at 
 prints it, the only time it is shown; Compose runs it after the migrations. `conductor serve`
 serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by default) and
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
+the internal listener alone over TLS 1.3 with `link`'s listener, with the certificate and key in
+the files `XOR_CONDUCTOR_TLS_CERT_FILE` and `XOR_CONDUCTOR_TLS_KEY_FILE`, read once at start,
 connected as the application role (`XOR_CONDUCTOR_DATABASE_URL`), which owns nothing and cannot
-bypass row-level security. Each query runs in a transaction that sets `xor.project_id`, so it sees
+bypass row-level security. Every database URL, `conductor migrate`'s
+(`XOR_CONDUCTOR_MIGRATION_DATABASE_URL`) and `conductor install`'s too, names
+`sslmode=verify-full` and the authority as `sslrootcert` unless its host is on the loopback, so
+conductor reaches PostgreSQL only over TLS, verifying its certificate for its name. Each query runs in a transaction that sets `xor.project_id`, so it sees
 only its project's rows. What a project admin does and its record entry commit together: the
 module that does it begins one transaction (`Work`), each module writes its own rows in it through
 its ports, and it commits once, so neither is ever kept without the other. It reaches `vault` at `XOR_CONDUCTOR_VAULT_URL` with its service key, read
 from the file `XOR_CONDUCTOR_VAULT_KEY_FILE` (a Compose secret), never from the environment
 itself, and `egress`'s outbound requests API at `XOR_CONDUCTOR_EGRESS_URL`, its only way to the
-OIDC providers. `XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
+OIDC providers. Both are `https` URLs (`http` only on the loopback, where the tests' fakes listen),
+reached with `link`'s internal client trusting only the installation's authority, whose
+certificate is in the file `XOR_CONDUCTOR_CA_FILE`; one client per unit is built at start and
+shared by every adapter that reaches it. `XOR_CONDUCTOR_PUBLIC_URL` is the platform's origin as a browser reaches it, https,
 or http only on `localhost`, `127.0.0.1` or `[::1]`, since a browser keeps `__Host-` cookies only
 from a secure origin; the provider sends the browser back to its `/v1/sign-in/callback`, and every
 console request that changes something must come from it. `XOR_CONDUCTOR_SESSION_LIFETIME` is how

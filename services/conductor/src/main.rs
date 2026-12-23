@@ -26,6 +26,7 @@ use std::io::Write;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use link::{Authority, Identity, Link, TlsListener};
 use tokio::net::TcpListener;
 
 use crate::config::{ServeConfig, application_database_url, migration_database_url};
@@ -42,6 +43,8 @@ enum ServeError {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("vault or egress cannot be reached at its URL: {0}")]
     Unit(#[from] link::ClientError),
+    #[error("the internal listener cannot serve TLS: {0}")]
+    Tls(#[from] link::ServeError),
     #[error(transparent)]
     Console(#[from] console::ConsoleError),
 }
@@ -98,13 +101,26 @@ fn internal_api(platform: Platform) -> Router {
         .with_state(platform)
 }
 
-/// Serves both APIs; the container's init process stops it.
+/// `vault` and `egress`, each reached through one client trusting only the installation's
+/// authority, whose connections and TLS sessions its callers share.
+fn units(config: &ServeConfig) -> Result<platform::Units, ServeError> {
+    let authority = Authority::read(&config.tls.authority)?;
+    let egress = Link::internal(&config.egress_url, &authority)?;
+    Ok(platform::Units {
+        vault: vault::VaultApi::new(
+            Link::internal(&config.vault_url, &authority)?,
+            &config.vault_key,
+        ),
+        egress: identity::EgressApi::new(egress.clone()),
+        models: agents::EgressModels::new(egress, config.model_calls),
+    })
+}
+
+/// Serves both APIs, the internal ones over TLS; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
-    let units = platform::Units {
-        vault: vault::VaultApi::new(&config.vault_url, &config.vault_key)?,
-        egress: identity::EgressApi::new(&config.egress_url)?,
-        models: agents::EgressModels::new(&config.egress_url, config.model_calls)?,
-    };
+    let units = units(&config)?;
+    let internal = &config.tls.internal;
+    let identity = Identity::read(&internal.certificate, &internal.key)?;
     let files = config
         .console_dir
         .as_deref()
@@ -119,7 +135,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     };
     let platform = Platform::new(&pool, units, configured);
     let public = TcpListener::bind(config.platform_address).await?;
-    let internal = TcpListener::bind(config.internal_address).await?;
+    let internal = TlsListener::new(TcpListener::bind(config.internal_address).await?, &identity);
     let public = axum::serve(public, public_api(platform.clone(), files));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));

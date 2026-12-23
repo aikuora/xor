@@ -2,8 +2,10 @@
 //! or an OIDC provider, and `cli` a platform or GitHub: one base URL per client, and nothing else.
 //! It refuses any address outside that base, follows no redirect, uses no proxy, and refuses any
 //! answer over its size limit. A streamed answer is read as it arrives, within its own size, total
-//! deadline and longest silence.
+//! deadline and longest silence. With `tls`, a client of another unit trusts only the
+//! installation's authority; with `serve`, a unit serves its API over TLS 1.3.
 
+use std::net::IpAddr;
 use std::time::Duration;
 
 /// The URL type `link` parses every address with, so a unit reads addresses as `link` reaches them.
@@ -14,10 +16,21 @@ use reqwest::{Client, Method, RequestBuilder, header, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[cfg(feature = "tls")]
+mod internal;
+#[cfg(feature = "serve")]
+mod serve;
 mod stream;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[cfg(all(feature = "tls", feature = "serve"))]
+mod tls_tests;
 
+#[cfg(feature = "tls")]
+pub use internal::Authority;
+#[cfg(feature = "serve")]
+pub use serve::{HANDSHAKE_LIMIT, Identity, ServeError, TlsListener};
 pub use stream::{StreamLimits, StreamRequest, Streamed};
 
 /// The largest answer read unless the client says otherwise.
@@ -50,6 +63,12 @@ pub enum ClientError {
     #[cfg(feature = "tls")]
     #[error("TLS could not be set up: {0}")]
     Tls(#[from] rustls::Error),
+    #[cfg(feature = "tls")]
+    #[error("`{0}` is another unit's address neither in https nor on the loopback")]
+    NotInternal(String),
+    #[cfg(feature = "tls")]
+    #[error("`{0}` holds no certificate of an authority in PEM")]
+    Authority(String),
 }
 
 /// One request: its method, its path below the base URL, an optional bearer credential, and an
@@ -116,27 +135,54 @@ pub struct Link {
     answer_limit: usize,
 }
 
+/// Whether `url` names this machine: `localhost`, or a loopback address, where only the tests'
+/// in-process fakes listen.
+#[must_use]
+pub fn on_loopback(url: &Url) -> bool {
+    match url.host_str() {
+        Some("localhost") => true,
+        Some(host) => host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback()),
+        None => false,
+    }
+}
+
+/// `base` as a URL, which must be http or https with a host.
+fn base_url(base: &str) -> Result<Url, ClientError> {
+    let parsed = Url::parse(base).map_err(|_| ClientError::InvalidBase(base.to_owned()))?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return Err(ClientError::InvalidBase(base.to_owned()));
+    }
+    Ok(parsed)
+}
+
+/// What every client is built with: no redirect, no proxy, and the time a call may take.
+fn client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .redirect(redirect::Policy::none())
+        .no_proxy()
+        .timeout(CALL_TIME_LIMIT)
+}
+
 impl Link {
-    /// A client of `base`, such as `http://conductor:8081`.
+    /// A client of `base`, such as `https://notes.acme.example`, trusting the system's
+    /// certificate store over https.
     ///
     /// # Errors
     ///
     /// When `base` is not an http or https URL, or the HTTP client cannot be built.
     pub fn new(base: &str) -> Result<Self, ClientError> {
-        let parsed = Url::parse(base).map_err(|_| ClientError::InvalidBase(base.to_owned()))?;
-        if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
-            return Err(ClientError::InvalidBase(base.to_owned()));
-        }
-        let http = with_tls(
-            Client::builder()
-                .redirect(redirect::Policy::none())
-                .no_proxy()
-                .timeout(CALL_TIME_LIMIT),
-        )?
-        .build()?;
+        Self::built(base_url(base)?, with_tls(client_builder())?)
+    }
+
+    /// A client of `base` built by `builder`, reading answers of at most the default limit.
+    fn built(base: Url, builder: reqwest::ClientBuilder) -> Result<Self, ClientError> {
         Ok(Self {
-            base: parsed,
-            http,
+            base,
+            http: builder.build()?,
             answer_limit: DEFAULT_ANSWER_LIMIT_BYTES,
         })
     }

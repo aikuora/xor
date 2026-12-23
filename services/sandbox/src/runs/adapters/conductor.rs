@@ -1,7 +1,7 @@
 //! `conductor`'s work API, for this sandbox's one project: its runs, each with its version's
 //! component, the call route each run asks before every call, and how each attempt ended.
 
-use link::{ClientError, Link};
+use link::Link;
 
 use super::super::domain::{Answer, Asked, Decision, Finished, Tools, Work};
 use super::super::ports::{CallRoute, ComponentSource, PortError, WorkSource};
@@ -18,11 +18,12 @@ pub struct ConductorWork {
 }
 
 impl ConductorWork {
-    pub fn new(base: &str, project_id: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
+    /// `conductor` through `client`, for the project `project_id`.
+    pub fn new(client: Link, project_id: &str) -> Self {
+        Self {
+            client,
             project_id: project_id.to_owned(),
-        })
+        }
     }
 }
 
@@ -82,11 +83,12 @@ pub struct ConductorComponents {
 }
 
 impl ConductorComponents {
-    pub fn new(base: &str, project_id: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?.with_answer_limit(protocol::COMPONENT_MAX_BYTES),
+    /// `conductor` through `client`, for the project `project_id`.
+    pub fn new(client: Link, project_id: &str) -> Self {
+        Self {
+            client: client.with_answer_limit(protocol::COMPONENT_MAX_BYTES),
             project_id: project_id.to_owned(),
-        })
+        }
     }
 }
 
@@ -115,8 +117,9 @@ impl ComponentSource for ConductorComponents {
 pub struct ConductorCalls(ConductorWork);
 
 impl ConductorCalls {
-    pub fn new(base: &str, project_id: &str) -> Result<Self, ClientError> {
-        ConductorWork::new(base, project_id).map(Self)
+    /// `conductor` through `client`, for the project `project_id`.
+    pub fn new(client: Link, project_id: &str) -> Self {
+        Self(ConductorWork::new(client, project_id))
     }
 }
 

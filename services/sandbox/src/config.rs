@@ -9,6 +9,7 @@ use crate::runs::{NoRunFits, Parallelism, RUN_LIMITS};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
+const CA_FILE: &str = "XOR_SANDBOX_CA_FILE";
 const COMPILED: &str = "XOR_SANDBOX_COMPILED";
 const POLL_MILLIS: &str = "XOR_SANDBOX_POLL_MILLIS";
 const NODE: &str = "XOR_SANDBOX_NODE";
@@ -26,10 +27,12 @@ const RUNS_EXPECTED: &str = "a whole number of runs, at least 1";
 const MEMORY_EXPECTED: &str = "a whole number of MiB, at least one run's memory limit";
 
 pub struct Config {
-    /// `conductor`'s internal listener, where work is handed out.
+    /// `conductor`'s internal listener, where work is handed out: an https URL.
     pub conductor_url: String,
-    /// `egress`, where a run's call goes.
+    /// `egress`, where a run's call goes: an https URL.
     pub egress_url: String,
+    /// The installation's authority, the only one trusted for `conductor` and `egress`.
+    pub authority: PathBuf,
     /// The folder where each project's compiled component is kept, in a folder of its own.
     pub compiled: PathBuf,
     /// How long to wait before asking again when there is no work.
@@ -52,8 +55,9 @@ impl Config {
             node: existing(settings, NODE, Kind::File)?,
             compiler: existing(settings, COMPILER, Kind::File)?,
             wit: existing(settings, WIT, Kind::File)?,
-            conductor_url: settings.required(CONDUCTOR_URL)?,
-            egress_url: settings.required(EGRESS_URL)?,
+            conductor_url: settings.internal_url(CONDUCTOR_URL)?,
+            egress_url: settings.internal_url(EGRESS_URL)?,
+            authority: settings.file(CA_FILE)?,
             compiled: existing(settings, COMPILED, Kind::Folder)?,
             poll: poll(settings)?,
             parallelism: parallelism(settings)?,
@@ -137,8 +141,9 @@ mod tests {
         let compiled = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         let mut pairs: BTreeMap<String, String> = [
-            (CONDUCTOR_URL, "http://conductor:8081"),
-            (EGRESS_URL, "http://egress:8080"),
+            (CONDUCTOR_URL, "https://conductor:8081"),
+            (EGRESS_URL, "https://egress:8080"),
+            (CA_FILE, file),
             (COMPILED, compiled),
             (NODE, file),
             (COMPILER, file),
@@ -160,6 +165,34 @@ mod tests {
         assert_eq!(config.poll, DEFAULT_POLL);
         let config = read(&[(POLL_MILLIS, "250")], None).unwrap();
         assert_eq!(config.poll, Duration::from_millis(250));
+        assert!(config.authority.ends_with("Cargo.toml"));
+    }
+
+    #[test]
+    fn conductor_and_egress_are_reached_over_https_unless_on_the_loopback() {
+        let local = [(CONDUCTOR_URL, "http://127.0.0.1:41234")];
+        assert_eq!(
+            read(&local, None).unwrap().conductor_url,
+            "http://127.0.0.1:41234"
+        );
+        for (name, refused) in [
+            (CONDUCTOR_URL, "http://conductor:8081"),
+            (EGRESS_URL, "http://egress:8080"),
+            (EGRESS_URL, "egress:8080"),
+        ] {
+            assert_eq!(
+                read(&[(name, refused)], None).err(),
+                Some(invalid(
+                    name,
+                    "an https URL, or an http one on the loopback"
+                )),
+                "{refused}"
+            );
+        }
+        assert_eq!(
+            read(&[(CA_FILE, "/no/such/ca.pem")], None).err(),
+            Some(invalid(CA_FILE, "the path of a file that exists"))
+        );
     }
 
     fn bounds(runs: usize, memory_mib: usize) -> Parallelism {
@@ -212,7 +245,15 @@ mod tests {
 
     #[test]
     fn a_missing_or_invalid_setting_is_refused() {
-        for name in [CONDUCTOR_URL, EGRESS_URL, COMPILED, NODE, COMPILER, WIT] {
+        for name in [
+            CONDUCTOR_URL,
+            EGRESS_URL,
+            CA_FILE,
+            COMPILED,
+            NODE,
+            COMPILER,
+            WIT,
+        ] {
             assert!(read(&[], Some(name)).is_err(), "{name}");
         }
         assert!(read(&[(POLL_MILLIS, "soon")], None).is_err());

@@ -1,0 +1,16 @@
+[package]
+name = "keys"
+version = "0.0.0"
+description = "Makes an installation's authority, a certificate for each server's name and conductor's request keys, once, into the folder it is given."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+rcgen.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
