@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0](https://github.com/aikuora/xor/compare/sdk-typescript-v0.1.0...sdk-typescript-v0.2.0) (2026-12-23)
+
+
+### Features
+
+* let end users act with their identity and approve each write ([#17](https://github.com/aikuora/xor/issues/17)) ([54714db](https://github.com/aikuora/xor/commit/54714dbfd596cef8bf73c697a080aac5664e30f0))
+* let project admins govern a deployed project in console ([#14](https://github.com/aikuora/xor/issues/14)) ([ea4afce](https://github.com/aikuora/xor/commit/ea4afcec307937cd39340963b076c7fcbe957fda))
+* run a project's agents with their models and tools ([#16](https://github.com/aikuora/xor/issues/16)) ([9b9d4ce](https://github.com/aikuora/xor/commit/9b9d4ceea01a5f16b59b4c4a63e7205fcd5c35ea))
+
 ## 0.1.0 (2026-12-13)
 
 
