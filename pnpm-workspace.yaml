@@ -1,6 +1,7 @@
 # The repository's devtools at the root, and the Node packages of its units; sandbox's compiler is
 # a workspace of its own (`services/sandbox/compiler`), so its image needs no other manifest.
 packages:
+  - "services/conductor/tests/e2e"
   - "sdk/typescript"
   - "cli/tests/deployed"
   - "examples/*/xor"

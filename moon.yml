@@ -68,11 +68,12 @@ tasks:
   # The SDK is built first, its types generated from the WIT, the project format and the platform
   # API so they cannot drift, and the end-to-end project and every example, its apps included, are
   # checked against what it built; then
-  # console, against the platform API's client generated from its contract.
+  # console, against the platform API's client generated from its contract, and the engine's
+  # end-to-end test with its notes API, against the clients and types generated from the contracts
+  # it uses.
   typecheck:
     script: |
       pnpm --filter @aikuora/xor --silent run build
-      pnpm exec tsc --noEmit -p tsconfig.json
       pnpm exec tsc --noEmit -p sdk/typescript/tsconfig.json
       pnpm exec tsc --noEmit -p cli/tests/deployed/tsconfig.json
       for example in examples/*/xor examples/*/apps/*; do
@@ -81,7 +82,8 @@ tasks:
         pnpm exec tsc --noEmit -p "$example/tsconfig.json" || exit 1
       done
       pnpm exec tsc --noEmit -p web/console/tsconfig.json
-    deps: ['~:console-generate']
+      pnpm exec tsc --noEmit -p services/conductor/tests/e2e/tsconfig.json
+    deps: ['~:console-generate', '~:e2e-generate']
     inputs:
       - '**/*.ts'
       - '**/*.tsx'
@@ -89,6 +91,8 @@ tasks:
       - 'contracts/external/tool.wit'
       - 'contracts/external/project.schema.json'
       - 'contracts/external/platform.openapi.json'
+      - 'contracts/external/operation.openapi.json'
+      - 'contracts/external/deploy.openapi.json'
       - 'contracts/external/sealed.schema.json'
       - '**/package.json'
 
@@ -116,6 +120,19 @@ tasks:
       - 'contracts/external/platform.openapi.json'
       - 'pnpm-lock.yaml'
     outputs: ['web/console/src/api/generated/**/*']
+
+  # The engine's end-to-end test's clients of the operation and deploy APIs and the project format's
+  # types, generated from the contracts once for every task that reads them, as console's are.
+  e2e-generate:
+    command: 'pnpm --filter e2e --silent run generate'
+    inputs:
+      - 'services/conductor/tests/e2e/orval.config.ts'
+      - 'contracts/external/operation.openapi.json'
+      - 'contracts/external/deploy.openapi.json'
+      - 'contracts/external/sealed.schema.json'
+      - 'contracts/external/project.schema.json'
+      - 'pnpm-lock.yaml'
+    outputs: ['services/conductor/tests/e2e/generated/**/*']
 
   # console's tests, with Vitest through Vite+, on that generated client.
   console-test:
@@ -309,21 +326,23 @@ tasks:
     options:
       cache: false
 
-  # A deploy, and a project admin governing a deployed project in console while an app talks to its
-  # agent and an end user acts through the notes web app, end to end, each in Docker under a Compose
-  # project of its own: the platform, the notes API and the test model provider; the deploy's stack
-  # also deploys every example, and console's test drives Chromium through Dex with console's build,
-  # the notes web app's pages and the SDK it builds. They run one after the other, since each builds
-  # the same images; the deploy's and console's `xor login` use the system's keychain.
+  # A deploy with the CLI, the engine's own deploy of its fixtures through its APIs, and a project
+  # admin governing a deployed project in console while an app talks to its agent and an end user
+  # acts through the notes web app, end to end, each in Docker under a Compose project of its own:
+  # the platform, the notes API and the test model provider; the CLI's stack also deploys every
+  # example, and console's test drives Chromium through Dex with console's build, the notes web
+  # app's pages and the SDK it builds. They run one after the other, since each builds the same
+  # images; the CLI's and console's `xor login` use the system's keychain.
   e2e:
     script: |
       set -e
       export DOCKER_HOST="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}"
       sh tools/cargo.sh nextest run -p cli --locked --test-threads 1 -E 'binary(~e2e)'
+      pnpm --filter e2e --silent run e2e
       sh tools/cargo.sh build -p cli --locked --bin xor
       pnpm --filter @aikuora/xor --silent run build
       pnpm --filter console --silent run e2e
-    deps: ['~:console-build', '~:notes-web-build', '~:browsers']
+    deps: ['~:console-build', '~:notes-web-build', '~:browsers', '~:e2e-generate']
     inputs:
       - '@group(rust)'
       - '**/*.ts'
@@ -331,6 +350,7 @@ tasks:
       - 'services/*/migrations/**/*'
       - 'services/*/database/**/*'
       - 'services/conductor/tests/e2e/**/*'
+      - '!services/conductor/tests/e2e/generated/**/*'
       - 'services/sandbox/compiler/**/*'
       - 'examples/**/*'
       - 'sdk/typescript/**/*'

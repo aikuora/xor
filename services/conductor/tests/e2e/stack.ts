@@ -1,10 +1,11 @@
-// The local stack of console's end-to-end test: `deploy/local/run.sh` under a Compose project of
-// the test's own, with a short console session and a short time for egress to read a model's
-// answer, and what it printed; the notes app given its secret; a unit stopped and started again;
-// `sandbox`'s process of a project gone once it idled; SQL in either database as PostgreSQL's
-// superuser; every log, row and container configuration the stack holds, with the files of the
-// keys it made, for the search for secrets; and `probe.mjs` run by Node where an attacker stands:
-// a container of its own on one of the stack's networks, or `sandbox`'s container as a user.
+// The local stack of an end-to-end test: `deploy/local/run.sh` under a Compose project of the
+// test's own, with, when the test asks, a short console session and a short time for egress to
+// read a model's answer, and what it printed; the notes app given its secret; a unit stopped and
+// started again; `sandbox`'s process of a project gone once it idled; SQL in either database as
+// PostgreSQL's superuser; every log, row and container configuration the stack holds, with the
+// files of the keys it made, for the search for secrets; and `probe.mjs` run by Node where an
+// attacker stands: a container of its own on one of the stack's networks, or `sandbox`'s
+// container as a user.
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -68,11 +69,13 @@ function printedOf(text: string): Printed {
 
 export class Stack {
   readonly name: string;
+  /** How long a console session lasts; empty, conductor's own. */
   readonly lifetime: string;
-  /** How long egress reads a model's answer, as `conductor` and `egress` are both told. */
+  /** How long egress reads a model's answer, as `conductor` and `egress` are both told; empty,
+   * their own. */
   readonly modelCallTime: string;
 
-  constructor(name: string, lifetime: string, modelCallTime: string) {
+  constructor(name: string, lifetime = "", modelCallTime = "") {
     this.name = name;
     this.lifetime = lifetime;
     this.modelCallTime = modelCallTime;

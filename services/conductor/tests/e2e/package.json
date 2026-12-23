@@ -1,0 +1,20 @@
+{
+  "name": "e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The engine's end-to-end test: its fixtures deployed through the operation and deploy APIs on the local stack, with no SDK, example, CLI or browser.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "generate": "orval --config orval.config.ts > /dev/null && json2ts -i ../../../../contracts/external/project.schema.json -o generated/project.ts --no-bannerComment --maxItems=-1",
+    "e2e": "vp test run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "hpke": "1.1.10",
+    "json-schema-to-typescript": "16.0.0",
+    "orval": "8.53.0",
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0"
+  }
+}

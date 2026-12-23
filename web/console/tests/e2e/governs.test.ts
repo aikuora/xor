@@ -64,8 +64,8 @@ import {
   stackKeys,
 } from "./search.ts";
 import type { Sought } from "./search.ts";
-import { ROOT, Stack } from "./stack.ts";
-import type { Printed } from "./stack.ts";
+import { ROOT, Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
+import type { Printed } from "../../../../services/conductor/tests/e2e/stack.ts";
 import { Talk } from "./talk.ts";
 import * as usage from "./usage.ts";
 import { onlyTls, processesWalled, sandboxWalled } from "./walls.ts";

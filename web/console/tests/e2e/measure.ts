@@ -28,7 +28,7 @@ import type { TestApp } from "./app.ts";
 import { text } from "./calls.ts";
 import { spread } from "./latency.ts";
 import type { Spread } from "./latency.ts";
-import { ROOT } from "./stack.ts";
+import { ROOT } from "../../../../services/conductor/tests/e2e/stack.ts";
 import { Talk, ended } from "./talk.ts";
 import type { Xor } from "./xor.ts";
 

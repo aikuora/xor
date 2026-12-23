@@ -10,7 +10,7 @@ import { expect } from "vite-plus/test";
 
 import { Platform, approveNode, notesWith } from "./calls.ts";
 import type { Answer, TestModel, Usage } from "./model.ts";
-import type { Stack } from "./stack.ts";
+import type { Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
 import { Talk, ended, isA } from "./talk.ts";
 
 /** The example's agent. */
