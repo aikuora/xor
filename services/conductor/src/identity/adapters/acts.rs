@@ -403,20 +403,20 @@ mod tests {
         PerformedBody, perform_refusal,
     };
 
-    const PLATFORM: &str = "external/platform.openapi.json";
+    const GOVERNANCE: &str = "external/governance.openapi.json";
 
     #[test]
-    fn its_bodies_match_the_platform_contract() {
-        round_trips::<ProvidersBody>(PLATFORM, "Providers");
-        round_trips::<SignInRequestBody>(PLATFORM, "SignInRequest");
-        round_trips::<SignInBody>(PLATFORM, "SignIn");
-        round_trips::<SessionBody>(PLATFORM, "ConsoleSession");
-        round_trips::<EmptyBody>(PLATFORM, "Empty");
-        round_trips::<ActRequestBody>(PLATFORM, "ActRequest");
-        round_trips::<AppNameBody>(PLATFORM, "AppName");
-        round_trips::<ActBody>(PLATFORM, "Act");
-        round_trips::<PerformedBody>(PLATFORM, "PerformedAct");
-        round_trips::<PayloadBody>(PLATFORM, "ActPayload");
+    fn its_bodies_match_the_governance_contract() {
+        round_trips::<ProvidersBody>(GOVERNANCE, "Providers");
+        round_trips::<SignInRequestBody>(GOVERNANCE, "SignInRequest");
+        round_trips::<SignInBody>(GOVERNANCE, "SignIn");
+        round_trips::<SessionBody>(GOVERNANCE, "ConsoleSession");
+        round_trips::<EmptyBody>(GOVERNANCE, "Empty");
+        round_trips::<ActRequestBody>(GOVERNANCE, "ActRequest");
+        round_trips::<AppNameBody>(GOVERNANCE, "AppName");
+        round_trips::<ActBody>(GOVERNANCE, "Act");
+        round_trips::<PerformedBody>(GOVERNANCE, "PerformedAct");
+        round_trips::<PayloadBody>(GOVERNANCE, "ActPayload");
     }
 
     /// The body of a refused perform, as JSON.

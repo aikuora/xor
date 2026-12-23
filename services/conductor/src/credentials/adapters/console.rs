@@ -223,10 +223,10 @@ mod tests {
     use super::{ConnectorBody, ConnectorsBody, ModelProviderBody, ModelProvidersBody};
 
     #[test]
-    fn its_bodies_match_the_platform_contract() {
-        round_trips::<ConnectorBody>("external/platform.openapi.json", "ConnectorCredential");
-        round_trips::<ConnectorsBody>("external/platform.openapi.json", "ConnectorCredentials");
-        round_trips::<ModelProviderBody>("external/platform.openapi.json", "ModelProviderKey");
-        round_trips::<ModelProvidersBody>("external/platform.openapi.json", "ModelProviderKeys");
+    fn its_bodies_match_the_governance_contract() {
+        round_trips::<ConnectorBody>("external/governance.openapi.json", "ConnectorCredential");
+        round_trips::<ConnectorsBody>("external/governance.openapi.json", "ConnectorCredentials");
+        round_trips::<ModelProviderBody>("external/governance.openapi.json", "ModelProviderKey");
+        round_trips::<ModelProvidersBody>("external/governance.openapi.json", "ModelProviderKeys");
     }
 }

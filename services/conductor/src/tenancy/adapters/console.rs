@@ -106,9 +106,9 @@ mod tests {
     use super::{AppBody, AppsBody, IssuerAppsBody};
 
     #[test]
-    fn its_bodies_match_the_platform_contract() {
-        round_trips::<AppBody>("external/platform.openapi.json", "TrustedApp");
-        round_trips::<IssuerAppsBody>("external/platform.openapi.json", "IssuerApps");
-        round_trips::<AppsBody>("external/platform.openapi.json", "Apps");
+    fn its_bodies_match_the_governance_contract() {
+        round_trips::<AppBody>("external/governance.openapi.json", "TrustedApp");
+        round_trips::<IssuerAppsBody>("external/governance.openapi.json", "IssuerApps");
+        round_trips::<AppsBody>("external/governance.openapi.json", "Apps");
     }
 }

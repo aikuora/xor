@@ -11,7 +11,7 @@ mod ports;
 #[cfg(test)]
 mod tests;
 
-pub use adapters::console::router as platform_router;
+pub use adapters::console::router as governance_router;
 pub use adapters::postgres::PgCredentials;
 pub use application::{
     EntryRefusal, enter, enter_model, model_key, model_key_standing, revocation, revoke,

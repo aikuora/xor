@@ -215,9 +215,9 @@ mod tests {
     use super::{GrantBody, GrantsBody};
 
     #[test]
-    fn its_bodies_match_the_platform_contract() {
-        round_trips::<GrantBody>("external/platform.openapi.json", "Grant");
-        round_trips::<GrantsBody>("external/platform.openapi.json", "Grants");
-        round_trips::<RevocationBody>("external/platform.openapi.json", "Revocation");
+    fn its_bodies_match_the_governance_contract() {
+        round_trips::<GrantBody>("external/governance.openapi.json", "Grant");
+        round_trips::<GrantsBody>("external/governance.openapi.json", "Grants");
+        round_trips::<RevocationBody>("external/governance.openapi.json", "Revocation");
     }
 }

@@ -210,11 +210,11 @@ mod tests {
     use super::{DeployedVersionBody, DeployedVersionsBody, ToolBody, WaitingBody};
 
     #[test]
-    fn its_bodies_match_the_platform_contract() {
-        const PLATFORM: &str = "external/platform.openapi.json";
-        round_trips::<WaitingBody>(PLATFORM, "WaitingChanges");
-        round_trips::<ToolBody>(PLATFORM, "DeployedTool");
-        round_trips::<DeployedVersionBody>(PLATFORM, "DeployedVersion");
-        round_trips::<DeployedVersionsBody>(PLATFORM, "DeployedVersions");
+    fn its_bodies_match_the_governance_contract() {
+        const GOVERNANCE: &str = "external/governance.openapi.json";
+        round_trips::<WaitingBody>(GOVERNANCE, "WaitingChanges");
+        round_trips::<ToolBody>(GOVERNANCE, "DeployedTool");
+        round_trips::<DeployedVersionBody>(GOVERNANCE, "DeployedVersion");
+        round_trips::<DeployedVersionsBody>(GOVERNANCE, "DeployedVersions");
     }
 }

@@ -19,7 +19,8 @@ deploy, flow 3, a project admin's sign-in, and what a project admin governs in c
 `conductor migrate` runs the embedded migrations as the role that owns the tables. `conductor
 install`, connected as the application role, makes the operator's credential at first start and
 prints it, the only time it is shown; Compose runs it after the migrations. `conductor serve`
-serves the platform API (`XOR_CONDUCTOR_PLATFORM_ADDRESS`, `0.0.0.0:8080` by default) and
+serves the platform, governance, operation and deploy APIs (`XOR_CONDUCTOR_PLATFORM_ADDRESS`,
+`0.0.0.0:8080` by default) and
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
 the internal listener alone over TLS 1.3 with `link`'s listener, with the certificate and key in
 the files `XOR_CONDUCTOR_TLS_CERT_FILE` and `XOR_CONDUCTOR_TLS_KEY_FILE`, read once at start,
@@ -493,7 +494,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   sign-out or the app's removal is wholly before or after what the route changes. Any failure
   answers the same `401`, also once a check of a later transaction of the route fails, and a
   request with `console`'s cookie is refused there. Interface:
-  `platform_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`, `Lifetime`, `ProjectAdmin`,
+  `platform_router`, `governance_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`,
+  `Lifetime`, `ProjectAdmin`,
   `console_admin`, `EmptyBody`, `Bearer`, `Acting`, `Caller`, `ActingError`, `EndUser`,
   `token_counts`, `Signing`, `TokenKeys` and `TokenLifetime`.
 - **credentials** owns `connector_credential`: whether a live credential is entered for each
@@ -635,12 +637,12 @@ stateDiagram-v2
 ## Contracts
 
 Provides the [platform API](../../contracts/external/platform.openapi.json) (the token exchange
-with an app's HTTP Basic, its revocation and the keys that check platform tokens; tool calls and
-their approvals, each read with its interface tree and answered with an action node and the tree's
-version, sessions with their messages, events and stream, each with an end user's platform
+with an app's HTTP Basic, its revocation and the keys that check platform tokens; and tool calls
+and their approvals, each read with its interface tree and answered with an action node and the
+tree's version, sessions with their messages, events and stream, each with an end user's platform
 token as a bearer token, answered `401` with `WWW-Authenticate: Bearer error="invalid_token"`
-whatever failed; and `console`'s sign-in, sessions, acts, the apps, the version that waits, the
-Grants, revoking
+whatever failed), the [governance API](../../contracts/external/governance.openapi.json)
+(`console`'s sign-in, sessions, acts, the apps, the version that waits, the Grants, revoking
 one, each connector's credential, each declared model provider's key and where a revocation
 stands, every one of which checks the
 session and the project-admin role again, and whose requests that change something must carry the
@@ -681,7 +683,7 @@ JSON string in which a byte may take two, beside its signed request. The record 
 request `conductor` did not sign for a connector call within its time, and `201` with the call as
 it recorded it, its endpoint's method and path and its step's facts in canonical form, all of it
 that `egress` sends.
-The module `api` builds the first five documents, the platform API's interface tree schemas and
+The module `api` builds the first six documents, the platform API's interface tree schemas and
 the project format's schema from the `trees` and `deploys` domains' types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
 answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
@@ -1200,7 +1202,7 @@ sequenceDiagram
   H-->>H: 200 with the token, or 400, 401 and 502, never kept by a cache
 ```
 
-Completing a sign-in, the provider's return to the platform API's callback:
+Completing a sign-in, the provider's return to the governance API's callback:
 
 ```mermaid
 sequenceDiagram

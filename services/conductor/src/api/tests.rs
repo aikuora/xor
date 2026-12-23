@@ -19,9 +19,10 @@ use crate::requests::Requests;
 use crate::requests::testing::{model_request, signed};
 use crate::{internal_api, platform_api};
 
-use super::{deploy, operation, platform, record, work};
+use super::{deploy, governance, operation, platform, record, work};
 
 const PLATFORM: &str = "external/platform.openapi.json";
+const GOVERNANCE: &str = "external/governance.openapi.json";
 const WORK: &str = "internal/work.openapi.json";
 const RECORD: &str = "internal/record.openapi.json";
 const OPERATION: &str = "external/operation.openapi.json";
@@ -85,6 +86,7 @@ const NOTHING: &str = "7a1c3e5f-0000-4000-8000-0000000000ff";
 fn its_documents_are_committed() {
     for (file, routes) in [
         (PLATFORM, platform()),
+        (GOVERNANCE, governance()),
         (OPERATION, operation()),
         (DEPLOY, deploy()),
         (WORK, work()),

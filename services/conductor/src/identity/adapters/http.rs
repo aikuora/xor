@@ -1,4 +1,4 @@
-//! The platform API's routes for `console`'s sign-in: a project's issuers, starting a sign-in, the
+//! The governance API's routes for `console`'s sign-in: a project's issuers, starting a sign-in, the
 //! provider's callback, the session's person and signing out. The browser holds two cookies, each
 //! `<project id>.<random value>`: `__Host-xor_sign_in` while a sign-in is under way, which travels
 //! on the provider's cross-site return, and `__Host-xor_session`, which only the platform's own
@@ -106,7 +106,7 @@ pub struct CallbackQuery {
     pub code: Option<String>,
 }
 
-/// The platform API's routes for `console`'s sign-in, sessions and admin acts.
+/// The governance API's routes for the sign-in, sessions and admin acts.
 pub fn router() -> OpenApiRouter<Platform> {
     OpenApiRouter::new()
         .routes(routes!(providers_handler))
@@ -115,7 +115,6 @@ pub fn router() -> OpenApiRouter<Platform> {
         .routes(routes!(session_handler))
         .routes(routes!(sign_out_handler))
         .merge(super::acts::router())
-        .merge(super::tokens::router())
 }
 
 /// The issuers a person may sign in to the project's console through, without a session and

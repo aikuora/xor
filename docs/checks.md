@@ -8,7 +8,7 @@ what its row says.
 | `format-check` | Rust code rustfmt would change |
 | `ts-format-check` | TypeScript code, `.ts` and `.tsx`, Oxfmt would change |
 | `ts-lint` | any Oxlint warning: a file over 400 lines, a function over 60 lines, nesting over 4, more than 5 parameters, a complexity over 10, `any`, or a React component that sets markup from a string |
-| `typecheck` | a TypeScript type error, with the tool's import types generated from `contracts/external/tool.wit` and `console`'s platform API client generated from `contracts/external/platform.openapi.json` |
+| `typecheck` | a TypeScript type error, with the tool's import types generated from `contracts/external/tool.wit` and `console`'s platform API client generated from the frozen copy `web/console/contract/platform.openapi.json` |
 | `console-test` | a failing test of `console`'s, with Vitest |
 | `console-build` | `console` failing to build |
 | `clippy` | any Clippy lint of `Cargo.toml` and `clippy.toml`: unsafe code, `unwrap`, a function over 60 lines, nesting over 4, more than 5 parameters, a lint silenced without a reason, a tracing macro outside the `telemetry` crate, a direct TCP connection, printing to the terminal |

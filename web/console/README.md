@@ -32,9 +32,14 @@ page, and what was already done.
 
 ## How it works
 
-Every value comes from the platform API, `contracts/external/platform.openapi.json`, through a
-client orval generates from it when `console` is built or tested, into `src/api/generated/`, never
-committed: the two cannot differ. A section's route reads the session, the version that waits, the
+Every value comes from the platform API as `console` was written for it, through a client orval
+generates when `console` is built or tested, into `src/api/generated/`, never committed. It reads
+`contract/platform.openapi.json`, a copy of the platform API from before its governance routes moved
+into the governance API, `contracts/external/governance.openapi.json`, with the same paths and
+bodies; only its reference to the sealed credential's format names that file from where the copy
+lies. The copy is never changed: `console` keeps compiling and passing its tests against it while
+the engine keeps those paths and bodies, and it goes when `console` leaves this repository, since
+teaching `console` governance tokens would be work done twice. A section's route reads the session, the version that waits, the
 Grants, the connectors' credentials, the model providers' keys and the versions at once, and maps
 them in `src/project/model.ts` into systems, model provider keys, what needs the person and the
 overview's moment. The apps' pages read the apps alone, each time one opens, since no other page

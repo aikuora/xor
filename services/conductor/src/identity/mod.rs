@@ -18,10 +18,10 @@ pub mod tests;
 pub use adapters::answers::{ProjectAdmin, console_admin};
 pub use adapters::bearer::{Acting, Bearer, token_counts};
 pub use adapters::egress::EgressApi;
-pub use adapters::http::{EmptyBody, router as platform_router};
+pub use adapters::http::{EmptyBody, router as governance_router};
 pub use adapters::jwt::TokenKeys;
 pub use adapters::postgres::PgIdentity;
-pub use adapters::tokens::Signing;
+pub use adapters::tokens::{Signing, router as platform_router};
 pub use application::{ActingError, ApprovalMade, Caller, Console, EndUser, approvals};
 pub use domain::{Address, Lifetime, TokenLifetime};
 

@@ -28,7 +28,7 @@ impl Modify for Bearer {
     }
 }
 
-/// Declares console's session cookie, which the platform API's console operations name.
+/// Declares console's session cookie, which the governance API's operations name.
 struct SessionCookie;
 
 impl Modify for SessionCookie {
@@ -125,13 +125,24 @@ struct DeployDocument;
 #[openapi(
     info(
         title = "Platform API",
-        version = "0.10.0",
-        description = "What apps and people ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers; console's sign-in at the project's OIDC providers and its sessions, with the session's person and project; and what a project admin governs in console: the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every console route checks the session and the project-admin role again and refuses a bearer token, every console request that changes something comes from the platform's own origin with a JSON body, and every end user's route refuses console's cookie."
+        version = "0.11.0",
+        description = "What apps and their end users ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers. Every end user's route refuses a session cookie. What a project admin governs is the governance API's."
     ),
-    modifiers(&SessionCookie, &EndUsers),
+    modifiers(&EndUsers),
     components(schemas(agents::LiveTextBody))
 )]
 struct PlatformDocument;
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Governance",
+        version = "0.1.0",
+        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every route that needs a person checks the session and the project-admin role again and refuses a bearer token, and every request that changes something comes from the platform's own origin with a JSON body."
+    ),
+    modifiers(&SessionCookie)
+)]
+struct GovernanceDocument;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -155,16 +166,23 @@ struct WorkDocument;
 )]
 struct RecordDocument;
 
-/// The platform API, for apps and people: `contracts/external/platform.openapi.json`.
+/// The platform API, for apps and their end users: `contracts/external/platform.openapi.json`.
 pub fn platform() -> OpenApiRouter<Platform> {
     OpenApiRouter::with_openapi(PlatformDocument::openapi())
         .merge(governance::platform_router())
         .merge(runs::platform_router())
         .merge(identity::platform_router())
-        .merge(deploys::platform_router())
-        .merge(credentials::platform_router())
         .merge(agents::platform_router())
-        .merge(tenancy::platform_router())
+}
+
+/// The governance API, for a project's admins: `contracts/external/governance.openapi.json`.
+pub fn governance() -> OpenApiRouter<Platform> {
+    OpenApiRouter::with_openapi(GovernanceDocument::openapi())
+        .merge(identity::governance_router())
+        .merge(governance::governance_router())
+        .merge(deploys::governance_router())
+        .merge(credentials::governance_router())
+        .merge(tenancy::governance_router())
 }
 
 /// The operation API, for operators: `contracts/external/operation.openapi.json`.

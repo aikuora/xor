@@ -76,9 +76,11 @@ async fn install(url: &str) -> Result<(), ServeError> {
     Ok(())
 }
 
-/// The platform API, for apps and people.
+/// The public listener's APIs: the platform API, for apps and people, the governance API, for a
+/// project's admins, and the operation and deploy APIs.
 fn platform_api(platform: Platform) -> Router {
     let (routes, _) = api::platform()
+        .merge(api::governance())
         .merge(api::operation())
         .merge(api::deploy())
         .split_for_parts();
