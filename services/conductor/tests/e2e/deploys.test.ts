@@ -10,15 +10,10 @@ import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
 import type { Fixture } from "./bundle.ts";
 import { notes } from "./fixtures/notes.ts";
-import { deployed, flow, literal, value } from "./flow.ts";
+import { deployed, flow, literal, secretStored, value } from "./flow.ts";
+import type { Trusted } from "./flow.ts";
 import type { Change, Version } from "./generated/deploy.ts";
-import {
-  createDeployCredential,
-  createProject,
-  sealProviderSecret,
-  storeProviderSecret,
-} from "./generated/operation.ts";
-import { sealed } from "./seal.ts";
+import { createDeployCredential, createProject } from "./generated/operation.ts";
 import { Stack } from "./stack.ts";
 
 /** What version 1 of the notes fixture asks a project admin to approve: everything it declares
@@ -53,7 +48,7 @@ interface Run {
    * client there. */
   platform: string;
   operator: string;
-  dex: { issuer: string; clientId: string; secret: string };
+  dex: Trusted;
   project?: string;
   deployer?: string;
 }
@@ -144,28 +139,14 @@ describe("deploys", () => {
     "the operator creates a project trusting Dex, its client secret sealed for vault",
     async (run) => {
       const as = { platform: run.platform, bearer: run.operator };
-      const { issuer, clientId, secret } = run.dex;
+      const { issuer, clientId } = run.dex;
       const created = await createProject(
         { name: "notes", oidc: [{ issuer, client_id: clientId }] },
         as,
       );
       if (created.status !== 201) throw new Error(`createProject answered ${created.status}`);
       const project = created.data.id;
-      const sealing = await sealProviderSecret(project, { issuer }, as);
-      if (sealing.status !== 200) throw new Error(`sealProviderSecret answered ${sealing.status}`);
-      const stored = await storeProviderSecret(
-        project,
-        {
-          issuer,
-          sealed: await sealed(
-            secret,
-            { project, purpose: "oidc-client", name: issuer },
-            sealing.data,
-          ),
-        },
-        as,
-      );
-      expect(stored.status).toBe(201);
+      await secretStored(as, project, run.dex);
       const marked = await run.stack.sql(
         "postgres",
         `SELECT client_secret_stored FROM trusted_provider WHERE project_id = ${literal(project)}`,

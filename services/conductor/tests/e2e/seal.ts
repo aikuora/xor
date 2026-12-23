@@ -4,10 +4,11 @@
 // public key, with no additional data and, as `info`, the canonical JSON of what it is sealed for:
 // the format, a model key's kind, the name it is entered under (the connector, the model provider
 // or the issuer), the project, the purpose (`connector`, `model` or `oidc-client`) and the ticket,
-// its keys in lexicographic order, which `JSON.stringify` keeps as written.
+// its keys in lexicographic order, which `JSON.stringify` keeps as written. A model key's sealed
+// credential names its kind too.
 import { AEAD_AES_128_GCM, CipherSuite, KDF_HKDF_SHA256, KEM_DHKEM_X25519_HKDF_SHA256 } from "hpke";
 
-import type { ClientSecretSealed } from "./generated/operation.ts";
+import type { ClientSecretSealed, ClientSecretSealedKind } from "./generated/operation.ts";
 
 const FORMAT = 1;
 
@@ -17,7 +18,7 @@ export interface Purpose {
   readonly purpose: "connector" | "model" | "oidc-client";
   readonly name: string;
   /** A model key's kind; nothing else names one. */
-  readonly kind?: string;
+  readonly kind?: ClientSecretSealedKind;
 }
 
 /** The project's key and the ticket a sealing names, as the platform answered them. */
@@ -55,6 +56,7 @@ export async function sealed(
     format: FORMAT,
     key: id,
     ticket,
+    ...kind,
     enc: Buffer.from(encapsulatedSecret).toString("base64url"),
     ciphertext: Buffer.from(ciphertext).toString("base64url"),
   };
