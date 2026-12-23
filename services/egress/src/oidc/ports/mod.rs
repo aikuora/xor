@@ -1,5 +1,5 @@
-//! What the OIDC requests need: each provider, reached only at its configured base URL, `vault`'s
-//! client secrets, and a clock, kept apart so the domain never reads the time.
+//! What the OIDC requests need: each provider, reached only at its configured base URL and key set
+//! origin, `vault`'s client secrets, and a clock, kept apart so the domain never reads the time.
 
 use std::future::Future;
 
@@ -17,7 +17,8 @@ pub enum PortError {
     Unavailable,
 }
 
-/// The trusted providers, each reached only at the base URL the operator configured for it.
+/// The trusted providers, each reached only at the base URL the operator configured for it, and
+/// its key set at the origin the operator configured for it, when there is one.
 pub trait ProviderSites: Send + Sync {
     /// The provider's discovery document.
     fn discovery(
@@ -25,7 +26,8 @@ pub trait ProviderSites: Send + Sync {
         provider: &Provider,
     ) -> impl Future<Output = Result<Discovery, PortError>> + Send;
 
-    /// The key set at `path` below the provider's base URL.
+    /// The key set at `path` at the provider's configured key set origin, or below its base URL
+    /// when it has none.
     fn keys(
         &self,
         provider: &Provider,

@@ -12,6 +12,9 @@ import type { ReactElement } from "react";
 
 import { ActLanding } from "./acts/landing.tsx";
 import { ApprovedPage } from "./approval/approved.tsx";
+import { addSearchOf, doneSearchOf } from "./apps/apps.ts";
+import { loadApps } from "./apps/data.ts";
+import { AddAppSection, AppsSection } from "./apps/sections.tsx";
 import { ReviewPage } from "./approval/review.tsx";
 import { KeySealedPage } from "./credentials/sealed.tsx";
 import { InvitationPage, RefusedPage, SignInPage } from "./invitation/screens.tsx";
@@ -162,6 +165,34 @@ const approvedRoute = createRoute({
   },
 });
 
+// The apps are read when one of their pages opens, not with the rest of the project, since no other
+// page draws them.
+const appsRoute = createRoute({
+  getParentRoute: () => governedRoute,
+  path: "apps",
+  loader: ({ params }) => loadApps(params.project),
+  component: Outlet,
+  errorComponent: Failed,
+});
+
+const appsListRoute = createRoute({
+  getParentRoute: () => appsRoute,
+  path: "/",
+  validateSearch: doneSearchOf,
+  component: function Apps(): ReactElement {
+    return <AppsSection issuers={appsRoute.useLoaderData()} search={appsListRoute.useSearch()} />;
+  },
+});
+
+const addAppRoute = createRoute({
+  getParentRoute: () => appsRoute,
+  path: "add",
+  validateSearch: addSearchOf,
+  component: function AddApp(): ReactElement {
+    return <AddAppSection issuers={appsRoute.useLoaderData()} search={addAppRoute.useSearch()} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   projectRoute.addChildren([
     invitationRoute,
@@ -175,6 +206,7 @@ const routeTree = rootRoute.addChildren([
       versionsRoute,
       reviewRoute,
       approvedRoute,
+      appsRoute.addChildren([appsListRoute, addAppRoute]),
     ]),
   ]),
 ]);

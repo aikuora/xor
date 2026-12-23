@@ -1,8 +1,15 @@
-//! Which of the calls a running run asks for may leave: one to an endpoint its tool uses, with a
-//! Grant that applies and a live credential, as the run's next call, up to `CALLS_MAX`, and at most
-//! one to an endpoint whose effect, as the project admin approved it with its Grant, is a write.
+//! Which of the calls a running run asks for may leave, each a step of the run: one to an endpoint
+//! its tool uses, with a Grant that applies and a live credential, as the run's next call, up to
+//! `CALLS_MAX`. A read is let out at once; a write waits for the approval of the person the run
+//! acts for. A replayed run gets each saved step's answer back, and a call that differs from the
+//! step saved at its sequence stops it.
 
-use crate::governance::{Endpoint, Standing};
+use std::collections::BTreeSet;
+
+use crate::governance::{Effect, Endpoint, Standing};
+use crate::ids::{ApprovalId, StepId};
+
+use super::RunState;
 
 /// The most calls one run may make.
 pub const CALLS_MAX: u32 = 16;
@@ -16,8 +23,10 @@ pub enum Refusal {
     CredentialRevoked,
     OutOfSequence,
     TooManyCalls,
-    /// A run writes at most once, since an approval covers its tool's input, not each call's body.
-    SecondWrite,
+    /// The call differs from the step saved at its sequence, so the replayed run stops.
+    Diverged,
+    /// The step was sent and its answer is not known, so it is never sent again.
+    Uncertain,
 }
 
 impl Refusal {
@@ -29,7 +38,8 @@ impl Refusal {
             Self::CredentialRevoked => "credential_revoked",
             Self::OutOfSequence => "out_of_sequence",
             Self::TooManyCalls => "too_many_calls",
-            Self::SecondWrite => "second_write",
+            Self::Diverged => "diverged",
+            Self::Uncertain => "uncertain",
         }
     }
 }
@@ -42,170 +52,204 @@ pub struct Sent {
     pub path: String,
 }
 
-impl Sent {
-    fn went_to(&self, endpoint: &Endpoint) -> bool {
-        self.connector == endpoint.connector
-            && self.method == endpoint.method.as_str()
-            && self.path == endpoint.path
-    }
-}
-
 /// What decides one call a running run asks for, read together: the endpoint as its tool uses it,
-/// where its Grant and its connector's credential stand, every endpoint a Grant of the tool approved
-/// as a write, revoked ones included, and the run's calls recorded so far.
+/// whether it reads or writes, the facts it declares in the body, and where its Grant and its
+/// connector's credential stand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallFacts {
     pub endpoint: Endpoint,
+    pub effect: Effect,
+    /// `None` for a Grant a fixture keeps without a declaration.
+    pub body_facts: Option<BTreeSet<String>>,
     pub grant: Standing,
     pub credential: Standing,
-    pub writes: Vec<Endpoint>,
-    pub sent: Vec<Sent>,
 }
 
-/// Whether the call `facts` describe may leave as the run's call of `sequence`. A recorded call
-/// counts as a write when it went where any write Grant of the tool points, so a Grant changed or
-/// revoked since never lets a second write through.
-pub fn judge(facts: &CallFacts, sequence: u32) -> Result<(), Refusal> {
+/// Whether the Grant and the credential `facts` read let the call leave now.
+pub fn judge(facts: &CallFacts) -> Result<(), Refusal> {
     if facts.grant != Standing::Applies {
         return Err(Refusal::NoGrant);
     }
     if facts.credential != Standing::Applies {
         return Err(Refusal::CredentialRevoked);
     }
-    if sequence > CALLS_MAX {
-        return Err(Refusal::TooManyCalls);
-    }
-    let next = u32::try_from(facts.sent.len())
-        .unwrap_or(u32::MAX)
-        .saturating_add(1);
-    if sequence != next {
-        return Err(Refusal::OutOfSequence);
-    }
-    let writes = facts.writes.contains(&facts.endpoint);
-    let wrote = facts
-        .sent
-        .iter()
-        .any(|sent| facts.writes.iter().any(|write| sent.went_to(write)));
-    if writes && wrote {
-        return Err(Refusal::SecondWrite);
-    }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::governance::Method;
-    use crate::ids::{GrantId, RevocationId};
+/// Where a step stands: let out and not yet recorded, waiting for its approval, recorded and sent,
+/// answered, sent with no answer known, or never let out because the person who asked rejected it
+/// or let its approval expire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Allowed,
+    Waiting,
+    Sent,
+    Answered,
+    Uncertain,
+    Rejected,
+    Expired,
+}
 
-    use super::*;
-
-    fn endpoint(name: &str, method: Method) -> Endpoint {
-        Endpoint {
-            connector: "notes".to_owned(),
-            name: name.to_owned(),
-            method,
-            path: format!("/notes/{name}"),
+impl StepState {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "allowed" => Some(Self::Allowed),
+            "waiting" => Some(Self::Waiting),
+            "sent" => Some(Self::Sent),
+            "answered" => Some(Self::Answered),
+            "uncertain" => Some(Self::Uncertain),
+            "rejected" => Some(Self::Rejected),
+            "expired" => Some(Self::Expired),
+            _ => None,
         }
     }
 
-    fn sent(to: &Endpoint) -> Sent {
-        Sent {
-            connector: to.connector.clone(),
-            method: to.method.as_str().to_owned(),
-            path: to.path.clone(),
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Waiting => "waiting",
+            Self::Sent => "sent",
+            Self::Answered => "answered",
+            Self::Uncertain => "uncertain",
+            Self::Rejected => "rejected",
+            Self::Expired => "expired",
         }
     }
 
-    /// A call to `asked`, with `create` the tool's one write, after `sent`.
-    fn facts(asked: &Endpoint, sent: &[Endpoint]) -> CallFacts {
-        CallFacts {
-            endpoint: asked.clone(),
-            grant: Standing::Applies,
-            credential: Standing::Applies,
-            writes: vec![endpoint("create", Method::Post)],
-            sent: sent.iter().map(self::sent).collect(),
+    /// Where a run whose attempt ended waiting on a step in this state goes: it waits while the
+    /// step does, ends as the step's answer ended it, or is queued again once the step was let out.
+    pub fn run_after_wait(self) -> RunState {
+        match self {
+            Self::Waiting => RunState::Waiting,
+            Self::Rejected => RunState::Rejected,
+            Self::Expired => RunState::Expired,
+            Self::Allowed | Self::Sent | Self::Answered | Self::Uncertain => RunState::Queued,
         }
-    }
-
-    fn revoked() -> Standing {
-        let grant = GrantId::parse("4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d").unwrap();
-        Standing::Revoked(RevocationId::from(grant))
-    }
-
-    #[test]
-    fn the_next_call_leaves_while_its_grant_and_credential_allow_it() {
-        let list = endpoint("list", Method::Get);
-        assert_eq!(judge(&facts(&list, &[]), 1), Ok(()));
-        assert_eq!(
-            judge(&facts(&list, &[list.clone(), list.clone()]), 3),
-            Ok(())
-        );
-        let mut ungranted = facts(&list, &[]);
-        ungranted.grant = revoked();
-        assert_eq!(judge(&ungranted, 1), Err(Refusal::NoGrant));
-        ungranted.grant = Standing::Missing;
-        assert_eq!(judge(&ungranted, 1), Err(Refusal::NoGrant));
-        let mut keyless = facts(&list, &[]);
-        keyless.credential = revoked();
-        assert_eq!(judge(&keyless, 1), Err(Refusal::CredentialRevoked));
-    }
-
-    #[test]
-    fn only_the_next_sequence_up_to_the_most_calls_leaves() {
-        let list = endpoint("list", Method::Get);
-        let one = facts(&list, std::slice::from_ref(&list));
-        for wrong in [0, 1, 3] {
-            assert_eq!(judge(&one, wrong), Err(Refusal::OutOfSequence), "{wrong}");
-        }
-        let full = facts(&list, &vec![list.clone(); 16]);
-        assert_eq!(judge(&full, 17), Err(Refusal::TooManyCalls));
-        let fifteen = facts(&list, &vec![list.clone(); 15]);
-        assert_eq!(judge(&fifteen, 16), Ok(()));
-    }
-
-    #[test]
-    fn a_run_writes_once_and_reads_beyond_it() {
-        let create = endpoint("create", Method::Post);
-        let list = endpoint("list", Method::Get);
-        assert_eq!(
-            judge(&facts(&create, std::slice::from_ref(&list)), 2),
-            Ok(())
-        );
-        assert_eq!(
-            judge(&facts(&list, std::slice::from_ref(&create)), 2),
-            Ok(())
-        );
-        assert_eq!(
-            judge(&facts(&create, &[list.clone(), create.clone()]), 3),
-            Err(Refusal::SecondWrite)
-        );
-        let mut two_writes = facts(&endpoint("delete", Method::Delete), &[create]);
-        two_writes.writes.push(endpoint("delete", Method::Delete));
-        assert_eq!(judge(&two_writes, 2), Err(Refusal::SecondWrite));
-    }
-
-    #[test]
-    fn refusals_have_the_names_the_work_contract_lists() {
-        // A new refusal does not compile here until it is matched: list it in the contract too.
-        let listed = |refusal: Refusal| match refusal {
-            Refusal::NotRunning
-            | Refusal::NotUsed
-            | Refusal::NoGrant
-            | Refusal::CredentialRevoked
-            | Refusal::OutOfSequence
-            | Refusal::TooManyCalls
-            | Refusal::SecondWrite => protocol::CALL_REFUSALS.contains(&refusal.as_str()),
-        };
-        let every = [
-            Refusal::NotRunning,
-            Refusal::NotUsed,
-            Refusal::NoGrant,
-            Refusal::CredentialRevoked,
-            Refusal::OutOfSequence,
-            Refusal::TooManyCalls,
-            Refusal::SecondWrite,
-        ];
-        assert!(every.into_iter().all(listed));
-        assert_eq!(every.len(), protocol::CALL_REFUSALS.len());
     }
 }
+
+/// How a step was decided the first time its run asked for it: let out at once, as a read is, or
+/// made to wait for its approval, as a write is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepDecision {
+    Send,
+    Wait,
+}
+
+impl StepDecision {
+    pub fn of(effect: Effect) -> Self {
+        match effect {
+            Effect::Read => Self::Send,
+            Effect::Write => Self::Wait,
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "send" => Some(Self::Send),
+            "wait" => Some(Self::Wait),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Wait => "wait",
+        }
+    }
+
+    /// Where a new step of this decision starts.
+    pub fn first(self) -> StepState {
+        match self {
+            Self::Send => StepState::Allowed,
+            Self::Wait => StepState::Waiting,
+        }
+    }
+}
+
+/// A step as it is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub id: StepId,
+    pub sequence: u32,
+    pub endpoint: Endpoint,
+    /// Its facts in canonical form.
+    pub facts: String,
+    pub decision: StepDecision,
+    pub state: StepState,
+    pub approval: Option<ApprovalId>,
+}
+
+impl Step {
+    /// Whether the call of `endpoint` with `facts` is this step's.
+    pub fn is(&self, endpoint: &Endpoint, facts: &str) -> bool {
+        self.endpoint == *endpoint && self.facts == facts
+    }
+}
+
+/// What a run saved, read as one of its calls is decided: the step at the call's sequence, if any,
+/// how many steps it has, and whether one of them waits for its approval or was not approved, so
+/// no call after it is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Steps {
+    pub saved: Option<Step>,
+    pub count: u32,
+    pub waits: bool,
+}
+
+/// What the call route does with a call a running run asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Send the saved step: a read not recorded yet, or an approved write.
+    Send(StepId),
+    /// Give back the saved step's answer; nothing leaves.
+    Replay(StepId),
+    /// The saved step still waits for its approval.
+    Wait,
+    /// Save the call as the run's next step, decided so.
+    Save(StepDecision),
+    Refused(Refusal),
+}
+
+/// What to do with the call `facts` describe, of `sequence`, with `asked` its facts in canonical
+/// form, given what its run saved. A saved step is decided as it was; only a step that may still
+/// leave is judged on its Grant and credential again, so a revocation since its approval refuses
+/// it. While a step waits, the run's attempt ends there, so no call after it is saved.
+pub fn next(steps: &Steps, (sequence, asked): (u32, &str), facts: &CallFacts) -> Next {
+    if let Some(step) = &steps.saved {
+        return again(step, asked, facts);
+    }
+    if let Err(refusal) = judge(facts) {
+        return Next::Refused(refusal);
+    }
+    if sequence > CALLS_MAX {
+        return Next::Refused(Refusal::TooManyCalls);
+    }
+    if sequence != steps.count.saturating_add(1) {
+        return Next::Refused(Refusal::OutOfSequence);
+    }
+    if steps.waits {
+        return Next::Wait;
+    }
+    Next::Save(StepDecision::of(facts.effect))
+}
+
+/// What to do with a call asked again at the sequence of the saved `step`.
+fn again(step: &Step, asked: &str, facts: &CallFacts) -> Next {
+    if !step.is(&facts.endpoint, asked) {
+        return Next::Refused(Refusal::Diverged);
+    }
+    match step.state {
+        StepState::Answered => Next::Replay(step.id.clone()),
+        StepState::Sent | StepState::Uncertain => Next::Refused(Refusal::Uncertain),
+        StepState::Waiting | StepState::Rejected | StepState::Expired => Next::Wait,
+        StepState::Allowed => match judge(facts) {
+            Ok(()) => Next::Send(step.id.clone()),
+            Err(refusal) => Next::Refused(refusal),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;

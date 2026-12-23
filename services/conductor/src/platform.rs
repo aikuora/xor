@@ -1,6 +1,6 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
-//! run's end moves, and what the operator configured for `console` and for the issuers a project
-//! may trust, shared by every request handler.
+//! run's end moves, and what the operator configured for `console`, for the issuers a project may
+//! trust, for platform tokens and for approvals, shared by every request handler.
 
 use std::sync::Arc;
 
@@ -9,17 +9,19 @@ use sqlx::PgPool;
 use crate::agents::{EgressModels, PgAgents, SessionTurns, Streams};
 use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
-use crate::governance::PgGovernance;
-use crate::identity::{Console, EgressApi, PgIdentity};
+use crate::governance::{ApprovalLifetime, PgGovernance};
+use crate::identity::{Console, EgressApi, PgIdentity, Signing};
 use crate::metering::PgMetering;
 use crate::record::{PgRecord, Turns};
 use crate::runs::{PgRuns, Sessions};
 use crate::tenancy::{Issuers, PgTenancy};
+use crate::trees::PgTrees;
 use crate::vault::VaultApi;
 
 #[derive(Clone)]
 pub struct Platform {
     pub governance: PgGovernance,
+    pub trees: PgTrees,
     pub runs: PgRuns,
     pub record: PgRecord,
     pub tenancy: PgTenancy,
@@ -44,6 +46,10 @@ pub struct Platform {
     pub console: Console,
     /// The issuers a project may trust when it is made.
     pub issuers: Issuers,
+    /// The keys platform tokens are signed with, and how long each lasts.
+    pub signing: Signing,
+    /// How long an approval waits for its answer.
+    pub approvals: ApprovalLifetime,
 }
 
 /// The other units conductor asks.
@@ -53,17 +59,27 @@ pub struct Units {
     pub models: EgressModels,
 }
 
+/// What the operator configured: where `console` is served, the issuers a project may trust, how
+/// platform tokens are signed, and how long an approval waits.
+pub struct Configured {
+    pub console: Console,
+    pub issuers: Issuers,
+    pub signing: Signing,
+    pub approvals: ApprovalLifetime,
+}
+
 impl Platform {
-    pub fn new(pool: &PgPool, units: Units, console: Console, issuers: Issuers) -> Self {
+    pub fn new(pool: &PgPool, units: Units, configured: Configured) -> Self {
         Self {
             governance: PgGovernance::new(pool.clone()),
+            trees: PgTrees,
             runs: PgRuns::new(pool.clone()),
             record: PgRecord::new(pool.clone()),
             tenancy: PgTenancy::new(pool.clone()),
             deploys: PgDeploys::new(pool.clone()),
             identity: PgIdentity::new(pool.clone()),
             credentials: PgCredentials::new(pool.clone()),
-            metering: PgMetering,
+            metering: PgMetering::new(pool.clone()),
             agents: PgAgents::new(pool.clone()),
             streams: Streams::new(pool.clone()),
             turns: Arc::new(SessionTurns),
@@ -71,8 +87,10 @@ impl Platform {
             vault: units.vault,
             egress: units.egress,
             models: units.models,
-            console,
-            issuers,
+            console: configured.console,
+            issuers: configured.issuers,
+            signing: configured.signing,
+            approvals: configured.approvals,
         }
     }
 }
@@ -90,12 +108,14 @@ pub mod testing {
     use sqlx::PgPool;
 
     use crate::agents::EgressModels;
-    use crate::identity::{Address, Console, EgressApi, Lifetime};
+    use crate::governance::ApprovalLifetime;
+    use crate::identity::testing::key_line;
+    use crate::identity::{Address, Console, EgressApi, Lifetime, Signing, TokenKeys};
     use crate::record::ModelCallTime;
     use crate::tenancy::Issuers;
     use crate::vault::VaultApi;
 
-    use super::{Platform, Units};
+    use super::{Configured, Platform, Units};
 
     /// The platform's address in tests.
     pub const ORIGIN: &str = "https://xor.acme.example";
@@ -116,6 +136,20 @@ pub mod testing {
             egress: EgressApi::new(egress.unwrap_or(NOWHERE)).unwrap(),
             models: EgressModels::new(egress.unwrap_or(NOWHERE), ModelCallTime::default()).unwrap(),
         };
-        Platform::new(pool, units, console(Lifetime::default()), Issuers::Https)
+        let configured = Configured {
+            console: console(Lifetime::default()),
+            issuers: Issuers::Https,
+            signing: signing(),
+            approvals: ApprovalLifetime::default(),
+        };
+        Platform::new(pool, units, configured)
+    }
+
+    /// Platform tokens signed with a key made for one test, lasting the default lifetime.
+    pub fn signing() -> Signing {
+        Signing {
+            keys: TokenKeys::read(&key_line()).unwrap(),
+            lifetime: crate::identity::TokenLifetime::default(),
+        }
     }
 }

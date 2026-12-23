@@ -91,6 +91,37 @@ impl Served {
     }
 }
 
+impl Served {
+    /// Puts `body` as `content_type` at `operation` with `values` in its path parameters, in
+    /// order, and gives its answer once its contract declares it.
+    ///
+    /// # Errors
+    ///
+    /// When the call fails, or its contract does not declare the answer.
+    pub async fn put(
+        &self,
+        operation: &Operation<'_>,
+        values: &[&str],
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Result<Answer, String> {
+        let path = fill(operation.path, values);
+        let answer = self
+            .client
+            .put(&path, content_type, body)
+            .await
+            .map_err(|error| error.to_string())?;
+        declared(
+            operation.contract,
+            operation.method,
+            operation.path,
+            answer.status,
+            &answer.body,
+        )?;
+        Ok(answer)
+    }
+}
+
 /// `path` with each `{parameter}` replaced by the next of `values`.
 fn fill(path: &str, values: &[&str]) -> String {
     let mut filled = String::new();

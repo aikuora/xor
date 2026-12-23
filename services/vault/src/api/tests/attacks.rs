@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use protocol::{Purpose, SEALED_MAX_BYTES};
+use protocol::{CALL_BODY_MAX_BYTES, CALL_MAX_BYTES, Purpose, SEALED_MAX_BYTES};
 use serde_json::{Value, json};
 
 use crate::database::testing::{OTHER_PROJECT, PROJECT};
@@ -203,7 +203,9 @@ async fn an_oversized_sealed_credential_is_refused_in_postgres() {
     );
     assert_eq!(store(&stack.vault, NOTES, &oversized).await, 413);
     let mut asked = connector(PROJECT, "notes");
-    asked["request"]["path"] = "A".repeat(4 * SEALED_MAX_BYTES).into();
+    asked["request"]["facts"] = "\\".repeat(CALL_BODY_MAX_BYTES).into();
+    assert_eq!(open(&stack.vault, &asked).await.0, 200, "the longest facts");
+    asked["request"]["path"] = "A".repeat(CALL_MAX_BYTES).into();
     assert_eq!(open(&stack.vault, &asked).await.0, 413);
     assert_eq!(kept(&stack).await, 0);
 }

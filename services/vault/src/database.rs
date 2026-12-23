@@ -75,7 +75,11 @@ pub mod testing {
             .with_wait_for(WaitFor::message_on_stdout(ready))
             .with_wait_for(WaitFor::message_on_stderr(ready))
             .with_exposed_port(5432.tcp())
-            .with_env_var("POSTGRES_PASSWORD", "postgres");
+            .with_env_var("POSTGRES_PASSWORD", "postgres")
+            .with_label(
+                "xor.test-owner",
+                std::env::var("XOR_TEST_OWNER").unwrap_or_default(),
+            );
         let container = image.start().await.unwrap();
         let address = format!(
             "{}:{}",

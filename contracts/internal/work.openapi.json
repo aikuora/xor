@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/builds/next": {
@@ -54,7 +54,7 @@
     },
     "/internal/v1/projects/{project_id}/builds/{version_id}": {
       "post": {
-        "summary": "How a version's build ended: the manifest `sandbox` read twice alike, which conductor then reads\ninto the project format, or why the build refused the version.",
+        "summary": "How a version's build ended: the manifest `sandbox` read twice alike, with the SHA-256 of the\ncomponent it sent, which conductor then reads into the project format, or why the build refused\nthe version. A manifest makes the version active, in the same transaction, only if the component\nkept for it has that SHA-256; otherwise the version still builds and is handed out again.",
         "operationId": "finishBuild",
         "parameters": [
           {
@@ -91,7 +91,64 @@
             "description": "Kept."
           },
           "400": {
-            "description": "Not exactly one of a manifest and a refusal, or one over its limit.",
+            "description": "Not exactly one of a manifest with its component's SHA-256 and a refusal, or one over its limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such version is building, or the component kept for it does not have the SHA-256 the result names.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/builds/{version_id}/component": {
+      "put": {
+        "summary": "The component a version's build compiled, sent before its result: stored, or replacing the one\nsent before, only while the version builds, so no component replaces an active version's.",
+        "operationId": "keepComponent",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The component's bytes, at most 64 MiB.",
+          "content": {
+            "application/wasm": {}
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Kept for the version."
+          },
+          "400": {
+            "description": "The component's bytes could not be read whole, as when the connection dropped while they were sent; nothing is kept.",
             "content": {
               "application/json": {
                 "schema": {
@@ -109,13 +166,33 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "The component is larger than 64 MiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not `application/wasm`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
     },
     "/internal/v1/projects/{project_id}/runs/{run_id}/calls": {
       "post": {
-        "summary": "Decides a call a running run asks for: `send` with its request only for the run's next call,\nup to 16, to an endpoint its tool uses with a Grant that applies and a live credential, and at\nmost one call to an endpoint whose Grant approved it as a write; `refused` with why otherwise.\nOnly a refusal a revocation caused is recorded, naming the run and the revocation, once; the\nrecord checks the request again before it leaves.",
+        "summary": "Decides a call a running run asks for, as a step of the run: `send` with its request for the\nrun's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live\ncredential, when it reads or once its write was approved, naming the facts its endpoint declares\nin the body and its step's facts in canonical form; `wait` for a write, which waits for\nthe approval of the person the run acts for; `replay` with the answer a step got in an earlier\nattempt, which does not leave again; `refused` with why otherwise, among them a call that\ndiffers from its saved step and a step sent with no answer known. A body that is not the call's\nfacts, as its endpoint declares them, is refused before any step is saved. A refusal a revocation\ncaused is recorded naming the run and the revocation, once; any other, a call over its limits\nor whose body is not its facts among them, with the person the run acts for, within the\nrecord's cap, past which it gets the same answer and leaves no entry. The record checks the\nrequest again before it leaves.",
         "operationId": "askCall",
         "parameters": [
           {
@@ -149,7 +226,7 @@
         },
         "responses": {
           "200": {
-            "description": "Decided: the request to carry to egress, or why the call may not leave.",
+            "description": "Decided: the request to carry to egress, the answer saved for its step, that it waits for its approval, or why it may not leave.",
             "content": {
               "application/json": {
                 "schema": {
@@ -159,7 +236,7 @@
             }
           },
           "400": {
-            "description": "The asked call is over its limits.",
+            "description": "The asked call is over its limits, or its body is not its facts: not a JSON object of the fields its endpoint declares, with a key given twice, a number not in its shortest form or an integer beyond 2^53 - 1 in magnitude.",
             "content": {
               "application/json": {
                 "schema": {
@@ -183,7 +260,7 @@
     },
     "/internal/v1/projects/{project_id}/runs/{run_id}/result": {
       "post": {
-        "summary": "Stores a running run's result.",
+        "summary": "Stores how a running run's attempt ended, and its time in `sandbox`.",
         "operationId": "finishRun",
         "parameters": [
           {
@@ -217,7 +294,7 @@
         },
         "responses": {
           "204": {
-            "description": "Stored."
+            "description": "Stored: the run ended, or, for `waiting`, waits for its call's approval or is queued again once that came."
           },
           "400": {
             "description": "The result is not valid: an unknown outcome, or an output over its limit.",
@@ -230,7 +307,51 @@
             }
           },
           "409": {
-            "description": "The run is not running.",
+            "description": "The run is not running, or it reports `waiting` with no call that waits for its approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/projects/{project_id}/versions/{version_id}/component": {
+      "get": {
+        "summary": "The component an active version's build kept, which each run of that version loads its tool\nfrom, once its SHA-256 is the one the run's work names.",
+        "operationId": "versionComponent",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The component's bytes.",
+            "content": {
+              "application/wasm": {}
+            }
+          },
+          "404": {
+            "description": "No active version keeps a component by that id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -244,7 +365,7 @@
     },
     "/internal/v1/projects/{project_id}/work": {
       "post": {
-        "summary": "Hands out one queued run, once, and marks it running.",
+        "summary": "Hands out one queued run, once, and marks it running, with its version and the SHA-256 of the\ncomponent that version's build kept, which is the only component its tool may run from.",
         "operationId": "handOutWork",
         "parameters": [
           {
@@ -259,7 +380,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A run to execute.",
+            "description": "A run to execute, with its version's component.",
             "content": {
               "application/json": {
                 "schema": {
@@ -305,6 +426,32 @@
   },
   "components": {
     "schemas": {
+      "Answer": {
+        "type": "object",
+        "description": "The external system's answer, as `egress` gives it.",
+        "required": [
+          "status",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 599,
+            "minimum": 100
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": "{\"id\":1,\"text\":\"hello\"}",
+            "status": 201
+          }
+        ]
+      },
       "AskedCall": {
         "type": "object",
         "description": "A call a run's tool asks to make: its sequence within the run, the endpoint as\n`<connector>.<endpoint>`, and the body it would send.",
@@ -316,6 +463,7 @@
         "properties": {
           "body": {
             "type": "string",
+            "description": "At most 65,536 bytes of UTF-8.",
             "maxLength": 65536
           },
           "endpoint": {
@@ -365,8 +513,16 @@
       },
       "BuildResult": {
         "type": "object",
-        "description": "How a build ended: the manifest read twice and alike, or why the version is refused. Exactly\none of the two is present.",
+        "description": "How a build ended: the manifest read twice and alike, with the SHA-256 of the component it was\nread from, which the build sent before, or why the version is refused. Exactly one of a manifest\nand a refusal is present, and the component's SHA-256 only with the manifest.",
         "properties": {
+          "component_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 of the component the manifest was read from, in lowercase hexadecimal: the\nversion becomes active only if the component kept for it has this SHA-256.",
+            "pattern": "^[0-9a-f]{64}$"
+          },
           "manifest": {
             "type": [
               "string",
@@ -385,6 +541,7 @@
         "additionalProperties": false,
         "examples": [
           {
+            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
             "manifest": "{\"format\":1,\"connectors\":[],\"tools\":[]}"
           },
           {
@@ -394,15 +551,27 @@
       },
       "CallDecision": {
         "type": "object",
-        "description": "What `conductor` decided about an asked call: `send`, with the request to carry to `egress`, or\n`refused`, with why. Exactly one of `request` and `reason` is present.",
+        "description": "What `conductor` decided about an asked call: `send`, with the request to carry to `egress`;\n`replay`, with the answer saved for the step at its sequence, which does not leave again;\n`wait`, when the call writes and waits for its approval, so the run's attempt ends; or\n`refused`, with why. `request`, `answer` and `reason` come only with their own decision.",
         "required": [
           "decision"
         ],
         "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Answer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "decision": {
             "type": "string",
             "enum": [
               "send",
+              "replay",
+              "wait",
               "refused"
             ]
           },
@@ -415,7 +584,8 @@
               "credential_revoked",
               "out_of_sequence",
               "too_many_calls",
-              "second_write"
+              "diverged",
+              "uncertain"
             ]
           },
           "request": {
@@ -435,17 +605,60 @@
             "decision": "send",
             "request": {
               "connector": "notes",
+              "declaration": {
+                "body": [
+                  "text"
+                ]
+              },
               "endpoint": "create",
+              "facts": "{\"text\":\"hello\"}",
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
               "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "sequence": 1
+              "sequence": 1,
+              "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
             }
           },
           {
+            "answer": {
+              "body": "{\"id\":1,\"text\":\"hello\"}",
+              "status": 201
+            },
+            "decision": "replay"
+          },
+          {
+            "decision": "wait"
+          },
+          {
             "decision": "refused",
-            "reason": "second_write"
+            "reason": "diverged"
+          }
+        ]
+      },
+      "Declaration": {
+        "type": "object",
+        "description": "What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with\nit: the facts that travel in the body, the one place a run's call carries facts.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name of each fact the endpoint declares in the body, the only fields a body may hold; at\nmost 64, as many as an endpoint may declare.",
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": [
+              "text"
+            ]
           }
         ]
       },
@@ -492,15 +705,17 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe step `conductor` saved for it, the call's sequence within the run, the endpoint's\ndeclaration and the call's facts. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "step_id",
           "sequence",
           "connector",
           "endpoint",
           "method",
-          "path"
+          "path",
+          "facts"
         ],
         "properties": {
           "connector": {
@@ -508,11 +723,27 @@
             "maxLength": 64,
             "minLength": 1
           },
+          "declaration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Declaration",
+                "description": "The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant\nkept without one, which takes any field of the body as a fact."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "endpoint": {
             "type": "string",
             "description": "The endpoint's name within its connector, by which the tool calls it.",
             "maxLength": 64,
             "minLength": 1
+          },
+          "facts": {
+            "type": "string",
+            "description": "The call's facts in canonical form, as its step keeps them, the empty text when it has none:\nfor a write, the facts its person approved. Its body holds exactly these, and the body that\nleaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.",
+            "maxLength": 65536
           },
           "method": {
             "type": "string",
@@ -542,41 +773,62 @@
             "format": "int32",
             "description": "The call's place among the run's calls, from 1.",
             "minimum": 1
+          },
+          "step_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The step the call is: the run's call of this sequence, as `conductor` saved it when the run\nfirst asked for it."
           }
         },
         "additionalProperties": false,
         "examples": [
           {
             "connector": "notes",
+            "declaration": {
+              "body": [
+                "text"
+              ]
+            },
             "endpoint": "create",
+            "facts": "{\"text\":\"hello\"}",
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "sequence": 1
+            "sequence": 1,
+            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
           }
         ]
       },
       "RunResult": {
         "type": "object",
-        "description": "How a run ended.",
+        "description": "How a run's attempt ended: its tool returned or failed, which ends the run; one of its calls\nwaits for its approval, which ends only the attempt; or a replayed call differed from the step\nsaved at its sequence, which ends the run with no new effect.",
         "required": [
           "outcome",
           "output",
-          "startup_micros"
+          "startup_micros",
+          "run_micros"
         ],
         "properties": {
           "outcome": {
             "type": "string",
             "enum": [
               "succeeded",
-              "failed"
+              "failed",
+              "waiting",
+              "diverged"
             ]
           },
           "output": {
             "type": "string",
-            "description": "The tool's output, or why its run failed; a tool that returned more is reported `failed`\nwith `the tool's output is too large`.",
+            "description": "The tool's output, or why its run failed, waits or diverged; a tool that returned more is\nreported `failed` with `the tool's output is too large`.",
             "maxLength": 65536
+          },
+          "run_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The attempt's time in `sandbox`, from taking the run to its end, its start included.",
+            "minimum": 0
           },
           "startup_micros": {
             "type": "integer",
@@ -589,24 +841,40 @@
           {
             "outcome": "succeeded",
             "output": "{\"id\":1,\"text\":\"hello\"}",
+            "run_micros": 48210,
             "startup_micros": 1830
           },
           {
             "outcome": "failed",
             "output": "the call could not be recorded",
+            "run_micros": 30120,
             "startup_micros": 1910
+          },
+          {
+            "outcome": "waiting",
+            "output": "",
+            "run_micros": 9050,
+            "startup_micros": 1790
           }
         ]
       },
       "Work": {
         "type": "object",
-        "description": "One run handed out to `sandbox`: its tool and the input it runs with. Each call the tool makes\nis asked for on its own.",
+        "description": "One run handed out to `sandbox`: its tool, the input it runs with, and its version with the\nSHA-256 of the component that version's build kept, which `sandbox` loads its tool from. Each\ncall the tool makes is asked for on its own.",
         "required": [
           "run_id",
           "tool",
           "input"
         ],
         "properties": {
+          "component_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SHA-256 of the component the version's build kept, in lowercase hexadecimal. Absent\nwith no version, and for a version made active before its build kept a component.",
+            "pattern": "^[0-9a-f]{64}$"
+          },
           "input": {
             "type": "object"
           },
@@ -618,10 +886,27 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run's version: the project's newest active version when the tool call was asked for.\nAbsent for a run of a project with no version."
           }
         },
         "additionalProperties": false,
         "examples": [
+          {
+            "component_sha256": "9f2c1d0e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f10",
+            "input": {
+              "text": "hello"
+            },
+            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
+            "tool": "add_note",
+            "version_id": "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60"
+          },
           {
             "input": {
               "text": "hello"

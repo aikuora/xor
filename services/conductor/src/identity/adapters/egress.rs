@@ -1,6 +1,6 @@
 //! `egress`'s outbound requests API, the only way conductor reaches an OIDC provider: a provider's
-//! authorization endpoint and key set, and the code exchange with the project's client secret,
-//! which `egress` opens and conductor never sees.
+//! key set, with its authorization endpoint when one may sign in through it, and the code exchange
+//! with the project's client secret, which `egress` opens and conductor never sees.
 
 use link::{ClientError, Link};
 use protocol::{OidcProvider, OidcProviderRequest, OidcToken, OidcTokenRequest};

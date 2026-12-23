@@ -1,6 +1,7 @@
 //! What an admin act's effect needs from the modules it changes: governance for approving a
 //! version, credentials for entering and revoking a connector's credential or a model provider's
-//! key, and `vault` for the project's key a credential is sealed for.
+//! key, tenancy for adding and removing an app, and `vault` for the project's key a credential is
+//! sealed for.
 
 use std::future::Future;
 
@@ -23,6 +24,14 @@ pub enum EffectRefusal {
     OtherTicket,
     #[error("the sealed key is not sealed for the kind of its model provider")]
     OtherKind,
+    #[error("the project does not trust the app's issuer")]
+    Untrusted,
+    #[error("a project lists that app at the issuer already")]
+    AppListed,
+    #[error("that is the project's own platform client at the issuer, whose tokens are console's")]
+    PlatformClient,
+    #[error("the project lists no such app")]
+    NoApp,
     #[error(transparent)]
     Vault(#[from] VaultError),
     #[error(transparent)]
@@ -74,4 +83,18 @@ pub trait Effects: Sync {
         acting: (&ProjectId, &PersonId),
         name: &str,
     ) -> impl Future<Output = Result<RevocationId, EffectRefusal>> + Send;
+
+    /// Adds the app `(issuer, client_id)`, recorded with its person; the secret it is given.
+    fn add_app(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        app: (&str, &str),
+    ) -> impl Future<Output = Result<String, EffectRefusal>> + Send;
+
+    /// Removes the app `(issuer, client_id)`, recorded with its person.
+    fn remove_app(
+        &self,
+        acting: (&ProjectId, &PersonId),
+        app: (&str, &str),
+    ) -> impl Future<Output = Result<(), EffectRefusal>> + Send;
 }

@@ -13,11 +13,37 @@ pub use steps::{KeptOutcome, KeptStep};
 use crate::governance::Standing;
 use crate::ids::RevocationId;
 
+/// How many refusals of one person are recorded per period; any more within it get the same
+/// answer and leave no entry, so no one floods the record and no answer says the cap was reached.
+pub const REFUSALS_MAX: u32 = 5;
+/// The period over which a person's refusals are counted, in seconds.
+pub const REFUSAL_PERIOD_SECONDS: u32 = 3600;
+
 /// What an entry records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
+    /// The person who asked approved a step's exact effect with a node of its tree.
     ApprovalApproved,
+    /// The person who asked rejected a step's exact effect with a node of its tree.
+    ApprovalRejected,
+    /// An approval outlived its lifetime unanswered.
+    ApprovalExpired,
+    /// A person's read or answer of an approval was refused.
+    ApprovalRefused,
+    /// A person's tool call, or their read of one, was refused.
+    ToolCallRefused,
+    /// A person's request to a session's route was refused.
+    SessionRefused,
     ExternalCall,
+    /// A run's call was refused at the call route or the record route, for a reason no
+    /// revocation caused, with the person the run acts for.
+    ExternalCallRefused,
+    /// A run's first attempt started, which counts its tool call.
+    RunStarted,
+    /// A run's attempt ended at a call that waits for its approval; the run goes on in a later
+    /// attempt.
+    RunWaiting,
+    /// A run ended, as its last attempt ended it or a revocation failed it before it ran again.
     RunFinished,
     /// A person a trusted provider vouched for was refused a session in console.
     SignInRefused,
@@ -33,8 +59,10 @@ pub enum EntryKind {
     CredentialRevoked,
     /// A running run's call was refused, because a revocation ended what it needed.
     CallRefused,
-    /// A recorded call outlived the time a call may take while its run had not ended, so whether
-    /// it reached its host is not known.
+    /// A recorded call's answer, with the credential struck, saved as its step's.
+    CallAnswered,
+    /// A recorded call got no answer within the time a call may take, or outlived it while its run
+    /// had not ended, so whether it reached its host is not known.
     CallUncertain,
     /// A model call about to leave.
     ModelCall,
@@ -47,12 +75,24 @@ pub enum EntryKind {
     ModelCallUncertain,
     /// A model call the record refused, naming why.
     ModelCallRefused,
+    /// A project admin added an app of a trusted provider.
+    AppAdded,
+    /// A project admin removed an app.
+    AppRemoved,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 16] = [
+const NAMES: [(EntryKind, &str); 27] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
+    (EntryKind::ApprovalRejected, "approval.rejected"),
+    (EntryKind::ApprovalExpired, "approval.expired"),
+    (EntryKind::ApprovalRefused, "approval.refused"),
+    (EntryKind::ToolCallRefused, "tool_call.refused"),
+    (EntryKind::SessionRefused, "session.refused"),
     (EntryKind::ExternalCall, "external_call"),
+    (EntryKind::ExternalCallRefused, "external_call.refused"),
+    (EntryKind::RunStarted, "run.started"),
+    (EntryKind::RunWaiting, "run.waiting"),
     (EntryKind::RunFinished, "run.finished"),
     (EntryKind::SignInRefused, "sign_in.refused"),
     (EntryKind::InvitationRedeemed, "invitation.redeemed"),
@@ -61,12 +101,15 @@ const NAMES: [(EntryKind, &str); 16] = [
     (EntryKind::GrantRevoked, "grant.revoked"),
     (EntryKind::CredentialRevoked, "credential.revoked"),
     (EntryKind::CallRefused, "call.refused"),
+    (EntryKind::CallAnswered, "external_call.answered"),
     (EntryKind::CallUncertain, "external_call.uncertain"),
     (EntryKind::ModelCall, "model_call"),
     (EntryKind::ModelCallAnswered, "model_call.answered"),
     (EntryKind::ModelCallFailed, "model_call.failed"),
     (EntryKind::ModelCallUncertain, "model_call.uncertain"),
     (EntryKind::ModelCallRefused, "model_call.refused"),
+    (EntryKind::AppAdded, "app.added"),
+    (EntryKind::AppRemoved, "app.removed"),
 ];
 
 impl EntryKind {
@@ -98,9 +141,16 @@ mod tests {
         assert_eq!(EntryKind::ExternalCall.as_str(), "external_call");
         assert_eq!(EntryKind::RunFinished.as_str(), "run.finished");
         assert_eq!(EntryKind::ApprovalApproved.as_str(), "approval.approved");
+        assert_eq!(EntryKind::ApprovalRejected.as_str(), "approval.rejected");
+        assert_eq!(EntryKind::ToolCallRefused.as_str(), "tool_call.refused");
         assert_eq!(EntryKind::SignInRefused.as_str(), "sign_in.refused");
         assert_eq!(EntryKind::CallRefused.as_str(), "call.refused");
+        assert_eq!(
+            EntryKind::ExternalCallRefused.as_str(),
+            "external_call.refused"
+        );
         assert_eq!(EntryKind::CallUncertain.as_str(), "external_call.uncertain");
+        assert_eq!(EntryKind::CallAnswered.as_str(), "external_call.answered");
         assert_eq!(EntryKind::ModelCall.as_str(), "model_call");
         assert_eq!(
             EntryKind::ModelCallUncertain.as_str(),

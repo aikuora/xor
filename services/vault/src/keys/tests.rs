@@ -61,6 +61,10 @@ async fn openbao() -> (ContainerAsync<GenericImage>, String) {
         .with_exposed_port(8200.tcp())
         .with_wait_for(WaitFor::message_on_stdout(READY))
         .with_env_var("BAO_DEV_ROOT_TOKEN_ID", ROOT_TOKEN)
+        .with_label(
+            "xor.test-owner",
+            std::env::var("XOR_TEST_OWNER").unwrap_or_default(),
+        )
         .start()
         .await
         .unwrap();

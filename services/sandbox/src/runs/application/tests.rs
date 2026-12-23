@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tokio::sync::{Barrier, Semaphore};
 
-use super::super::domain::{Answer, Asked, Decision, RUN_LIMITS, Request, ToolRun, Work};
+use super::super::domain::{
+    Answer, Asked, Decision, Ended, Outcome, RUN_LIMITS, Request, ToolRun, Tools, Work,
+};
 use super::*;
 
 /// The longest any test waits for runs to end; only a run that never ends reaches it.
@@ -77,7 +79,7 @@ impl ToolRuntime for OneCall {
         };
         let answer = exits.egress.send(&request, asked.body).await;
         Ok(ToolRun {
-            result: answer.map(|answer| answer.body),
+            ended: Ended::Returned(answer.map(|answer| answer.body)),
             startup_micros: 5,
         })
     }
@@ -122,7 +124,7 @@ impl ToolRuntime for Held {
 
 fn answered(work: &Work) -> ToolRun {
     ToolRun {
-        result: Ok(work.input.clone()),
+        ended: Ended::Returned(Ok(work.input.clone())),
         startup_micros: 1,
     }
 }
@@ -139,11 +141,14 @@ impl CallRoute for FakeCalls {
         ready(Ok(Decision::Send(Request {
             project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
             run_id: run_id.to_owned(),
+            step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
             sequence: asked.sequence,
             connector: "notes".to_owned(),
             endpoint: "create".to_owned(),
             method: "POST".to_owned(),
             path: "/notes".to_owned(),
+            declaration: None,
+            facts: String::new(),
         })))
     }
 }
@@ -166,6 +171,7 @@ fn work(run_id: &str) -> Work {
         run_id: run_id.to_owned(),
         tool: "add_note".to_owned(),
         input: "{\"text\":\"hello\"}".to_owned(),
+        tools: Tools::Placed,
     }
 }
 
@@ -224,7 +230,7 @@ async fn runs_the_tool_and_reports_its_output() {
     let reported = work.reported();
     let (run, finished) = &reported[0];
     assert_eq!(run, "run-0");
-    assert!(finished.succeeded);
+    assert_eq!(finished.outcome, Outcome::Succeeded);
     assert_eq!(finished.output, "{\"text\":\"hello\"}");
     assert_eq!(finished.startup_micros, 5);
     assert_eq!(running.in_flight(), 0);
@@ -242,7 +248,11 @@ async fn as_many_runs_as_the_bounds_admit_are_in_flight_at_once() {
     ended(&mut running, AT_ONCE).await;
     let reported = work.reported();
     assert_eq!(reported.len(), AT_ONCE);
-    assert!(reported.iter().all(|(_, finished)| finished.succeeded));
+    assert!(
+        reported
+            .iter()
+            .all(|(_, finished)| finished.outcome == Outcome::Succeeded)
+    );
 }
 
 #[tokio::test]
@@ -263,6 +273,10 @@ async fn a_run_past_the_runs_or_the_memory_bound_waits_and_starts_once_one_ends(
         ended(&mut running, 2).await;
         let reported = work.reported();
         assert_eq!(reported.len(), 3);
-        assert!(reported.iter().all(|(_, finished)| finished.succeeded));
+        assert!(
+            reported
+                .iter()
+                .all(|(_, finished)| finished.outcome == Outcome::Succeeded)
+        );
     }
 }

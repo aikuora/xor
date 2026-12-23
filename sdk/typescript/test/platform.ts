@@ -6,9 +6,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { client } from "../src/client/index.ts";
-import type { Client, Streamed } from "../src/client/index.ts";
+import type { Client, Streamed, TokenSource } from "../src/client/index.ts";
 
 export const PROJECT = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
+/** The platform token the stand-in's clients carry unless a test gives its own source. */
+export const TOKEN = "eyJ.platform-token.sig";
 export const SESSION = "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f";
 export const SESSIONS = `/v1/projects/${PROJECT}/sessions`;
 export const STREAM = `${SESSIONS}/${SESSION}/stream`;
@@ -43,8 +45,8 @@ export function json(response: ServerResponse, status: number, body: unknown): v
   response.end(JSON.stringify(body));
 }
 
-export function connect(address: string): Client {
-  return client({ platform: address, project: PROJECT, reconnectMs: 0 });
+export function connect(address: string, token: TokenSource = () => TOKEN): Client {
+  return client({ platform: address, project: PROJECT, token, reconnectMs: 0 });
 }
 
 /** A durable event's frame, as the stream writes it. */

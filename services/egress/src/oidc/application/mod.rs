@@ -1,6 +1,7 @@
 //! Answering `conductor` about a trusted provider, and exchanging a code with it: each provider is
-//! reached only at its configured base URL, believed only once its discovery document passes the
-//! checks, and asked again only as the cache's rules say.
+//! reached only at its configured base URL, and its key set there or at its configured origin,
+//! believed only once its discovery document passes the checks, and asked again only as the
+//! cache's rules say. A provider believed only for its key set exchanges no code.
 
 use std::collections::BTreeMap;
 
@@ -25,6 +26,8 @@ pub enum OidcError {
     NoSecret,
     #[error("the provider refused the code exchange")]
     Refused,
+    #[error("egress believes this provider only for its key set, so it exchanges no code with it")]
+    KeysOnly,
 }
 
 /// The ports the OIDC requests need, apart so they are given as one.
@@ -78,11 +81,12 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
     ///
     /// # Errors
     ///
-    /// When the issuer is not configured, the project has no client secret for it, the provider
-    /// refuses the exchange, or cannot be believed or reached.
+    /// When the issuer is not configured, is believed only for its key set, the project has no
+    /// client secret for it, the provider refuses the exchange, or cannot be believed or reached.
     pub async fn exchange(&self, exchange: &Exchange) -> Result<Map<String, Value>, OidcError> {
         let entry = self.entry(&exchange.issuer)?;
         let known = self.known(entry, None).await?;
+        let sign_in = known.endpoints.sign_in.ok_or(OidcError::KeysOnly)?;
         let secret = self
             .ports
             .secrets
@@ -92,11 +96,11 @@ impl<S: ProviderSites, V: SecretStore, C: Clock> Oidc<S, V, C> {
                 PortError::Refused => OidcError::NoSecret,
                 PortError::Unavailable => OidcError::Unavailable,
             })?;
-        let grant = Grant::new(exchange, &secret, known.endpoints.auth);
+        let grant = Grant::new(exchange, &secret, sign_in.auth);
         let response = self
             .ports
             .sites
-            .token(&entry.provider, &known.endpoints.token, &grant)
+            .token(&entry.provider, &sign_in.token, &grant)
             .await
             .map_err(|error| match error {
                 PortError::Refused => OidcError::Refused,

@@ -1,0 +1,31 @@
+{
+  "name": "notes-web",
+  "private": true,
+  "description": "The notes project's web app: an end user signs in, talks to the assistant, and approves the exact note it writes.",
+  "type": "module",
+  "scripts": {
+    "build": "vp build",
+    "start": "node server/main.ts",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@aikuora/ui": "0.3.0",
+    "@aikuora/xor": "^0.2.0",
+    "@tanstack/react-router": "1.171.0",
+    "oauth4webapi": "3.8.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

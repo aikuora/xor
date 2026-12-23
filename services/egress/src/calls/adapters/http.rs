@@ -4,21 +4,18 @@ use std::sync::Arc;
 
 use axum::{
     Json,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::super::application::{Ports, send_call};
+use super::super::application::{Ports, SendError, send_call};
 use super::conductor::ConductorRecorder;
 use super::convert::{answer_to_wire, call_from_wire};
 use super::external::Connectors;
 use super::vault::VaultCredentials;
-
-/// The largest call egress reads: a body of 64 KiB and its request.
-const BODY_LIMIT_BYTES: usize = 80 * 1024;
 
 /// The ports `egress` serves with: `conductor`, `vault` and the connectors' external systems.
 pub type EgressPorts = Ports<ConductorRecorder, VaultCredentials, Connectors>;
@@ -26,32 +23,48 @@ pub type EgressPorts = Ports<ConductorRecorder, VaultCredentials, Connectors>;
 pub fn router() -> OpenApiRouter<Arc<EgressPorts>> {
     OpenApiRouter::new()
         .routes(routes!(send_handler))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
+        .layer(DefaultBodyLimit::max(protocol::CALL_MAX_BYTES))
 }
 
-/// Records, sends and answers a run's call; nothing is sent unless conductor recorded it.
+/// Builds a run's call from its request's facts, records, sends and answers it; nothing is sent
+/// unless its body holds exactly those facts and conductor recorded it.
 #[utoipa::path(
     post,
     path = "/v1/calls",
     operation_id = "sendCall",
     request_body = protocol::Call,
     responses(
-        (status = 200, description = "The external system's answer, with the credential struck from it.", body = protocol::Answer),
-        (status = 502, description = "Nothing was sent: the call was not recorded, or it could not be sent.", body = protocol::Error),
+        (status = 200, description = "The external system's answer, with the credential struck from it. The call left with its request's facts as its body, and with egress's own `Authorization`, `Host`, `Content-Length` and `Idempotency-Key`, the step's id.", body = protocol::Answer),
+        (status = 409, description = "Nothing was recorded or sent: the body is not exactly its request's facts, read in canonical form with its endpoint's declaration. It has a field no fact declares, a header's name among them, a key given twice, a number not in its shortest form, an integer beyond 2^53 - 1 in magnitude, or another fact or value.", body = protocol::Error),
+        (status = 413, description = "Over 272 KiB; nothing was recorded or sent.", body = protocol::Error),
+        (status = 502, description = "The run gets no answer. Nothing was sent, as the call was not recorded or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.", body = protocol::Error),
     ),
 )]
 async fn send_handler(
     State(ports): State<Arc<EgressPorts>>,
-    Json(call): Json<protocol::Call>,
+    call: Result<Json<protocol::Call>, JsonRejection>,
 ) -> Response {
+    let call = match call {
+        Ok(Json(call)) => call,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            let over = format!("the call is over {} KiB", protocol::CALL_MAX_BYTES / 1024);
+            return refused(StatusCode::PAYLOAD_TOO_LARGE, over);
+        }
+        Err(rejection) => return rejection.into_response(),
+    };
     match send_call(&ports, &call_from_wire(call)).await {
         Ok(answer) => Json(answer_to_wire(answer)).into_response(),
-        Err(error) => (
-            StatusCode::BAD_GATEWAY,
-            Json(protocol::Error {
-                error: error.to_string(),
-            }),
-        )
-            .into_response(),
+        Err(error) => {
+            let status = match error {
+                SendError::NotItsFacts(_) => StatusCode::CONFLICT,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            refused(status, error.to_string())
+        }
     }
+}
+
+/// An answer of `status` whose body says why the run gets no answer.
+fn refused(status: StatusCode, error: String) -> Response {
+    (status, Json(protocol::Error { error })).into_response()
 }

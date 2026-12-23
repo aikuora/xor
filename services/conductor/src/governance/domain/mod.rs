@@ -1,10 +1,17 @@
 //! The rules of governance, without I/O: whether a call waits for approval comes only from the
-//! Grant, an approval is answered once, and a Grant applies only while the project's newest
-//! version declares exactly what was approved.
+//! Grant, a Grant applies only while the project's newest version declares exactly what was
+//! approved, and, in `approvals`, an approval is answered once, within its lifetime, with an action
+//! of the tree it was shown in.
 
+mod approvals;
 mod uses;
 
+pub use approvals::{
+    AnsweredBy, Approval, ApprovalLifetime, ApprovalState, Conflict, NotApproved, judge_answer,
+};
 pub use uses::{Approved, Newest, Scope, Standing, Use, applies};
+
+use crate::ids::VersionId;
 
 /// Whether a Grant's endpoint reads or writes, as the project admin approved it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +87,12 @@ pub struct Grant {
     pub effect: Effect,
 }
 
-impl Grant {
-    /// A write waits for the approval of its exact effect; a read needs only its Grant.
-    pub fn needs_approval(&self) -> bool {
-        self.effect == Effect::Write
-    }
+/// What decides a tool call: the Grant of each endpoint the tool uses, and the version they were
+/// decided by, the project's newest active one; none for a project with no version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decided {
+    pub grants: Vec<Grant>,
+    pub version: Option<VersionId>,
 }
 
 /// The name of a tool: lowercase letters, digits and `_`, at most 64 characters.
@@ -106,35 +114,6 @@ impl ToolName {
 
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-/// Where an approval stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApprovalState {
-    Pending,
-    Approved,
-}
-
-/// The approval was answered before.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AlreadyAnswered;
-
-impl ApprovalState {
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "pending" => Some(Self::Pending),
-            "approved" => Some(Self::Approved),
-            _ => None,
-        }
-    }
-
-    /// Only a pending approval can be approved.
-    pub fn approve(self) -> Result<Self, AlreadyAnswered> {
-        match self {
-            Self::Pending => Ok(Self::Approved),
-            Self::Approved => Err(AlreadyAnswered),
-        }
     }
 }
 

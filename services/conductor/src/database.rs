@@ -4,7 +4,7 @@
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use crate::ids::ProjectId;
+use crate::ids::{PersonId, ProjectId};
 
 /// The setting the row-level security policies read the current project from.
 const PROJECT_SETTING: &str = "xor.project_id";
@@ -87,9 +87,13 @@ pub enum Hold {
 const CALLS_SHARED: &str =
     "SELECT pg_advisory_xact_lock_shared(hashtext($3), hashtext($1 || '/' || $2))";
 const CALLS_ALONE: &str = "SELECT pg_advisory_xact_lock(hashtext($3), hashtext($1 || '/' || $2))";
-/// Whose calls a lock holds: a connector's, or a model provider's, which may share its name.
+/// Whose calls a lock holds: a connector's, or a model provider's, which may share its name; or
+/// the tokens traded through an app, by its client id.
 const CONNECTOR_CALLS: &str = "xor.calls";
 const MODEL_CALLS: &str = "xor.model_calls";
+const APP_TOKENS: &str = "xor.app_tokens";
+/// The refusals recorded for one person, counted against their cap.
+const REFUSALS: &str = "xor.refusals";
 
 impl Work {
     pub async fn begin(pool: &PgPool, project: &ProjectId) -> Result<Self, StoreError> {
@@ -125,6 +129,29 @@ impl Work {
         hold: Hold,
     ) -> Result<(), StoreError> {
         self.lock((MODEL_CALLS, project, name), hold).await
+    }
+
+    /// Holds the tokens traded through the app `client_id` in `project`, at any of its issuers,
+    /// until the work ends: an exchange or a token's check holds them shared, and removing the app
+    /// alone, so each exchange and each check is judged wholly before or after a removal.
+    pub async fn hold_app(
+        &mut self,
+        project: &ProjectId,
+        client_id: &str,
+        hold: Hold,
+    ) -> Result<(), StoreError> {
+        self.lock((APP_TOKENS, project, client_id), hold).await
+    }
+
+    /// Holds `person`'s refusals in `project` alone until the work ends, so a refusal is counted
+    /// against their cap and recorded in one step, however many come at once.
+    pub async fn hold_refusals(
+        &mut self,
+        project: &ProjectId,
+        person: &PersonId,
+    ) -> Result<(), StoreError> {
+        self.lock((REFUSALS, project, person.as_str()), Hold::Alone)
+            .await
     }
 
     async fn lock(
@@ -173,7 +200,7 @@ pub mod testing {
     use testcontainers::runners::AsyncRunner;
     use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
-    use crate::ids::RunId;
+    use crate::ids::{RunId, StepId};
 
     use super::connect;
 
@@ -187,29 +214,76 @@ pub mod testing {
     }
 
     pub async fn database() -> Database {
+        let (database, migrator) = started().await;
+        crate::migrate(&migrator).await.unwrap();
+        database
+    }
+
+    /// A database with conductor's migrations run only up to `version`, and the migration role's
+    /// URL, to run the rest with `crate::migrate`.
+    pub async fn database_before(version: i64) -> (Database, String) {
+        let (database, migrator) = started().await;
+        let pool = connect(&migrator).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(version, &pool)
+            .await
+            .unwrap();
+        (database, migrator)
+    }
+
+    /// A PostgreSQL 18 with conductor's roles and no migration run, and the migration role's URL.
+    async fn started() -> (Database, String) {
+        for _ in 1..STARTS {
+            if let Some(started) = reached().await {
+                return started;
+            }
+        }
+        reached().await.unwrap()
+    }
+
+    /// Colima forwards a container's port to the host some time after PostgreSQL is ready inside
+    /// it, and a host port it picks may already answer something else; a container whose port
+    /// still does not answer as PostgreSQL after `ANSWERS` tries is replaced by another.
+    const STARTS: u32 = 3;
+    const ANSWERS: u32 = 20;
+
+    /// A started PostgreSQL, once its host port answers as PostgreSQL.
+    async fn reached() -> Option<(Database, String)> {
         let container = GenericImage::new("postgres", "18-alpine")
             .with_exposed_port(5432.tcp())
             .with_wait_for(WaitFor::message_on_stdout(READY))
             .with_wait_for(WaitFor::message_on_stderr(READY))
             .with_env_var("POSTGRES_PASSWORD", "postgres")
+            .with_label(
+                "xor.test-owner",
+                std::env::var("XOR_TEST_OWNER").unwrap_or_default(),
+            )
             .start()
             .await
             .unwrap();
         let host = container.get_host().await.unwrap();
         let port = container.get_host_port_ipv4(5432).await.unwrap();
         let url = |role: &str| format!("postgres://{role}:{role}@{host}:{port}/postgres");
-        let admin = connect(&url("postgres")).await.unwrap();
+        let mut answered = connect(&url("postgres")).await;
+        for _ in 1..ANSWERS {
+            if answered.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            answered = connect(&url("postgres")).await;
+        }
+        let admin = answered.ok()?;
         sqlx::raw_sql(include_str!("../database/roles.sql"))
             .execute(&admin)
             .await
             .unwrap();
-        crate::migrate(&url("xor_migrator")).await.unwrap();
         let app = connect(&url("xor_conductor")).await.unwrap();
-        Database {
+        let database = Database {
             _container: container,
             admin,
             app,
-        }
+        };
+        Some((database, url("xor_migrator")))
     }
 
     /// Lets every other future of the test run until `ready` holds.
@@ -235,6 +309,36 @@ pub mod testing {
         }
     }
 
+    /// Returns once at least `waiting` transactions wait for a row others hold, or once `done`
+    /// holds, as it does when they never wait.
+    pub async fn until_waiting_for_rows(
+        database: &Database,
+        waiting: i64,
+        done: impl Fn() -> bool,
+    ) {
+        while !done() {
+            let waits: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT pid) FROM pg_locks
+                 WHERE locktype = 'transactionid' AND NOT granted",
+            )
+            .fetch_one(&database.admin)
+            .await
+            .unwrap();
+            if waits >= waiting {
+                return;
+            }
+        }
+    }
+
+    /// The SHA-256 of `bytes`, in lowercase hexadecimal, as PostgreSQL computes it.
+    pub async fn sha256(pool: &PgPool, bytes: &[u8]) -> String {
+        sqlx::query_scalar("SELECT encode(sha256($1), 'hex')")
+            .bind(bytes)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
     /// A run of `project` in `state`, calling `POST /notes` on `notes`, inserted as the superuser.
     pub async fn run(database: &Database, project: &str, state: &str) -> RunId {
         let id: String = sqlx::query_scalar(
@@ -247,6 +351,26 @@ pub mod testing {
         .await
         .unwrap();
         RunId::parse(&id).unwrap()
+    }
+
+    /// The step of `run` of `project` at sequence 1, in `state`: the call to `POST /notes` on
+    /// `notes` with the facts every test sends, inserted as the superuser.
+    pub async fn step(database: &Database, (project, run): (&str, &RunId), state: &str) -> StepId {
+        let id: String = sqlx::query_scalar(
+            "INSERT INTO step
+                 (project_id, run_id, sequence, connector, endpoint, method, path, facts, decision,
+                  state)
+             VALUES ($1::uuid, $2::uuid, 1, 'notes', 'create', 'POST', '/notes',
+                     '{\"text\":\"hello\"}', 'send', $3)
+             RETURNING id::text",
+        )
+        .bind(project)
+        .bind(run.as_str())
+        .bind(state)
+        .fetch_one(&database.admin)
+        .await
+        .unwrap();
+        StepId::parse(&id).unwrap()
     }
 
     /// The walking skeleton's fixture for `project`, inserted as the superuser: a Grant of

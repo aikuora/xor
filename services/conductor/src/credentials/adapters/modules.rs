@@ -88,7 +88,7 @@ impl Revocations for Platform {
         connector: &str,
     ) -> Result<Vec<RunId>, StoreError> {
         let tools = tools_through(&self.governance, project, connector).await?;
-        let stores = (&self.runs, self.sessions.as_ref());
+        let stores = (&self.runs, self.sessions.as_ref(), self);
         let failed = fail(stores, project, &tools, REVOKED).await?;
         record_failed_runs(&self.record, project, revocation, &failed).await?;
         Ok(failed)

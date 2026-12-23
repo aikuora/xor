@@ -1,6 +1,8 @@
-//! The action record: every approval, every external call and model call before it leaves, each
-//! model call's outcome once, how each run ended, what each project admin did, and each refusal a
-//! revocation caused. Its public interface is what this file re-exports.
+//! The action record: every approval's answer or expiry, every external call and model call before
+//! it leaves, each one's outcome once, an external call's as its step's answer, each run's first
+//! start and how each of its attempts ended, what each project admin did, each refusal a revocation
+//! caused, and each refusal of a known person, up to a cap per person, with the usage each entry
+//! meters. Its public interface is what this file re-exports.
 
 mod adapters;
 mod application;
@@ -12,9 +14,10 @@ pub use adapters::postgres::PgRecord;
 #[cfg(test)]
 pub use adapters::turns as testing;
 pub use application::{
-    call_facts, lose_model_call, model_call_limit, model_calls_settled, record_act, record_event,
-    record_failed_runs, record_refusal, record_refused_sign_in, refused_sign_ins,
-    session_model_steps, settled,
+    Answered, Refused, call_facts, lose_model_call, model_call_limit, model_calls_settled,
+    record_act, record_answer, record_attempt, record_call_refused, record_caller_refused,
+    record_event_in, record_failed_runs, record_refusal, record_refused, record_refused_sign_in,
+    record_started, refused_sign_ins, session_model_steps, settled, step_answer,
 };
 pub use domain::{EntryKind, KeptOutcome, KeptStep, ModelCallTime, SessionStep};
 pub use ports::{Pending, Turns};

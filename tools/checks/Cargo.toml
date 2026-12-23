@@ -12,7 +12,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 testcontainers.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 anyhow.workspace = true

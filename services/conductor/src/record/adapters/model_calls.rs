@@ -1,7 +1,8 @@
 //! The record-before-sending API's routes for model calls, for `egress`: a model call is recorded
 //! before it leaves, only as the current model step of a running turn, on the newest version's
 //! provider and model for its agent, with a live key for the provider's name and kind; and its
-//! outcome once, with its usage. Every value is checked here, before anything is read.
+//! outcome once, with its usage, as a connector call's outcome is once, as its step's answer.
+//! Every value is checked here, before anything is read.
 
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -19,7 +20,9 @@ use crate::http::{error, internal};
 use crate::ids::{AgentSessionId, ProjectId};
 use crate::platform::Platform;
 
-use super::super::application::{ModelCallError, OutcomeError, record_model_call, record_outcome};
+use super::super::application::{
+    ModelCallError, OutcomeError, record_call_outcome, record_model_call, record_outcome,
+};
 use super::super::domain::{ModelCall, SessionStep};
 
 /// The longest id a provider gives a tool the model chose, in characters.
@@ -104,18 +107,18 @@ fn chosen(choice: &Choice) -> bool {
     is_name(&choice.tool) && (1..=CHOICE_ID_MAX_CHARS).contains(&choice.id.chars().count())
 }
 
-/// Writes the outcome of a recorded model call, once.
+/// Writes the outcome of a recorded model call or connector call, once.
 #[utoipa::path(
     post,
     path = "/internal/v1/records/{entry_id}/outcome",
     operation_id = "recordOutcome",
-    params(("entry_id" = i64, Path, minimum = 1, description = "The model call's entry.")),
+    params(("entry_id" = i64, Path, minimum = 1, description = "The call's entry.")),
     request_body = Outcome,
     responses(
-        (status = 201, description = "Recorded, with the answer's usage, and the session's turn queued again; the outcome's entry.", body = protocol::Recorded),
-        (status = 400, description = "Not of the contract's form: a tool the model chose has a malformed name or id.", body = protocol::Error),
-        (status = 404, description = "No model call is recorded as that entry in that project.", body = protocol::Error),
-        (status = 409, description = "The model call has its outcome already, or was marked uncertain; nothing changes.", body = protocol::Error),
+        (status = 201, description = "Recorded: a model call's with the answer's usage, and the session's turn queued again; a connector call's as its step's answer, or its step marked uncertain. The outcome's entry.", body = protocol::Recorded),
+        (status = 400, description = "Not of the contract's form: neither or both of a model call's and a connector call's outcome, or a tool the model chose has a malformed name or id.", body = protocol::Error),
+        (status = 404, description = "No call of the outcome's kind is recorded as that entry in that project.", body = protocol::Error),
+        (status = 409, description = "The call has its outcome already, or was marked uncertain; nothing changes.", body = protocol::Error),
     ),
 )]
 async fn outcome_handler(
@@ -130,20 +133,35 @@ async fn outcome_handler(
     ) else {
         return not_found();
     };
-    if let ModelCallOutcome::Answered(answer) = &outcome.model_call
-        && !answer.choices.iter().all(chosen)
-    {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "a tool the model chose is malformed",
-        );
-    }
-    let ports = (
-        &platform.record,
-        &platform.metering,
-        platform.turns.as_ref(),
-    );
-    match record_outcome(ports, &project, (entry, &outcome.model_call)).await {
+    let recorded = match (&outcome.model_call, &outcome.connector_call) {
+        (Some(model_call), None) => {
+            if let ModelCallOutcome::Answered(answer) = model_call
+                && !answer.choices.iter().all(chosen)
+            {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "a tool the model chose is malformed",
+                );
+            }
+            let ports = (
+                &platform.record,
+                &platform.metering,
+                platform.turns.as_ref(),
+            );
+            record_outcome(ports, &project, (entry, model_call)).await
+        }
+        (None, Some(connector_call)) => {
+            let stores = (&platform.record, &platform.runs);
+            record_call_outcome(stores, &project, (entry, connector_call)).await
+        }
+        _ => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "an outcome is of a model call or of a connector call",
+            );
+        }
+    };
+    match recorded {
         Ok(entry_id) => {
             (StatusCode::CREATED, Json(protocol::Recorded { entry_id })).into_response()
         }

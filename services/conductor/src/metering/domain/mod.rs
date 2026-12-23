@@ -1,36 +1,76 @@
-//! Metering's rules, without I/O: which meters and kinds exist, and the quantities a model call's
-//! usage counts.
+//! Metering's rules, without I/O: which meters and kinds exist, the quantities a model call's
+//! usage, an execution and a run's attempt count, and, in `period`, the period usage is read for
+//! and its totals.
+
+mod period;
+
+pub use period::{Period, Total, totals};
 
 use protocol::Usage;
 
 /// What a quantity counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Meter {
     /// A model's tokens, as its provider reported them.
     ModelTokens,
+    /// Each tool call and each external call, once.
+    Executions,
+    /// The time each attempt of a run spent in `sandbox`.
+    Compute,
 }
 
 impl Meter {
+    pub const ALL: [Self; 3] = [Self::ModelTokens, Self::Executions, Self::Compute];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ModelTokens => "model_tokens",
+            Self::Executions => "executions",
+            Self::Compute => "compute",
         }
     }
 }
 
-/// A kind of a model's tokens. Input counts every token the model read, cache reads and writes
-/// included, and output every token it wrote, reasoning included; the other three are parts of
-/// those.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenKind {
+/// A kind of a meter, which names its meter. A model's input counts every token the model read,
+/// cache reads and writes included, and its output every token it wrote, reasoning included; the
+/// other three token kinds are parts of those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
     Input,
     Output,
     CacheRead,
     CacheWrite,
     Reasoning,
+    /// A tool call, counted when its run first starts.
+    ToolCall,
+    /// An external call, counted when it is recorded.
+    ExternalCall,
+    /// Milliseconds of a run's attempt in `sandbox`.
+    Milliseconds,
 }
 
-impl TokenKind {
+impl Kind {
+    pub const ALL: [Self; 8] = [
+        Self::Input,
+        Self::Output,
+        Self::CacheRead,
+        Self::CacheWrite,
+        Self::Reasoning,
+        Self::ToolCall,
+        Self::ExternalCall,
+        Self::Milliseconds,
+    ];
+
+    pub fn meter(self) -> Meter {
+        match self {
+            Self::Input | Self::Output | Self::CacheRead | Self::CacheWrite | Self::Reasoning => {
+                Meter::ModelTokens
+            }
+            Self::ToolCall | Self::ExternalCall => Meter::Executions,
+            Self::Milliseconds => Meter::Compute,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Input => "input",
@@ -38,96 +78,74 @@ impl TokenKind {
             Self::CacheRead => "cache_read",
             Self::CacheWrite => "cache_write",
             Self::Reasoning => "reasoning",
+            Self::ToolCall => "tool_call",
+            Self::ExternalCall => "external_call",
+            Self::Milliseconds => "milliseconds",
         }
+    }
+
+    /// The kind named `kind` of the meter named `meter`, if that meter has it.
+    pub fn parse(meter: &str, kind: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|each| each.meter().as_str() == meter && each.as_str() == kind)
     }
 }
 
-/// One quantity of one meter and kind.
+/// What an execution counts once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Execution {
+    ToolCall,
+    ExternalCall,
+}
+
+/// One quantity of one kind, above zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quantity {
-    pub meter: Meter,
-    pub kind: TokenKind,
-    pub count: u32,
+    pub kind: Kind,
+    pub count: u64,
 }
 
 /// The quantities a model call's `usage` counts, one per kind it reports: a kind it does not
 /// report, or reports as none, counts nothing, so no quantity is ever a zero standing for one.
 pub fn model_tokens(usage: &Usage) -> Vec<Quantity> {
     [
-        (TokenKind::Input, usage.input_tokens),
-        (TokenKind::Output, usage.output_tokens),
-        (TokenKind::CacheRead, usage.cached_input_tokens),
-        (TokenKind::CacheWrite, usage.cache_creation_input_tokens),
-        (TokenKind::Reasoning, usage.reasoning_tokens),
+        (Kind::Input, usage.input_tokens),
+        (Kind::Output, usage.output_tokens),
+        (Kind::CacheRead, usage.cached_input_tokens),
+        (Kind::CacheWrite, usage.cache_creation_input_tokens),
+        (Kind::Reasoning, usage.reasoning_tokens),
     ]
     .into_iter()
     .filter_map(|(kind, reported)| {
         reported
             .filter(|quantity| *quantity > 0)
             .map(|quantity| Quantity {
-                meter: Meter::ModelTokens,
                 kind,
-                count: quantity,
+                count: u64::from(quantity),
             })
     })
     .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn counted(usage: &Usage) -> Vec<(&'static str, u32)> {
-        model_tokens(usage)
-            .into_iter()
-            .map(|each| (each.kind.as_str(), each.count))
-            .collect()
-    }
-
-    #[test]
-    fn an_anthropic_call_meters_its_input_with_cache_reads_and_writes_inside() {
-        // 100 new tokens, 900 read from the cache and 50 written to it, as rig reports them.
-        let usage = Usage {
-            input_tokens: Some(1050),
-            cached_input_tokens: Some(900),
-            cache_creation_input_tokens: Some(50),
-            ..Usage::default()
-        };
-        assert_eq!(
-            counted(&usage),
-            [("input", 1050), ("cache_read", 900), ("cache_write", 50)]
-        );
-    }
-
-    #[test]
-    fn an_openai_call_meters_its_output_with_reasoning_inside_and_no_cache_write() {
-        let usage = Usage {
-            input_tokens: Some(1000),
-            output_tokens: Some(300),
-            cached_input_tokens: Some(900),
-            cache_creation_input_tokens: Some(0),
-            reasoning_tokens: Some(200),
-        };
-        assert_eq!(
-            counted(&usage),
-            [
-                ("input", 1000),
-                ("output", 300),
-                ("cache_read", 900),
-                ("reasoning", 200)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_call_that_reported_nothing_meters_nothing() {
-        let zero = Usage {
-            input_tokens: Some(0),
-            output_tokens: Some(0),
-            ..Usage::default()
-        };
-        assert_eq!(counted(&Usage::default()), Vec::new());
-        assert_eq!(counted(&zero), Vec::new());
-        assert_eq!(Meter::ModelTokens.as_str(), "model_tokens");
-    }
+/// The one quantity `execution` counts.
+pub fn execution(execution: Execution) -> Quantity {
+    let kind = match execution {
+        Execution::ToolCall => Kind::ToolCall,
+        Execution::ExternalCall => Kind::ExternalCall,
+    };
+    Quantity { kind, count: 1 }
 }
+
+/// The compute an attempt that spent `run_micros` in `sandbox` counts, in whole milliseconds
+/// rounded up, so no attempt that ran counts nothing; none for an attempt that reports no time.
+pub fn compute(run_micros: u64) -> Option<Quantity> {
+    let milliseconds = run_micros.div_ceil(1000);
+    (milliseconds > 0).then_some(Quantity {
+        kind: Kind::Milliseconds,
+        count: milliseconds,
+    })
+}
+
+#[cfg(test)]
+mod tests;

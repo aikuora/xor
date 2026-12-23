@@ -7,7 +7,7 @@ use std::time::Duration;
 use ::config::{SettingError, Settings, every_interface, invalid};
 
 use crate::models::{ANSWER_TIME, Addresses};
-use crate::oidc::{Providers, providers as read_providers};
+use crate::oidc::{Providers, Reach, providers as read_providers};
 
 const ADDRESS: &str = "XOR_EGRESS_ADDRESS";
 const CONDUCTOR_URL: &str = "XOR_EGRESS_CONDUCTOR_URL";
@@ -19,8 +19,7 @@ const MODEL_PROVIDERS: &str = "XOR_EGRESS_MODEL_PROVIDERS";
 const MODEL_CALL_TIME: &str = "XOR_EGRESS_MODEL_CALL_TIME";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 const EXPECTED: &str = "a JSON object of connector names to base URLs";
-const PROVIDERS_EXPECTED: &str =
-    "a JSON object of OIDC issuers to base URLs, each an http or https URL";
+const PROVIDERS_EXPECTED: &str = "a JSON object of OIDC issuers, each to its base URL or to {\"base\", \"keys\"}, its base URL and the origin of its key set, each an http or https URL";
 const MODEL_PROVIDERS_EXPECTED: &str = "a JSON object of model provider kinds, `anthropic` or `openai`, to base URLs, each an http or https URL without a query";
 /// What the time to read a model's answer must be, the same as conductor's setting of it.
 const MODEL_CALL_EXPECTED: &str =
@@ -36,8 +35,9 @@ pub struct Config {
     pub vault_key: String,
     /// Each connector's external system, by its base URL.
     pub connectors: BTreeMap<String, String>,
-    /// Each trusted OIDC provider, by the base URL egress reaches its issuer at; none when the
-    /// setting is absent or empty.
+    /// Each trusted OIDC provider, by the base URL egress reaches its issuer at, and the origin
+    /// egress reaches its key set at when the operator placed it elsewhere; none when the setting
+    /// is absent or empty.
     pub providers: Providers,
     /// Where each kind of model provider is reached: its official address, unless the setting
     /// replaces the whole table.
@@ -75,8 +75,8 @@ fn providers(
     if settings.optional(PROVIDERS).is_none() {
         return Ok(Providers::default());
     }
-    let bases: BTreeMap<String, String> = settings.json(PROVIDERS, PROVIDERS_EXPECTED)?;
-    read_providers(&bases).map_err(|_| invalid(PROVIDERS, PROVIDERS_EXPECTED))
+    let reaches: BTreeMap<String, Reach> = settings.json(PROVIDERS, PROVIDERS_EXPECTED)?;
+    read_providers(&reaches).map_err(|_| invalid(PROVIDERS, PROVIDERS_EXPECTED))
 }
 
 /// The table of `XOR_EGRESS_MODEL_PROVIDERS`, or every kind's official address when it is not set
@@ -159,14 +159,25 @@ mod tests {
                 Providers::default()
             );
         }
-        let bases = r#"{"http://localhost:5556/dex": "http://dex:5556"}"#;
+        let bases = r#"{
+            "http://localhost:5556/dex": "http://dex:5556",
+            "https://accounts.google.com": {
+                "base": "https://accounts.google.com",
+                "keys": "https://www.googleapis.com"
+            }
+        }"#;
         let providers = read(with(PROVIDERS, bases)).unwrap().providers;
-        assert_eq!(providers.iter().count(), 1);
+        let keys: Vec<Option<&str>> = providers.iter().map(|provider| provider.keys()).collect();
+        assert_eq!(keys, [None, Some("https://www.googleapis.com/")]);
         for refused in [
             "[]",
             r#"{"accounts.example": "http://idp"}"#,
             r#"{"https://accounts.example": "file:///etc"}"#,
             r#"{"https://accounts.example": 1}"#,
+            r#"{"https://accounts.example": {"base": "http://idp"}}"#,
+            r#"{"https://accounts.example": {"keys": "https://keys.example"}}"#,
+            r#"{"https://accounts.example": {"base": "http://idp", "keys": "https://keys.example/certs"}}"#,
+            r#"{"https://accounts.example": {"base": "http://idp", "keys": "https://keys.example", "token": "https://token.example"}}"#,
         ] {
             assert!(read(with(PROVIDERS, refused)).is_err(), "{refused}");
         }

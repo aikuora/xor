@@ -5,11 +5,31 @@
 use crate::database::{StoreError, Work};
 use crate::ids::{PersonId, ProjectId};
 
-use super::super::domain::{Approved, Endpoint, Standing, ToolName, Use, applies};
+use std::collections::BTreeSet;
 
-/// A tool's use of an endpoint, and where its Grant stands.
-pub type Called = (Endpoint, Standing);
+use super::super::domain::{Approved, Effect, Endpoint, Standing, ToolName, Use, applies};
 use super::super::ports::{ApprovalRecorder, GovernanceStore, Kept, UseOf, Versions};
+
+/// A tool's use of an endpoint: the endpoint, whether it reads or writes, the facts it declares to
+/// travel in the body, and where its Grant stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Called {
+    pub endpoint: Endpoint,
+    pub effect: Effect,
+    /// The names of the facts the endpoint declares in the body; `None` for a project with no
+    /// version, which only a fixture is, whose Grant was kept without a declaration.
+    pub body_facts: Option<BTreeSet<String>>,
+    pub standing: Standing,
+}
+
+/// The facts `used` declares to travel in the body.
+fn body_facts(used: &Use) -> BTreeSet<String> {
+    used.facts
+        .iter()
+        .filter(|(_, travels)| travels.as_str() == "body")
+        .map(|(name, _)| name.clone())
+        .collect()
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChangesRefusal {
@@ -116,16 +136,17 @@ pub async fn standing(
     }
 }
 
-/// The endpoint `name` of `connector` as `tool` uses it, and where its Grant stands, read as part of
-/// `work`; `None` when the tool does not use it. The newest version says what the tool uses; a
-/// project with no version, which only a fixture has, uses what its live Grants allow.
+/// The endpoint `name` of `connector` as `tool` uses it, with its effect, the facts it declares in
+/// the body and where its Grant stands, read as part of `work`; `None` when the tool does not use
+/// it. The newest version says what the tool uses; a project with no version, which only a fixture
+/// has, uses what its live Grants allow.
 pub async fn called(
     (store, versions): (&impl GovernanceStore, &impl Versions),
     work: &mut Work,
     tool: &ToolName,
     (connector, name): (&str, &str),
 ) -> Result<Option<Called>, StoreError> {
-    let endpoint = if let Some(newest) = versions.newest_in(work).await? {
+    let used = if let Some(newest) = versions.newest_in(work).await? {
         newest
             .uses
             .into_iter()
@@ -134,7 +155,8 @@ pub async fn called(
                     && each.endpoint.connector == connector
                     && each.endpoint.name == name
             })
-            .map(|each| each.endpoint)
+            .map(|each| (body_facts(&each), each.endpoint, each.effect))
+            .map(|(facts, endpoint, effect)| (endpoint, effect, Some(facts)))
     } else {
         let use_of = UseOf {
             tool,
@@ -142,23 +164,18 @@ pub async fn called(
             endpoint: name,
         };
         let (live, _) = store.grant_of(work, use_of).await?;
-        live.map(|kept| kept.grant.endpoint)
+        live.map(|kept| (kept.grant.endpoint, kept.grant.effect, None))
     };
-    let Some(endpoint) = endpoint else {
+    let Some((endpoint, effect, body_facts)) = used else {
         return Ok(None);
     };
     let standing = standing((store, versions), work, tool, &endpoint).await?;
-    Ok(Some((endpoint, standing)))
-}
-
-/// Every endpoint a Grant of `tool` approved as a write, revoked ones included, read as part of
-/// `work`.
-pub async fn writes(
-    store: &impl GovernanceStore,
-    work: &mut Work,
-    tool: &ToolName,
-) -> Result<Vec<Endpoint>, StoreError> {
-    store.writes(work, tool).await
+    Ok(Some(Called {
+        endpoint,
+        effect,
+        body_facts,
+        standing,
+    }))
 }
 
 /// Each tool with a live Grant through `connector`, whose runs need its credential.

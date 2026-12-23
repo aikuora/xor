@@ -1,7 +1,9 @@
-//! A trusted OIDC provider as the operator configured it: its issuer, and the base URL egress
-//! reaches it at. Every address of the provider egress reaches is that base URL followed by the
-//! address's path, so no address a provider publishes can send egress to another host. Addresses
-//! arrive already read at the edge, so the domain compares them without parsing.
+//! A trusted OIDC provider as the operator configured it: its issuer, the base URL egress reaches
+//! it at, and, for a provider whose key set is at another origin, that origin. Every address of the
+//! provider egress reaches is that base URL followed by the address's path, or the configured key
+//! set origin followed by the key set's path, so no address a provider publishes can send egress to
+//! another host. Addresses arrive already read at the edge, so the domain compares them without
+//! parsing.
 
 use std::collections::BTreeMap;
 
@@ -36,13 +38,28 @@ pub struct Provider {
     issuer: String,
     at: Address,
     base: Address,
+    /// The origin the key set is reached at directly, for a provider believed only for its key set.
+    keys: Option<Address>,
 }
 
 impl Provider {
     /// `issuer`, read as the address `at`, reached at `base`.
     #[must_use]
     pub fn new(issuer: String, at: Address, base: Address) -> Self {
-        Self { issuer, at, base }
+        Self {
+            issuer,
+            at,
+            base,
+            keys: None,
+        }
+    }
+
+    /// The same provider with its key set at the origin `keys`, which makes it believed only for
+    /// its key set: no project admin signs in through it.
+    #[must_use]
+    pub fn with_keys(mut self, keys: Address) -> Self {
+        self.keys = Some(keys);
+        self
     }
 
     pub fn issuer(&self) -> &str {
@@ -54,9 +71,21 @@ impl Provider {
         &self.base.text
     }
 
+    /// The configured origin of the key set, for a provider believed only for its key set.
+    pub fn keys(&self) -> Option<&str> {
+        self.keys.as_ref().map(|keys| keys.text.as_str())
+    }
+
     /// Whether `address` has the issuer's origin: the same scheme, host and port.
     pub fn same_origin(&self, address: &Address) -> bool {
         address.origin == self.at.origin
+    }
+
+    /// The path egress fetches the key set `jwks` names at the configured key set origin, when
+    /// `jwks` has that origin; `None` for a provider without one, or for `jwks` at any other.
+    pub fn key_set_path(&self, jwks: &Address) -> Option<String> {
+        let keys = self.keys.as_ref()?;
+        (jwks.origin == keys.origin).then(|| jwks.path.clone())
     }
 
     /// The path egress reaches `address` at below the configured base URL: the base's own path,
@@ -153,6 +182,29 @@ mod tests {
             provider("/dex", "/idp/").path_of(&keys),
             "/idp/dex/keys?v=2"
         );
+    }
+
+    #[test]
+    fn a_key_set_is_fetched_by_its_path_only_at_the_configured_origin() {
+        let keys = address(true, "keys.example", 443, "/");
+        let split = provider("/", "/").with_keys(keys);
+        assert_eq!(split.keys(), Some("https://keys.example:443/"));
+        let certs = address(true, "keys.example", 443, "/oauth2/v3/certs?v=3");
+        assert_eq!(
+            split.key_set_path(&certs),
+            Some("/oauth2/v3/certs?v=3".to_owned())
+        );
+        for elsewhere in [
+            address(true, "accounts.example", 443, "/oauth2/v3/certs"),
+            address(false, "keys.example", 443, "/oauth2/v3/certs"),
+            address(true, "keys.example", 8443, "/oauth2/v3/certs"),
+            address(true, "keys.example.evil.example", 443, "/oauth2/v3/certs"),
+        ] {
+            assert_eq!(split.key_set_path(&elsewhere), None, "{}", elsewhere.text);
+        }
+        let at_base = provider("/", "/");
+        assert_eq!(at_base.keys(), None);
+        assert_eq!(at_base.key_set_path(&certs), None);
     }
 
     #[test]

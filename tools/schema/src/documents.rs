@@ -43,7 +43,9 @@ fn same(path: &Path, generated: &str) -> Result<(), String> {
 
 /// Whether an answer of the operation `method path` of `contracts/<file>` is one the contract
 /// declares: the operation lists `status`, and `body` conforms to that status's JSON schema, each of
-/// its lines does for a stream of JSON lines, or it is empty when the status declares no content. `path` is as the document names it, such as
+/// its lines does for a stream of JSON lines, it is any bytes when the status declares only a media
+/// type that is not JSON, such as a component's `application/wasm`, or it is empty when the status
+/// declares no content. `path` is as the document names it, such as
 /// `/v1/projects/{project_id}/tool-calls`.
 ///
 /// # Errors
@@ -72,7 +74,11 @@ pub fn declared(
             .pointer(&format!("/content/{media}/schema"))
             .is_some()
     }) else {
-        return if body.is_empty() {
+        let bytes = declared
+            .get("content")
+            .and_then(Value::as_object)
+            .is_some_and(|media| !media.is_empty());
+        return if bytes || body.is_empty() {
             Ok(())
         } else {
             Err(format!(

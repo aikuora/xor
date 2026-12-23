@@ -2,11 +2,12 @@
 
 The isolated runner: it starts one process per project with work, and each asks `conductor` for its
 project's runs, as many at once as its bounds admit, and its next build. Each run's tool runs in
-the project's WebAssembly component, in a fresh instance of its own within 30 seconds and 256 MiB,
-beside the project's other runs, and its only way out is the calls `conductor` lets it make, up to
-16, each through `egress`. The component is compiled once and kept, so a process started after
-idling loads it instead of compiling. A build compiles a version's bundle into that component with
-no network and reads its manifest with nothing granted. It reports how each ended and accepts no
+the WebAssembly component its version's build kept, in a fresh instance of its own within 30
+seconds and 256 MiB, beside the project's other runs, and its only way out is the calls
+`conductor` lets it make, up to 16, each through `egress`. Each component is compiled once and kept,
+so a process started after idling loads it instead of compiling. A build compiles a version's
+bundle into a component with no network, reads its manifest with nothing granted, and sends the
+component to `conductor`, which keeps it with the version. It reports how each ended and accepts no
 connection. It serves flow 1, the governed write, and the deploy's build.
 
 ## How it works
@@ -40,13 +41,16 @@ memory because of the runs beside it. A run past either bound is not asked for: 
 asking for runs never waits on a build, and a build that compiles for up to 120 seconds holds up
 no run of its project.
 
-A project's tools are one component, `<project>.wasm` in the folder `XOR_SANDBOX_TOOLS`, and its
-compiled component is kept in `<project>/` of the folder `XOR_SANDBOX_COMPILED`, which the image sets
-to `/var/lib/xor/compiled`. Builds compile with Node (`XOR_SANDBOX_NODE`), the script
-`XOR_SANDBOX_COMPILER` and the tool interface `XOR_SANDBOX_WIT`, which the image sets. It refuses
-to start when any setting is missing or invalid: a bound that is not a whole number, no run, a
-budget below one run's 256 MiB, or a compiled folder that is the tools folder, holds it or lies in
-it, since every start empties it.
+A run's tools are the component its version's build kept, which `conductor` answers by the
+version, and a project's compiled components are kept in `<project>/` of the folder
+`XOR_SANDBOX_COMPILED`, which the image sets to `/var/lib/xor/compiled`. A project with no version,
+which only the walking skeleton's fixture is, runs `<project>.wasm` in the folder
+`XOR_SANDBOX_TOOLS`, which only the end-to-end overlay sets; without it, such a project's runs fail.
+Builds compile with Node (`XOR_SANDBOX_NODE`), the script `XOR_SANDBOX_COMPILER` and the tool
+interface `XOR_SANDBOX_WIT`, which the image sets. It refuses to start when any setting it needs is
+missing or invalid: a bound that is not a whole number, no run, a budget below one run's 256 MiB, a
+tools folder set that does not exist, or a compiled folder that is the tools folder, holds it or
+lies in it, since every start empties it.
 
 ```mermaid
 flowchart LR
@@ -63,7 +67,7 @@ flowchart LR
 flowchart LR
   loop["sandbox project id: runs and one build at once, exits once both idle"]
   builds["builds: build_next"]
-  source["conductor adapter: builds and their verdicts"]
+  source["conductor adapter: builds, their components and verdicts"]
   compiler["compiler adapter: Node and ComponentizeJS"]
   reader["reader adapter: Wasmtime, nothing granted"]
   loop --> builds
@@ -71,7 +75,7 @@ flowchart LR
   builds -- "compile the bundle" --> compiler
   builds -- "read the manifest twice" --> reader
   runs["runs: Running, each run a task"]
-  conductor["conductor adapter: work, calls and results"]
+  conductor["conductor adapter: work, components, calls and results"]
   component["component adapter: Wasmtime, no WASI, kept components"]
   host["host adapter: the connector import"]
   egress["egress adapter: the run's calls"]
@@ -83,16 +87,24 @@ flowchart LR
   host -- "only a call conductor issued" --> egress
 ```
 
-**runs** owns nothing persistent but its project's kept compiled component. A project's component
-is loaded once per process, on a blocking thread so the runs waiting for it hold none of the
-async ones, and cached, and each run gets a fresh Wasmtime store and instance of its
-own with no WASI, running at once beside the others, where the component's `run` export is called
+**runs** owns nothing persistent but its project's kept compiled component. Each run's work names
+its version and the SHA-256 of the component that version's build kept; a run whose work names
+neither runs the placed component, and one that names only one, or either in another form than a
+UUID and 64 lowercase hexadecimal digits, fails, reading nothing. Each component is loaded once per
+process, on a blocking thread so the runs waiting for it hold none of the async ones, and cached by
+its SHA-256, so runs of two versions run side by side, each from its own; each run gets a fresh
+Wasmtime store and instance of its own with no WASI, running at once beside the others, where the
+component's `run` export is called
 with the run's tool and input: the component imports only `xor:tool/connector`, so it reaches no
 clock, randomness, file, network, environment or other run. The connector import refuses any fact in the path or the
-query, which nothing sends yet, numbers each call after the ones it let out, and asks `conductor`'s
-call route for it: only on `send`, with a request issued for that run, sequence and endpoint
-(`<connector>.<endpoint>`), does it send the call's body to `egress`; a refused call fails with its
-reason and takes no number. Each run has `RUN_TIME_LIMIT_MILLIS`, 30 seconds of wall time, its connector
+query, which nothing sends yet, numbers each call after the ones it let out or got back, and asks
+`conductor`'s call route for it: only on `send`, with a request issued for that run, sequence and
+endpoint (`<connector>.<endpoint>`), naming its step, does it send the call's body to `egress`; on
+`replay` it returns the answer the step saved in an earlier attempt, and nothing leaves; a refused
+call fails with its reason and takes no number. A call answered `wait`, or refused `diverged` or
+`uncertain`, traps, so the tool's code goes no further, and the attempt ends there: `waiting`, its
+run run again from its start once its call is approved, `diverged`, or `failed` as uncertain. Each
+run has `RUN_TIME_LIMIT_MILLIS`, 30 seconds of wall time, its connector
 calls included, kept by a timeout around the whole run and by an epoch deadline, advanced every 10
 milliseconds, that stops code that never yields; and `RUN_MEMORY_MAX_BYTES`, 256 MiB, of every
 memory of its component together, kept by the store's limiter, a growth past it trapping. A run
@@ -100,29 +112,34 @@ that computes yields to the others at each tick, so one stopped at a limit, or t
 stops or slows the runs beside it. A run stopped at either limit fails with that limit as its
 reason; the limits are injected, so the tests use a fraction of a second. A tool that cannot be
 loaded, traps, or returns more than 65,536 characters fails its run, the last with the output
-`the tool's output is too large`, and the run's result is reported to `conductor`; if that report fails, the run stays `running` and the error is dropped, since no unit
+`the tool's output is too large`, and the attempt's result, `succeeded`, `failed`, `waiting` or
+`diverged`, is reported to `conductor`; if that report fails, the run stays `running` and the error is dropped, since no unit
 emits telemetry yet. `startup_micros` measures from asking for the tool to entering its export:
 loading the component the first time, from its kept file or by compiling it, or taking it from the
-cache after, and instantiating it.
+cache after, and instantiating it; `run_micros`, the attempt's whole time in `sandbox`, from taking
+the run to its end, its start included.
 
 A kept compiled component is the file `<name>` in its project's folder, its first 32 bytes a tag
 and the rest the bytes Wasmtime's `Component::serialize` gave. `<name>` is the SHA-256 of the
-project's component, a dash, and the SHA-256 of Wasmtime's compatibility hash of the engine, fed
+component, a dash, and the SHA-256 of Wasmtime's compatibility hash of the engine, fed
 byte by byte to SHA-256 so it is the same in every process; both in lowercase hex. The tag is the
 HMAC-SHA256, under the project's key, of the name and the compiled bytes, so it binds them to this
 project, this component, this engine and this start of `sandbox`; since the folder is emptied at
-each start, a tag that fails is never a leftover, only a file put there. A process loading its component
-reads the project's component, works out the name, and checks the kept file's tag in constant time;
-only then does it deserialize the file, in the one function of Xor allowed `unsafe` code, since
-Wasmtime runs deserialized bytes as native code without checking them. A file that is missing,
-over 512 MiB, fails its tag (changed, another project's, kept for another of its components, or kept
-under the key of an earlier start) or does not deserialize is removed, and the component is compiled and kept again: written whole as
+each start, a tag that fails is never a leftover, only a file put there. A process loading a run's
+component works out the name from the SHA-256 the run's work names, without reading the component,
+and checks the kept file's tag in constant time; only then does it deserialize the file, in the one
+function of Xor allowed `unsafe` code, since Wasmtime runs deserialized bytes as native code without
+checking them. A file that is missing, over 512 MiB, fails its tag (changed, another project's, kept
+for another of its components, or kept under the key of an earlier start) or does not deserialize is
+removed, and the component is read from `conductor` by the run's version, at most 64 MiB, and
+compiled and kept only once its bytes have the SHA-256 the work names; otherwise the run fails with
+nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
-folder goes, so a changed component's earlier files do not pile up. A component that cannot be
-kept still runs, and the next process compiles it again. After `sandbox` restarts, every project's
-first run compiles. Interface: `Running`, `Ports`, `Exits`, `Parallelism`, `NoRunFits`,
-`RUN_LIMITS`, and the adapters `ConductorWork`, `ConductorCalls`, `ComponentRuntime`, `Kept` and
-`EgressGate`.
+folder goes, so the folder keeps only the file kept last. A component that cannot be kept still
+runs, and the next process compiles it again. The placed component is loaded the same way, from its
+bytes. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
+`Ports`, `Exits`, `Parallelism`, `NoRunFits`, `RUN_LIMITS`, and the adapters `ConductorWork`,
+`ConductorCalls`, `ConductorComponents`, `ComponentRuntime`, `Kept` and `EgressGate`.
 
 **supervisor** owns nothing persistent: each round it asks which projects have work, forgets the
 processes that exited, and starts one for each project with work whose process is not running,
@@ -141,8 +158,11 @@ else to read. The reader calls `manifest` twice, each time in a fresh Wasmtime s
 instance with no WASI and a connector import that stops the component, with 512 MiB of memory and an
 epoch deadline of 5 seconds, in an engine of the build's own; nothing the first read leaves reaches
 the second, and any other import makes the component fail to load. The version is kept only when both
-reads answer the same text, of at most 262,144 bytes; otherwise it is refused with the reason,
-which is all that leaves the build. The image's user has a home only for the Wasmtime cache of
+reads answer the same text, of at most 262,144 bytes, and the component is at most 64 MiB;
+otherwise it is refused with the reason, which is all that leaves the build. A kept version's
+component goes to `conductor` first, as `application/wasm`, then the result, which names the
+component's SHA-256; when `conductor` refuses either or cannot be reached, the version still
+builds and is handed out again. The image's user has a home only for the Wasmtime cache of
 ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `build_next`,
 `Ports`, and the adapters `ConductorBuilds`, `NodeCompiler` and `ComponentReader`.
 
@@ -150,7 +170,8 @@ ComponentizeJS's own engine, which the compiled code cannot reach. Interface: `b
 
 Implements the host side of the [tool interface](../../contracts/external/tool.wit), bound with
 `wasmtime::component::bindgen!`, so a mismatch fails its build. Consumes the
-[work](../../contracts/internal/work.openapi.json) API, its call route included, and `egress`'s `POST /v1/calls` of the
+[work](../../contracts/internal/work.openapi.json) API, its call route and its components included,
+and `egress`'s `POST /v1/calls` of the
 [signed request](../../contracts/internal/signed-request.openapi.json) contract.
 
 ## Data
@@ -170,7 +191,7 @@ erDiagram
 - **project folder:** `<project>/`, named by the project's id, made when the project's process
   first keeps its component.
 - **kept component:** `<name>`, its 32-byte tag, then the bytes Wasmtime serialized; after each
-  keep the only file of its folder, the one for the project's current component and engine.
+  keep the only file of its folder, the one for the component and engine kept last.
 
 ## Sensitive zones
 
@@ -189,7 +210,13 @@ restarted (`a_file_kept_before_a_restart_under_another_main_key_is_not_loaded`),
 itself (`everything_kept_before_a_start_is_gone_once_the_folder_is_emptied` and
 `a_start_whose_folder_cannot_be_emptied_fails`), not that the start calls it; the key's path has
 `the_key_reaches_a_project_process_only_on_its_standard_input` in
-`src/supervisor/adapters/processes.rs`. A tag that fails is not recorded yet.
+`src/supervisor/adapters/processes.rs`. A run that would load a component its version's build did
+not keep has its tests in `src/runs/adapters/component/tests/versions.rs`: bytes whose SHA-256 is
+not the one the run's version keeps
+(`a_component_whose_sha256_is_not_the_one_its_version_keeps_is_neither_run_nor_kept`), and runs of
+two versions in one process
+(`runs_of_two_versions_run_side_by_side_each_from_the_component_its_own_build_kept`). A tag that
+fails is not recorded yet.
 
 ## Use cases
 
@@ -211,7 +238,12 @@ sequenceDiagram
     B->>R: read the manifest twice
     R-->>B: two answers, or why it stopped
   end
-  B->>C: the manifest, or why the version is refused
+  alt kept
+    B->>C: the component, as application/wasm
+    B->>C: the manifest and the component's SHA-256
+  else refused
+    B->>C: why the version is refused
+  end
 ```
 
 ```mermaid
@@ -238,6 +270,12 @@ sequenceDiagram
       alt refused, or a request for another call
         K-->>H: why
         H-->>R: err, nothing sent
+      else replay
+        K-->>H: the step's saved answer
+        H-->>R: the answer, nothing sent
+      else wait, diverged or uncertain
+        K-->>H: the decision
+        H-->>R: trap, the attempt ends there
       else send
         K-->>H: the request
         H->>E: the request and the body
@@ -245,8 +283,8 @@ sequenceDiagram
       end
     end
   end
-  R-->>A: output, or failure with the limit it reached, startup_micros
-  A->>C: the result, as soon as the run ends
+  R-->>A: output, failure with the limit it reached, or the call it stopped at, startup_micros
+  A->>C: the result, waiting or diverged included, and run_micros, as soon as the attempt ends
   M->>A: wait for a run to end, or the poll interval
 ```
 
@@ -256,8 +294,9 @@ sequenceDiagram
   participant K as Kept
   participant F as the project's folder
   participant W as Wasmtime
-  R->>K: the project's component, on its first run
-  K->>K: its name, from the component and the engine
+  participant C as ConductorComponents
+  R->>K: the component of the run's SHA-256, on the first run that names it
+  K->>K: its name, from that SHA-256 and the engine
   K->>F: read the file of that name
   alt its tag checks
     K->>W: deserialize it
@@ -265,8 +304,15 @@ sequenceDiagram
   end
   alt missing, its tag fails, or it does not deserialize
     K->>F: remove it
-    K->>W: compile the component
-    K->>F: write it tagged beside, rename it into place, remove the others
+    R->>C: the component of the run's version
+    C-->>R: its bytes, at most 64 MiB
+    alt their SHA-256 is not the run's
+      R-->>R: the run fails, nothing compiled or kept
+    else
+      R->>K: compile and keep them
+      K->>W: compile the component
+      K->>F: write it tagged beside, rename it into place, remove the others
+    end
   end
-  K-->>R: the component
+  K-->>R: the component, cached by its SHA-256
 ```

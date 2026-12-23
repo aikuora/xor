@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Outbound requests",
-    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's authorization endpoint and key set, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks.",
+    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/models/calls": {
@@ -90,7 +90,7 @@
     },
     "/v1/oidc/provider": {
       "post": {
-        "summary": "A trusted provider's authorization endpoint and key set, read at its configured base URL.",
+        "summary": "A trusted provider's key set, and its authorization endpoint when a project admin may sign in\nthrough it, read at its configured base URL, or its key set at its configured origin.",
         "operationId": "readProvider",
         "requestBody": {
           "content": {
@@ -104,7 +104,7 @@
         },
         "responses": {
           "200": {
-            "description": "The provider's authorization endpoint and key set.",
+            "description": "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -144,7 +144,7 @@
             }
           },
           "502": {
-            "description": "The provider could not be reached or answered something else; its discovery document named another issuer or an endpoint at another origin; or nothing usable is kept and it was asked less than a minute ago.",
+            "description": "The provider could not be reached or answered something else; its discovery document named another issuer, an endpoint at another origin than its issuer, or a key set at another origin than the one configured for it; or nothing usable is kept and it was asked less than a minute ago.",
             "content": {
               "application/json": {
                 "schema": {
@@ -232,7 +232,7 @@
             }
           },
           "502": {
-            "description": "The provider or vault could not be reached or answered something else, or the provider could not be believed.",
+            "description": "The provider or vault could not be reached or answered something else, or the provider could not be believed, or is believed only for its key set.",
             "content": {
               "application/json": {
                 "schema": {
@@ -765,16 +765,18 @@
       },
       "OidcProvider": {
         "type": "object",
-        "description": "A trusted provider as `conductor` needs it: where to send a person's browser to sign in, and\nthe key set to verify its ID tokens against.",
+        "description": "A trusted provider as `conductor` needs it: the key set to verify its ID tokens against, and,\nfor a provider a project admin may sign in through, where to send their browser.",
         "required": [
-          "authorization_endpoint",
           "key_set"
         ],
         "properties": {
           "authorization_endpoint": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uri",
-            "description": "The provider's authorization endpoint, at its issuer's origin."
+            "description": "The provider's authorization endpoint, at its issuer's origin; absent for a provider\n`egress` believes only for its key set, which no project admin signs in through."
           },
           "key_set": {
             "type": "object",
@@ -794,6 +796,18 @@
                   "kty": "RSA",
                   "n": "example-modulus",
                   "use": "sig"
+                }
+              ]
+            }
+          },
+          {
+            "key_set": {
+              "keys": [
+                {
+                  "e": "AQAB",
+                  "kid": "keys-only",
+                  "kty": "RSA",
+                  "n": "other-modulus"
                 }
               ]
             }

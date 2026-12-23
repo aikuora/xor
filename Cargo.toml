@@ -21,6 +21,10 @@ futures-util = { version = "0.3.34", default-features = false }
 # HPKE seals and opens credentials, pinned exactly since its suite is part of the published sealed
 # format: only X25519, HKDF-SHA256 and AES-128-GCM, with the operating system's random source.
 hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "aes"] }
+# conductor's tokens of end users: providers' ID tokens at the token exchange, only RS256, and the
+# platform tokens it signs and checks, only EdDSA. Without its default features it reads no PEM,
+# and its one crypto backend is aws-lc-rs, the one the provider TLS uses.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 link = { path = "crates/link" }
 # Contract tests only; without its default features it fetches no schema over the network or
 # from files.

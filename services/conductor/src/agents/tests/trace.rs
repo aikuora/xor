@@ -32,6 +32,7 @@ async fn a_trace_shows_each_step_of_a_turn_without_its_content_in_postgres() {
         says("Kept the hidden answer."),
     ]);
     agents.take().await;
+    agents.until_it_waits().await;
     agents.approve_and_run(&session, "succeeded").await;
     agents.take().await;
     let project = agents.project().to_owned();

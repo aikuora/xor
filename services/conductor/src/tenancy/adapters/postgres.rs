@@ -6,10 +6,11 @@
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::database::{StoreError, Work, in_project, random as secret, unknown};
-use crate::ids::{InvitationId, OperatorId, ProjectId};
+use crate::ids::{InvitationId, OperatorId, PersonId, ProjectId};
 
-use super::super::domain::{NewProject, ProviderClient, SecretState};
+use super::super::domain::{App, AppRefusal, AppSecret, NewProject, ProviderClient, SecretState};
 use super::super::ports::{Claim, Created, DeployCredential, TenancyStore};
+use super::apps;
 
 /// The role a project admin's invitation names in its row.
 const INVITED_ROLE: &str = "project_admin";
@@ -317,5 +318,46 @@ impl TenancyStore for PgTenancy {
         .bind(subject)
         .fetch_one(&mut *transaction)
         .await?)
+    }
+
+    async fn add_app(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+        person: &PersonId,
+    ) -> Result<Result<String, AppRefusal>, StoreError> {
+        apps::add(work, project, app, person).await
+    }
+
+    async fn remove_app(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+    ) -> Result<bool, StoreError> {
+        apps::remove(work, project, app).await
+    }
+
+    async fn apps(&self, project: &ProjectId) -> Result<Vec<App>, StoreError> {
+        apps::listed(&self.pool, project).await
+    }
+
+    async fn app_secrets(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        presented: (&str, &str),
+    ) -> Result<Vec<AppSecret>, StoreError> {
+        apps::secrets(work, project, presented).await
+    }
+
+    async fn app_added(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        app: (&str, &str),
+    ) -> Result<Option<i64>, StoreError> {
+        apps::added(work, project, app).await
     }
 }

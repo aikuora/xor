@@ -1,14 +1,15 @@
-//! OIDC: what `conductor` needs from a project's trusted providers, each one's authorization
-//! endpoint and key set, and code exchanges with the project's client secret, every provider
-//! reached only at the base URL the operator configured for its issuer. Its public interface is
-//! what this file re-exports.
+//! OIDC: what `conductor` needs from a project's trusted providers, each one's key set and, for one
+//! a project admin signs in through, its authorization endpoint, and code exchanges with the
+//! project's client secret, every provider reached only at the base URL the operator configured
+//! for its issuer, and a key set the operator placed at another origin only there. Its public
+//! interface is what this file re-exports.
 
 mod adapters;
 mod application;
 mod domain;
 mod ports;
 
-pub use adapters::addresses::providers;
+pub use adapters::addresses::{Reach, providers};
 pub use adapters::clock::SystemClock;
 pub use adapters::http::{OidcPorts, router};
 pub use adapters::providers::ProviderLinks;

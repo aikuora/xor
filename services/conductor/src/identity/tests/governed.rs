@@ -1,10 +1,14 @@
 //! What a project admin governs, through conductor's own APIs as `conductor serve` serves them: a
 //! builder deploys a version, a project admin asks for an act, signs in again for it and performs
-//! it, an app asks for a tool call, `sandbox` takes its run and `egress` has its call recorded.
-//! Every answer is checked against its contract.
+//! it, an app asks for a tool call as its end user, `sandbox` takes its run, whose write waits for
+//! the end user's approval, and `egress` has its call recorded. Every answer is checked against its
+//! contract.
 
 use serde_json::{Value, json};
 
+use crate::database::testing::sha256;
+
+use super::exchange::END_USER;
 use super::vault::sealed;
 use super::{Answer, Call, ISSUER, Platformed, started};
 
@@ -23,6 +27,11 @@ const OPERATION: &str = "external/operation.openapi.json";
 const DEPLOY: &str = "external/deploy.openapi.json";
 const WORK: &str = "internal/work.openapi.json";
 const RECORD: &str = "internal/record.openapi.json";
+const COMPONENT: &str = "/internal/v1/projects/{project_id}/builds/{version_id}/component";
+/// The body every test's call sends: the facts of a note.
+pub const BODY: &str = "{\"text\":\"hello\"}";
+/// A well-formed step id that names no step.
+const NO_STEP: &str = "7a1c3e5f-0000-4000-8000-0000000000fe";
 
 /// A manifest of the `notes` connector at `host`, its one endpoint, and the tool `add_note` that
 /// uses it, described as `description`.
@@ -36,8 +45,15 @@ pub fn notes(host: &str, description: &str) -> Value {
     })
 }
 
+/// The component a build of `version` compiles in these tests: bytes of that version alone, which
+/// conductor keeps without reading them.
+pub fn component(version: &str) -> String {
+    format!("\0asm the component of version {version}")
+}
+
 impl Platformed {
-    /// Deploys a version whose build reports `manifest`; the version as the deploy API answers it.
+    /// Deploys a version whose build sends its own component and reports `manifest`; the version
+    /// as the deploy API answers it.
     pub async fn deploy(&self, manifest: &Value) -> Value {
         let project = [self.project.as_str()];
         let path = "/v1/projects/{project}/deploy-credentials";
@@ -63,8 +79,15 @@ impl Platformed {
         let next = self.send_to(&self.internal, WORK, next).await.json();
         let version = next["version_id"].as_str().unwrap();
         let path = "/internal/v1/projects/{project_id}/builds/{version_id}";
+        let sent = Call {
+            content_type: Some(protocol::COMPONENT_MEDIA_TYPE),
+            body: Some(component(version)),
+            ..Call::new("PUT", COMPONENT, &[&self.project, version])
+        };
+        assert_eq!(self.send_to(&self.internal, WORK, sent).await.status, 204);
+        let sha256 = sha256(&self.database.admin, component(version).as_bytes()).await;
         let finish = Call::new("POST", path, &[&self.project, version])
-            .json(&json!({"manifest": manifest.to_string()}));
+            .json(&json!({"manifest": manifest.to_string(), "component_sha256": sha256}));
         assert_eq!(self.send_to(&self.internal, WORK, finish).await.status, 204);
         let number = accepted["version"].to_string();
         let read = Call {
@@ -184,22 +207,85 @@ impl Platformed {
             .await
     }
 
-    /// An app's request for a call of `tool`.
+    /// An app's request for a call of `tool`, as its end user `END_USER`.
     pub async fn tool_call(&self, tool: &str) -> Answer {
+        self.tool_call_as(&self.end_user(END_USER).await, tool)
+            .await
+    }
+
+    /// An app's request for a call of `tool`, as the end user whose platform token is `token`.
+    pub async fn tool_call_as(&self, token: &str, tool: &str) -> Answer {
         let body = json!({"tool": tool, "input": {"text": "hello"}});
         let call = Call::new(
             "POST",
             "/v1/projects/{project_id}/tool-calls",
             &[&self.project],
         );
-        self.send(call.json(&body)).await
+        self.send(call.json(&body).with_token(token)).await
     }
 
-    /// Approves the exact effect of a waiting run.
+    /// Approves the exact effect of a waiting run, as `END_USER`, who asked for it, with the
+    /// approve node of the tree they read it in, at that tree's version.
     pub async fn approve_run(&self, approval: &str) -> Answer {
-        let path = "/v1/projects/{project_id}/approvals/{approval_id}/approve";
-        self.send(Call::new("POST", path, &[&self.project, approval]))
-            .await
+        self.answer_run(approval, "approve").await
+    }
+
+    /// Rejects the exact effect of a waiting run, as `END_USER`, as `approve_run` approves it.
+    pub async fn reject_run(&self, approval: &str) -> Answer {
+        self.answer_run(approval, "reject").await
+    }
+
+    /// Answers `approval` as `END_USER` with the node of `action` of the tree they read it in.
+    async fn answer_run(&self, approval: &str, action: &str) -> Answer {
+        let token = self.end_user(END_USER).await;
+        let read = self.read_approval_as(&token, approval).await;
+        assert_eq!(read.status, 200, "{:?}", read.json());
+        let tree = read.json()["tree"].clone();
+        let node = tree["root"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["kind"] == "action" && node["action"] == action)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let version = tree["version"].as_u64().unwrap();
+        self.answer_as(&token, approval, (version, &node)).await
+    }
+
+    /// Approves the exact effect of a waiting run, as the end user whose token is `token`, with
+    /// the approve node of the tree's first version, the one every approval is shown in first.
+    pub async fn approve_run_as(&self, token: &str, approval: &str) -> Answer {
+        self.answer_as(token, approval, (1, "approve")).await
+    }
+
+    /// `approval` and its tree, as the end user whose token is `token` reads it.
+    pub async fn read_approval_as(&self, token: &str, approval: &str) -> Answer {
+        let path = "/v1/projects/{project_id}/approvals/{approval_id}";
+        let call = Call::new("GET", path, &[&self.project, approval]).with_token(token);
+        self.send(call).await
+    }
+
+    /// Answers `approval`, as the end user whose token is `token`, with `node` of the tree's
+    /// `version`.
+    pub async fn answer_as(
+        &self,
+        token: &str,
+        approval: &str,
+        (version, node): (u64, &str),
+    ) -> Answer {
+        let path = "/v1/projects/{project_id}/approvals/{approval_id}/answer";
+        let body = json!({"tree_version": version, "node": node});
+        let call = Call::new("POST", path, &[&self.project, approval]).json(&body);
+        self.send(call.with_token(token)).await
+    }
+
+    /// The component conductor answers for `version`, as `sandbox` reads it: its status and bytes.
+    pub async fn version_component(&self, version: &str) -> Answer {
+        let path = "/internal/v1/projects/{project_id}/versions/{version_id}/component";
+        let call = Call::new("GET", path, &[&self.project, version]);
+        self.send_to(&self.internal, WORK, call).await
     }
 
     /// The run `sandbox` takes next, if any.
@@ -215,7 +301,8 @@ impl Platformed {
         (answer.status == 200).then(|| answer.json())
     }
 
-    /// `egress`'s request to record `run`'s first call, to `notes.create`.
+    /// `egress`'s request to record `run`'s first call, to `notes.create`, as its step at that
+    /// sequence.
     pub async fn record(&self, run: &str) -> Answer {
         self.record_request(
             run,
@@ -225,31 +312,91 @@ impl Platformed {
         .await
     }
 
-    /// `egress`'s request to record `run`'s call that `request` names beside its project and run.
+    /// `egress`'s request to record `run`'s call that `request` names beside its project and run,
+    /// with the body every test sends; a request that names no step names the run's step at its
+    /// sequence, or, when there is none, a step of no run.
     pub async fn record_request(&self, run: &str, request: &Value) -> Answer {
+        self.record_body(run, request, BODY).await
+    }
+
+    /// `egress`'s request to record `run`'s call that `request` names, with `body`; a request that
+    /// names no facts names `body` as them, as `egress` sends a request's facts as its body.
+    pub async fn record_body(&self, run: &str, request: &Value, body: &str) -> Answer {
         let mut request = request.clone();
         request["project_id"] = self.project.clone().into();
         request["run_id"] = run.into();
-        let body = json!({"request": request, "body": "{\"text\":\"hello\"}"});
+        if request.get("facts").is_none() {
+            request["facts"] = body.into();
+        }
+        if request.get("step_id").is_none() {
+            let sequence = request["sequence"].as_u64().unwrap_or(1);
+            let step = self.step_id(run, sequence).await;
+            request["step_id"] = step.unwrap_or_else(|| NO_STEP.to_owned()).into();
+        }
+        let body = json!({"request": request, "body": body});
         let call = Call::new("POST", "/internal/v1/records", &[]).json(&body);
         self.send_to(&self.internal, RECORD, call).await
     }
 
-    /// `sandbox`'s request to make `run`'s call of `sequence` to `endpoint`: what conductor
-    /// decided.
+    /// `egress`'s report of the outcome of the connector call recorded as `entry`.
+    pub async fn report(&self, entry: &Value, outcome: &Value) -> Answer {
+        self.report_for(&self.project, entry, outcome).await
+    }
+
+    /// `egress`'s report of the outcome of the connector call recorded as `entry`, for `project`.
+    pub async fn report_for(&self, project: &str, entry: &Value, outcome: &Value) -> Answer {
+        let path = "/internal/v1/records/{entry_id}/outcome";
+        let body = json!({"project_id": project, "connector_call": outcome});
+        let call = Call::new("POST", path, &[&entry.to_string()]).json(&body);
+        self.send_to(&self.internal, RECORD, call).await
+    }
+
+    /// The id of `run`'s step at `sequence`, if it saved one.
+    pub async fn step_id(&self, run: &str, sequence: u64) -> Option<String> {
+        sqlx::query_scalar("SELECT id::text FROM step WHERE run_id = $1::uuid AND sequence = $2")
+            .bind(run)
+            .bind(i32::try_from(sequence).unwrap())
+            .fetch_optional(&self.database.admin)
+            .await
+            .unwrap()
+    }
+
+    /// `sandbox`'s request to make `run`'s call of `sequence` to `endpoint`, with the body every
+    /// test sends: what conductor decided.
     pub async fn ask_call(&self, run: &str, sequence: u32, endpoint: &str) -> Answer {
+        self.ask_with(run, (sequence, endpoint), BODY).await
+    }
+
+    /// `sandbox`'s request to make `run`'s call of `sequence` to `endpoint` with `body`.
+    pub async fn ask_with(
+        &self,
+        run: &str,
+        (sequence, endpoint): (u32, &str),
+        body: &str,
+    ) -> Answer {
         let path = "/internal/v1/projects/{project_id}/runs/{run_id}/calls";
-        let body = json!({"sequence": sequence, "endpoint": endpoint, "body": "{}"});
+        let body = json!({"sequence": sequence, "endpoint": endpoint, "body": body});
         let call = Call::new("POST", path, &[&self.project, run]).json(&body);
         self.send_to(&self.internal, WORK, call).await
     }
 
-    /// `sandbox`'s report that `run` ended with `outcome`.
+    /// `sandbox`'s report that `run`'s attempt ended with `outcome`.
     pub async fn finish(&self, run: &str, outcome: &str) -> Answer {
         let path = "/internal/v1/projects/{project_id}/runs/{run_id}/result";
-        let body = json!({"outcome": outcome, "output": "{\"id\":1}", "startup_micros": 1830});
+        let body = json!({"outcome": outcome, "output": "{\"id\":1}", "startup_micros": 1830,
+            "run_micros": 2400});
         let call = Call::new("POST", path, &[&self.project, run]).json(&body);
         self.send_to(&self.internal, WORK, call).await
+    }
+
+    /// The tool call `run`, as `END_USER`, who asked for it, reads it.
+    pub async fn read_tool_call(&self, run: &str) -> Value {
+        let path = "/v1/projects/{project_id}/tool-calls/{tool_call_id}";
+        let call = Call::new("GET", path, &[&self.project, run]);
+        let token = self.end_user(END_USER).await;
+        let answer = self.send(call.with_token(&token)).await;
+        assert_eq!(answer.status, 200);
+        answer.json()
     }
 
     /// The state of the run `run`, as the database keeps it.
@@ -301,7 +448,21 @@ pub async fn governed() -> (Platformed, String) {
 }
 
 impl Platformed {
-    /// A run of `add_note` waiting for the approval of its effect: its id and its approval's.
+    /// Has `sandbox` take the queued run `run` and ask for its first call, a write, which waits;
+    /// its attempt ends waiting: the approval the call waits for.
+    pub async fn until_it_waits(&self, run: &str) -> String {
+        let work = self.hand_out().await.unwrap();
+        assert_eq!(work["run_id"], run);
+        let decided = self.ask_call(run, 1, "notes.create").await;
+        assert_eq!(decided.json(), json!({"decision": "wait"}));
+        assert_eq!(self.finish(run, "waiting").await.status, 204);
+        let read = self.read_tool_call(run).await;
+        assert_eq!(read["state"], "waiting");
+        read["approval_id"].as_str().unwrap().to_owned()
+    }
+
+    /// A run of `add_note` whose write waits for the approval of its effect: its id and its
+    /// approval's.
     pub async fn waiting_run(&self) -> (String, String) {
         let accepted = self.tool_call("add_note").await;
         assert_eq!(
@@ -311,21 +472,20 @@ impl Platformed {
             String::from_utf8_lossy(&accepted.body)
         );
         let accepted = accepted.json();
-        assert_eq!(accepted["state"], "waiting");
-        (
-            accepted["id"].as_str().unwrap().to_owned(),
-            accepted["approval_id"].as_str().unwrap().to_owned(),
-        )
+        assert_eq!(accepted["state"], "queued");
+        let run = accepted["id"].as_str().unwrap().to_owned();
+        let approval = self.until_it_waits(&run).await;
+        (run, approval)
     }
 
-    /// A run of `add_note` whose effect was approved, queued to run.
+    /// A run of `add_note` whose write was approved, queued to run again.
     pub async fn queued_run(&self) -> String {
         let (run, approval) = self.waiting_run().await;
         assert_eq!(self.approve_run(&approval).await.status, 200);
         run
     }
 
-    /// A run of `add_note` that `sandbox` took and runs.
+    /// A run of `add_note` whose write was approved, which `sandbox` took again and runs.
     pub async fn running_run(&self) -> String {
         let run = self.queued_run().await;
         let work = self.hand_out().await.unwrap();

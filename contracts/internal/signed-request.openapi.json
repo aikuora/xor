@@ -12,7 +12,7 @@
   "paths": {
     "/v1/calls": {
       "post": {
-        "summary": "Records, sends and answers a run's call; nothing is sent unless conductor recorded it.",
+        "summary": "Builds a run's call from its request's facts, records, sends and answers it; nothing is sent\nunless its body holds exactly those facts and conductor recorded it.",
         "operationId": "sendCall",
         "requestBody": {
           "content": {
@@ -26,7 +26,7 @@
         },
         "responses": {
           "200": {
-            "description": "The external system's answer, with the credential struck from it.",
+            "description": "The external system's answer, with the credential struck from it. The call left with its request's facts as its body, and with egress's own `Authorization`, `Host`, `Content-Length` and `Idempotency-Key`, the step's id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35,8 +35,28 @@
               }
             }
           },
+          "409": {
+            "description": "Nothing was recorded or sent: the body is not exactly its request's facts, read in canonical form with its endpoint's declaration. It has a field no fact declares, a header's name among them, a key given twice, a number not in its shortest form, an integer beyond 2^53 - 1 in magnitude, or another fact or value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over 272 KiB; nothing was recorded or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "Nothing was sent: the call was not recorded, or it could not be sent.",
+            "description": "The run gets no answer. Nothing was sent, as the call was not recorded or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.",
             "content": {
               "application/json": {
                 "schema": {
@@ -87,6 +107,7 @@
         "properties": {
           "body": {
             "type": "string",
+            "description": "At most 65,536 bytes of UTF-8.",
             "maxLength": 65536
           },
           "request": {
@@ -99,13 +120,46 @@
             "body": "{\"text\":\"hello\"}",
             "request": {
               "connector": "notes",
+              "declaration": {
+                "body": [
+                  "text"
+                ]
+              },
               "endpoint": "create",
+              "facts": "{\"text\":\"hello\"}",
               "method": "POST",
               "path": "/notes",
               "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
               "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "sequence": 1
+              "sequence": 1,
+              "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
             }
+          }
+        ]
+      },
+      "Declaration": {
+        "type": "object",
+        "description": "What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with\nit: the facts that travel in the body, the one place a run's call carries facts.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The name of each fact the endpoint declares in the body, the only fields a body may hold; at\nmost 64, as many as an endpoint may declare.",
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "body": [
+              "text"
+            ]
           }
         ]
       },
@@ -129,15 +183,17 @@
       },
       "Request": {
         "type": "object",
-        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe call's sequence within the run. Not signed yet.",
+        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe step `conductor` saved for it, the call's sequence within the run, the endpoint's\ndeclaration and the call's facts. Not signed yet.",
         "required": [
           "project_id",
           "run_id",
+          "step_id",
           "sequence",
           "connector",
           "endpoint",
           "method",
-          "path"
+          "path",
+          "facts"
         ],
         "properties": {
           "connector": {
@@ -145,11 +201,27 @@
             "maxLength": 64,
             "minLength": 1
           },
+          "declaration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Declaration",
+                "description": "The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant\nkept without one, which takes any field of the body as a fact."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "endpoint": {
             "type": "string",
             "description": "The endpoint's name within its connector, by which the tool calls it.",
             "maxLength": 64,
             "minLength": 1
+          },
+          "facts": {
+            "type": "string",
+            "description": "The call's facts in canonical form, as its step keeps them, the empty text when it has none:\nfor a write, the facts its person approved. Its body holds exactly these, and the body that\nleaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.",
+            "maxLength": 65536
           },
           "method": {
             "type": "string",
@@ -179,18 +251,30 @@
             "format": "int32",
             "description": "The call's place among the run's calls, from 1.",
             "minimum": 1
+          },
+          "step_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The step the call is: the run's call of this sequence, as `conductor` saved it when the run\nfirst asked for it."
           }
         },
         "additionalProperties": false,
         "examples": [
           {
             "connector": "notes",
+            "declaration": {
+              "body": [
+                "text"
+              ]
+            },
             "endpoint": "create",
+            "facts": "{\"text\":\"hello\"}",
             "method": "POST",
             "path": "/notes",
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "sequence": 1
+            "sequence": 1,
+            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
           }
         ]
       }

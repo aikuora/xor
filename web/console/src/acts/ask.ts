@@ -3,6 +3,7 @@
 import { failure } from "../api/answers.ts";
 import { askAct } from "../api/generated/platform.ts";
 import type { Act, ActRequest } from "../api/generated/platform.ts";
+import type { AppAt } from "../apps/apps.ts";
 import type { KeyTarget } from "../sealing/info.ts";
 import { keepAct } from "./pending.ts";
 import type { PendingAct } from "./pending.ts";
@@ -16,6 +17,19 @@ type KeyActKind = Extract<ActRequest["kind"], "enter_credential" | "revoke_crede
 export function keyActRequest(kind: KeyActKind, target: KeyTarget): ActRequest {
   if (target.purpose === "connector") return { kind, connector: target.name };
   return { kind, purpose: "model", provider: { name: target.name, kind: target.kind } };
+}
+
+type AppActKind = Extract<ActRequest["kind"], "add_app" | "remove_app">;
+
+/** The request for adding or removing `app`, by its issuer and its client id there. */
+export function appActRequest(kind: AppActKind, app: AppAt): ActRequest {
+  return { kind, app: { issuer: app.issuer, client_id: app.clientId } };
+}
+
+/** The pending act of adding or removing the app the request names. */
+function appPending(request: ActRequest, kind: AppActKind, id: string): PendingAct | null {
+  const app = request.app ?? null;
+  return app === null ? null : { kind, id, app: { issuer: app.issuer, clientId: app.client_id } };
 }
 
 /** What a key act's request is about, read back from the request itself. */
@@ -38,6 +52,9 @@ export interface Leaving {
 /** The pending act an answered act stands for. */
 export function pendingOf(request: ActRequest, act: Act, version: number): PendingAct | null {
   if (act.kind === "approve_changes") return { kind: "approve_changes", id: act.id, version };
+  if (act.kind === "add_app" || act.kind === "remove_app") {
+    return appPending(request, act.kind, act.id);
+  }
   const target = targetOf(request);
   if (target === null) return null;
   if (act.kind === "revoke_credential") return { kind: "revoke_credential", id: act.id, target };

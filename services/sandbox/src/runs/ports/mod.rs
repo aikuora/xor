@@ -1,5 +1,5 @@
-//! What running work needs: where work comes from, where a tool runs, what decides each call it
-//! asks to make, and the way out.
+//! What running work needs: where work comes from, where a version's component is read from, where
+//! a tool runs, what decides each call it asks to make, and the way out.
 
 use std::future::Future;
 
@@ -47,6 +47,13 @@ pub trait Egress: Clone + Send + Sync + 'static {
 pub struct Exits<C, E> {
     pub calls: C,
     pub egress: E,
+}
+
+/// `conductor`'s answer of an active version's component, which a run reads when no kept file of
+/// it loads.
+pub trait ComponentSource: Send + Sync {
+    /// The bytes of the component the build of `version`, a checked id, kept.
+    fn component(&self, version: &str) -> impl Future<Output = Result<Vec<u8>, PortError>> + Send;
 }
 
 /// Where a tool runs: a fresh, isolated instance per run, within its limits, whose only way out is

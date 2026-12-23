@@ -7,11 +7,11 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::database::{StoreError, Work, in_project, random as secret, unknown};
 use crate::ids::{ActId, PersonId, ProjectId, SessionId, VersionId};
 
-use super::super::domain::{Act, ActState, Cookie, Purpose, Target};
+use super::super::domain::{Act, ActState, Cookie, Purpose};
 use super::super::ports::{
     ActClaim, ApprovalMade, IdentityStore, NewAct, NewSignIn, Person, Session, SignIn, Tokens,
 };
-use super::rows::{SessionRow, act_state, purpose, session};
+use super::rows::{SessionRow, act_state, purpose, session, target_columns};
 
 /// An unexpired session's columns, then its person's, with its expiry in RFC 3339, found by the
 /// random value its cookie holds or by its id; the other is null, and matches nothing.
@@ -251,21 +251,13 @@ impl IdentityStore for PgIdentity {
         session: &Session,
         act: &Act,
     ) -> Result<NewAct, StoreError> {
-        let (version, hash, connector, kind) = match &act.target {
-            Target::Version { version, hash } => {
-                (Some(version.as_str()), Some(hash.as_str()), None, None)
-            }
-            Target::Connector(name) => (None, None, Some(name.as_str()), None),
-            Target::ModelProvider { name, kind } => {
-                (None, None, Some(name.as_str()), Some(kind.as_str()))
-            }
-        };
+        let columns = target_columns(&act.target);
         let mut transaction = in_project(&self.pool, project).await?;
         let (id, ticket): (String, Option<String>) = sqlx::query_as(
             "INSERT INTO act (project_id, session_id, person_id, kind, ticket, version_id,
-                              manifest_hash, connector, provider_kind)
+                              manifest_hash, connector, provider_kind, app_issuer, app_client_id)
              VALUES ($1::uuid, $2::uuid, $3::uuid, $4, CASE WHEN $5 THEN gen_random_uuid() END,
-                     $6::uuid, decode($7, 'hex'), $8, $9)
+                     $6::uuid, decode($7, 'hex'), $8, $9, $10, $11)
              RETURNING id::text, ticket::text",
         )
         .bind(project.as_str())
@@ -273,10 +265,12 @@ impl IdentityStore for PgIdentity {
         .bind(session.person.id.as_str())
         .bind(act.kind.as_str())
         .bind(act.kind.has_ticket())
-        .bind(version)
-        .bind(hash)
-        .bind(connector)
-        .bind(kind)
+        .bind(columns.version)
+        .bind(columns.hash)
+        .bind(columns.connector)
+        .bind(columns.kind)
+        .bind(columns.app.map(|(issuer, _)| issuer))
+        .bind(columns.app.map(|(_, client_id)| client_id))
         .fetch_one(&mut *transaction)
         .await?;
         transaction.commit().await?;
@@ -314,6 +308,7 @@ impl IdentityStore for PgIdentity {
         let row = sqlx::query(
             "SELECT kind, ticket::text AS ticket, version_id::text AS version,
                     encode(manifest_hash, 'hex') AS hash, connector, provider_kind,
+                    app_issuer, app_client_id,
                     floor(extract(epoch FROM created_at))::bigint AS created,
                     floor(extract(epoch FROM auth_time))::bigint AS auth_time,
                     performed_at IS NOT NULL AS performed,

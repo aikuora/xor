@@ -5,13 +5,15 @@ use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{Hold, StoreError, Work, in_project};
-use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RunId};
+use crate::database::{Hold, StoreError, Work, in_project, projects_answered};
+use crate::ids::{ApprovalId, GrantId, PersonId, ProjectId, RunId, StepId};
 
 use super::super::domain::{
-    ApprovalState, Approved, Effect, Endpoint, Grant, Method, ToolName, Use,
+    Approval, ApprovalLifetime, ApprovalState, Approved, Effect, Endpoint, Grant, Method, ToolName,
+    Use,
 };
 use super::super::ports::{GovernanceStore, Kept, UseOf};
+use super::approval_rows::{ApprovalRow, approval_of};
 
 /// Writes the Grant of one use as a project admin approved it, in place of the one not revoked.
 const APPROVE: &str = "INSERT INTO tool_grant
@@ -36,13 +38,13 @@ impl PgGovernance {
     }
 }
 
-fn unknown(what: &str) -> StoreError {
+pub(super) fn unknown(what: &str) -> StoreError {
     StoreError::Unknown(what.to_owned())
 }
 
 /// The endpoint a row names in its `connector`, `endpoint`, `method` and `path` columns, as both a
-/// Grant and a run store it.
-pub fn endpoint(row: &PgRow) -> Result<Endpoint, StoreError> {
+/// Grant and a run's step store it.
+pub fn endpoint_of(row: &PgRow) -> Result<Endpoint, StoreError> {
     let method: String = row.try_get("method")?;
     Ok(Endpoint {
         connector: row.try_get("connector")?,
@@ -69,7 +71,7 @@ fn kept(row: &PgRow) -> Result<Kept, StoreError> {
     let effect: String = row.try_get("effect")?;
     let tool = ToolName::parse(&tool).ok_or_else(|| unknown(&tool))?;
     let grant = Grant {
-        endpoint: endpoint(row)?,
+        endpoint: endpoint_of(row)?,
         effect: Effect::parse(&effect).ok_or_else(|| unknown(&effect))?,
     };
     let values = values(row, &tool, &grant)?;
@@ -97,6 +99,16 @@ fn values(row: &PgRow, tool: &ToolName, grant: &Grant) -> Result<Option<Use>, St
         facts: serde_json::from_str(facts.as_deref().unwrap_or("{}"))
             .map_err(|error| unknown(&error.to_string()))?,
     }))
+}
+
+/// The query of one approval by its id, with every column an approval is read with, in the order
+/// of `ApprovalRow`.
+macro_rules! approval_columns {
+    () => {
+        "SELECT run_id::text, step_id::text, person_id::text, state, expires_at <= now(),
+                answered_by::text, tree_version, node
+         FROM approval WHERE id = $1::uuid"
+    };
 }
 
 impl PgGovernance {
@@ -167,16 +179,6 @@ impl GovernanceStore for PgGovernance {
         .pop()
         .map(|kept| kept.id);
         Ok((live, revoked))
-    }
-
-    async fn writes(&self, work: &mut Work, tool: &ToolName) -> Result<Vec<Endpoint>, StoreError> {
-        let kept = select(
-            work.connection(),
-            grants!("WHERE tool = $1 AND effect = 'write'"),
-            &[tool.as_str()],
-        )
-        .await?;
-        Ok(kept.into_iter().map(|kept| kept.grant.endpoint).collect())
     }
 
     async fn live(&self, project: &ProjectId) -> Result<Vec<Kept>, StoreError> {
@@ -269,82 +271,98 @@ impl GovernanceStore for PgGovernance {
 
     async fn open_approval(
         &self,
+        work: &mut Work,
         project: &ProjectId,
-        run: &RunId,
-        effect: &Value,
+        (run, step): (&RunId, &StepId),
+        (person, lifetime, effect): (Option<&PersonId>, ApprovalLifetime, &Value),
     ) -> Result<ApprovalId, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let id: String = sqlx::query_scalar(
-            "INSERT INTO approval (project_id, run_id, effect, state)
-             VALUES ($1::uuid, $2::uuid, $3::jsonb, 'pending') RETURNING id::text",
+            "INSERT INTO approval
+                 (project_id, run_id, step_id, effect, state, person_id, expires_at)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::jsonb, 'pending', $5::uuid,
+                     now() + make_interval(secs => $6))
+             RETURNING id::text",
         )
         .bind(project.as_str())
         .bind(run.as_str())
+        .bind(step.as_str())
         .bind(effect.to_string())
-        .fetch_one(&mut *transaction)
+        .bind(person.map(PersonId::as_str))
+        .bind(f64::from(lifetime.seconds()))
+        .fetch_one(work.connection())
         .await?;
-        transaction.commit().await?;
         ApprovalId::parse(&id).map_err(|error| unknown(&error.0))
-    }
-
-    async fn approval_of_run(
-        &self,
-        project: &ProjectId,
-        run: &RunId,
-    ) -> Result<Option<ApprovalId>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let id: Option<String> = sqlx::query_scalar(
-            "SELECT id::text FROM approval WHERE project_id = $1::uuid AND run_id = $2::uuid",
-        )
-        .bind(project.as_str())
-        .bind(run.as_str())
-        .fetch_optional(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        id.map(|id| ApprovalId::parse(&id).map_err(|error| unknown(&error.0)))
-            .transpose()
     }
 
     async fn approval(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         approval: &ApprovalId,
-    ) -> Result<Option<(RunId, ApprovalState)>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let row = sqlx::query(
-            "SELECT run_id::text AS run_id, state FROM approval
-             WHERE project_id = $1::uuid AND id = $2::uuid",
-        )
-        .bind(project.as_str())
-        .bind(approval.as_str())
-        .fetch_optional(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        let Some(row) = row else { return Ok(None) };
-        let run: String = row.try_get("run_id")?;
-        let state: String = row.try_get("state")?;
-        Ok(Some((
-            RunId::parse(&run).map_err(|error| unknown(&error.0))?,
-            ApprovalState::parse(&state).ok_or_else(|| unknown(&state))?,
-        )))
+        hold: bool,
+    ) -> Result<Option<Approval>, StoreError> {
+        let query = if hold {
+            concat!(approval_columns!(), " FOR UPDATE")
+        } else {
+            approval_columns!()
+        };
+        let row: Option<ApprovalRow> = sqlx::query_as(query)
+            .bind(approval.as_str())
+            .fetch_optional(work.connection())
+            .await?;
+        row.map(approval_of).transpose()
     }
 
-    async fn mark_approved(
+    async fn mark(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         approval: &ApprovalId,
+        (state, answered): (ApprovalState, Option<(&PersonId, u32, &str)>),
     ) -> Result<bool, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let changed = sqlx::query(
-            "UPDATE approval SET state = 'approved', answered_at = now()
-             WHERE project_id = $1::uuid AND id = $2::uuid AND state = 'pending'",
+            "UPDATE approval SET state = $2, answered_at = now(), answered_by = $3::uuid,
+                 tree_version = $4, node = $5
+             WHERE id = $1::uuid AND state = 'pending'",
         )
-        .bind(project.as_str())
         .bind(approval.as_str())
-        .execute(&mut *transaction)
+        .bind(state.as_str())
+        .bind(answered.map(|(person, _, _)| person.as_str()))
+        .bind(answered.map(|(_, version, _)| i32::try_from(version).unwrap_or(i32::MAX)))
+        .bind(answered.map(|(_, _, node)| node))
+        .execute(work.connection())
         .await?
         .rows_affected();
-        transaction.commit().await?;
         Ok(changed == 1)
+    }
+
+    async fn due(&self, work: &mut Work) -> Result<Vec<ApprovalId>, StoreError> {
+        let due: Vec<String> = sqlx::query_scalar(
+            "SELECT id::text FROM approval WHERE state = 'pending' AND expires_at <= now()
+             ORDER BY expires_at",
+        )
+        .fetch_all(work.connection())
+        .await?;
+        due.iter()
+            .map(|id| ApprovalId::parse(id).map_err(|error| unknown(&error.0)))
+            .collect()
+    }
+
+    async fn cancel(&self, work: &mut Work, runs: &[RunId]) -> Result<(), StoreError> {
+        let runs: Vec<&str> = runs.iter().map(RunId::as_str).collect();
+        sqlx::query(
+            "UPDATE approval SET state = 'cancelled', answered_at = now()
+             WHERE run_id = ANY($1::uuid[]) AND state = 'pending'",
+        )
+        .bind(runs)
+        .execute(work.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn projects_with_approvals(&self) -> Result<Vec<ProjectId>, StoreError> {
+        projects_answered(
+            &self.pool,
+            "SELECT id::text FROM projects_with_approvals() AS id ORDER BY 1",
+        )
+        .await
     }
 }

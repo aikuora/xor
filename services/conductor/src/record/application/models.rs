@@ -6,7 +6,7 @@
 
 use protocol::{ModelCallOutcome, ModelProvider, Usage};
 
-use crate::database::StoreError;
+use crate::database::{StoreError, Work};
 use crate::ids::{AgentSessionId, ProjectId, RevocationId};
 
 use super::super::domain::{
@@ -41,9 +41,9 @@ pub enum ModelCallError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeError {
-    #[error("no model call is recorded as that entry in the project")]
+    #[error("no call of that kind is recorded as that entry in the project")]
     NotFound,
-    #[error("the model call has its outcome already")]
+    #[error("the call has its outcome already")]
     Recorded,
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -52,8 +52,8 @@ pub enum OutcomeError {
 /// The ports a model call is recorded through.
 pub type ModelPorts<'a, S, A, G> = (&'a S, &'a A, &'a G, &'a dyn Turns);
 
-/// Records `call` before it leaves, with its prompt's `fingerprint` as its content, and answers the
-/// entry's id; `egress` sends it only then. A refused call leaves an entry naming its session, why
+/// Records `call` before it leaves, with its prompt's `fingerprint` as its content and its
+/// session's person as who acts, and answers the entry's id; `egress` sends it only then. A refused call leaves an entry naming its session, why
 /// it was refused and, when a revocation refused it, the revocation.
 ///
 /// What it checks is read and the entry written in one work, which holds the session's row and the
@@ -76,15 +76,20 @@ pub async fn record_model_call<S: RecordStore, A: Allowance, G: Agents>(
             .model_call_recorded(&mut work, &call.session, &call.step)
             .await?,
     };
+    let person = turns.person(&mut work, project, &call.session).await?;
     let judged = judge_model_call(call, &observed);
     let entry = match &judged {
         Ok(()) => NewEntry {
             model: Some(call),
+            actor: person.as_ref(),
+            asked: person.as_ref(),
             content: Some(fingerprint),
             ..entry(EntryKind::ModelCall)
         },
         Err(refusal) => NewEntry {
             model: Some(call),
+            actor: person.as_ref(),
+            asked: person.as_ref(),
             revocation: refusal.revocation(),
             outcome: Some(refusal.as_str()),
             ..entry(EntryKind::ModelCallRefused)
@@ -96,9 +101,9 @@ pub async fn record_model_call<S: RecordStore, A: Allowance, G: Agents>(
 }
 
 /// Records the outcome of the model call recorded as `entry`, once: an answer, kept as erasable
-/// content with its usage metered, or a failure with its code. The outcome, its usage and the
-/// session's turn queued again commit together, so none is ever kept without the others, and a
-/// second outcome changes nothing.
+/// content with its usage metered for the person of its session, or a failure with its code. The
+/// outcome, its usage and the session's turn queued again commit together, so none is ever kept
+/// without the others, and a second outcome changes nothing.
 pub async fn record_outcome(
     (store, meter, turns): (&impl RecordStore, &impl Meter, &dyn Turns),
     project: &ProjectId,
@@ -120,11 +125,27 @@ pub async fn record_outcome(
         .await?
         .ok_or(OutcomeError::Recorded)?;
     if let Some(usage) = usage {
-        meter.model_tokens(&mut work, project, (id, usage)).await?;
+        let answered = (id, &call.session);
+        meter_tokens((meter, turns), &mut work, project, answered, usage).await?;
     }
     turns.requeue(&mut work, project, &call.session).await?;
     work.commit().await?;
     Ok(id)
+}
+
+/// Meters, as part of `work`, the tokens `usage` counts against the outcome entry `id` of a model
+/// call of `session`, for the session's person.
+async fn meter_tokens(
+    (meter, turns): (&impl Meter, &dyn Turns),
+    work: &mut Work,
+    project: &ProjectId,
+    (id, session): (i64, &AgentSessionId),
+    usage: &Usage,
+) -> Result<(), StoreError> {
+    let person = turns.person(work, project, session).await?;
+    meter
+        .model_tokens(work, project, (id, person.as_ref()), usage)
+        .await
 }
 
 /// The entry of `outcome`, the usage it reports, and what of it is kept as content.

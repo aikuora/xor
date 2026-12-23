@@ -98,9 +98,10 @@ async fn a_credential_entered_never_appears_in_clear_in_any_answer_or_table_in_p
 async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queued_runs_fail_in_postgres()
  {
     let (platform, session) = governed().await;
+    // Each made before the next, as `sandbox` takes the oldest queued run first.
     let running = platform.running_run().await;
-    let queued = platform.queued_run().await;
     let (waiting, _) = platform.waiting_run().await;
+    let queued = platform.queued_run().await;
     let revoked = platform.revoke_credential(&session, "notes").await;
     assert_eq!(revoked.status, 200);
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
@@ -130,9 +131,9 @@ async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queue
     assert_eq!(connectors.json()["connectors"][0]["state"], "revoked");
     let accepted = platform.tool_call("add_note").await;
     let run = accepted.json()["id"].as_str().unwrap().to_owned();
-    let approval = accepted.json()["approval_id"].as_str().unwrap().to_owned();
-    platform.approve_run(&approval).await;
     platform.hand_out().await.unwrap();
+    let decided = platform.ask_call(&run, 1, "notes.create").await.json();
+    assert_eq!(decided["reason"], "credential_revoked");
     assert_eq!(platform.record(&run).await.status, 409);
     assert_eq!(platform.entries("external_call").await.len(), 0);
     assert_eq!(

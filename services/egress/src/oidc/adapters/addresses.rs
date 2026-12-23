@@ -1,10 +1,11 @@
 //! Addresses read at the edge with `link`'s URL parser, the one every connection of egress goes
-//! through: each issuer and base URL the operator configures, and each endpoint a discovery
-//! document names. The domain then compares them without parsing.
+//! through: each issuer, base URL and key set origin the operator configures, and each endpoint a
+//! discovery document names. The domain then compares them without parsing.
 
 use std::collections::BTreeMap;
 
 use link::Url;
+use serde::Deserialize;
 
 use super::super::domain::{Address, Origin, Provider, Providers};
 
@@ -44,24 +45,60 @@ fn plain(text: &str) -> Option<Address> {
     read(&url)
 }
 
-/// An issuer or a base URL the operator configured that is not one.
+/// `text` as an http or https origin: a scheme, a host and a port, with no user, path, query or
+/// fragment.
+fn origin(text: &str) -> Option<Address> {
+    let url = Url::parse(text).ok()?;
+    let bare = url.username().is_empty() && url.password().is_none() && url.path() == "/";
+    if bare { plain(text) } else { None }
+}
+
+/// Where the operator has egress reach one issuer: its base URL, or its base URL and the origin
+/// its key set is at.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Reach {
+    Base(String),
+    Split(Split),
+}
+
+/// An issuer reached at `base`, whose key set is reached directly at the origin `keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Split {
+    pub base: String,
+    pub keys: String,
+}
+
+/// An issuer, a base URL or a key set origin the operator configured that is not one.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("`{0}` or its base URL is not an http or https URL without a query or fragment")]
+#[error(
+    "`{0}`, its base URL or its key set origin is not an http or https URL without a query or fragment, or the origin has a path"
+)]
 pub struct InvalidProvider(pub String);
 
-/// The providers of `bases`, a map of issuers to base URLs.
+/// The providers of `reaches`, a map of issuers to where each is reached.
 ///
 /// # Errors
 ///
-/// The first issuer that, or whose base URL, is not valid.
-pub fn providers(bases: &BTreeMap<String, String>) -> Result<Providers, InvalidProvider> {
-    bases
+/// The first issuer that, or whose base URL or key set origin, is not valid.
+pub fn providers(reaches: &BTreeMap<String, Reach>) -> Result<Providers, InvalidProvider> {
+    reaches
         .iter()
-        .map(|(issuer, base)| {
+        .map(|(issuer, reach)| {
             let invalid = || InvalidProvider(issuer.clone());
             let at = plain(issuer).ok_or_else(invalid)?;
-            let base = plain(base).ok_or_else(invalid)?;
-            Ok(Provider::new(issuer.clone(), at, base))
+            let provider = match reach {
+                Reach::Base(base) => {
+                    Provider::new(issuer.clone(), at, plain(base).ok_or_else(invalid)?)
+                }
+                Reach::Split(split) => {
+                    let base = plain(&split.base).ok_or_else(invalid)?;
+                    let keys = origin(&split.keys).ok_or_else(invalid)?;
+                    Provider::new(issuer.clone(), at, base).with_keys(keys)
+                }
+            };
+            Ok(provider)
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Providers::new)
@@ -108,7 +145,10 @@ mod tests {
     #[test]
     fn an_issuer_and_a_base_are_http_or_https_urls_without_a_query() {
         let bases = |issuer: &str, base: &str| {
-            providers(&BTreeMap::from([(issuer.to_owned(), base.to_owned())]))
+            providers(&BTreeMap::from([(
+                issuer.to_owned(),
+                Reach::Base(base.to_owned()),
+            )]))
         };
         assert!(bases("https://accounts.example", "http://idp:5556").is_ok());
         assert!(bases("http://localhost:5556/dex", "http://dex:5556").is_ok());
@@ -128,5 +168,39 @@ mod tests {
             );
         }
         assert_eq!(providers(&BTreeMap::new()).unwrap().iter().count(), 0);
+    }
+
+    #[test]
+    fn a_key_set_origin_is_an_http_or_https_origin_only() {
+        let split = |keys: &str| {
+            let reach = Reach::Split(Split {
+                base: "https://accounts.google.com".to_owned(),
+                keys: keys.to_owned(),
+            });
+            providers(&BTreeMap::from([(
+                "https://accounts.google.com".to_owned(),
+                reach,
+            )]))
+        };
+        for keys in [
+            "https://www.googleapis.com",
+            "https://www.googleapis.com/",
+            "http://keys:8080",
+        ] {
+            let providers = split(keys).unwrap();
+            let provider = providers.iter().next().unwrap();
+            assert!(provider.keys().is_some(), "{keys}");
+        }
+        for refused in [
+            "https://www.googleapis.com/oauth2/v3/certs",
+            "https://www.googleapis.com?v=3",
+            "https://www.googleapis.com#keys",
+            "https://user@www.googleapis.com",
+            "ftp://www.googleapis.com",
+            "www.googleapis.com",
+            "",
+        ] {
+            assert!(split(refused).is_err(), "{refused}");
+        }
     }
 }

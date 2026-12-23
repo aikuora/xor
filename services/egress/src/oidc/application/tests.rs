@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::json;
 
-use super::super::adapters::addresses::{address, providers};
+use super::super::adapters::addresses::{Reach, address, providers};
 use super::super::domain::{ClientSecret, Discovery, KeySet, Moment};
 use super::*;
 
@@ -110,7 +110,7 @@ fn oidc(
     vault: FakeVault,
     clock: FakeClock,
 ) -> Oidc<FakeSites, FakeVault, FakeClock> {
-    let bases = BTreeMap::from([(ISSUER.to_owned(), "http://idp:5556".to_owned())]);
+    let bases = BTreeMap::from([(ISSUER.to_owned(), Reach::Base("http://idp:5556".to_owned()))]);
     let ports = Ports {
         sites,
         secrets: vault,
@@ -143,7 +143,8 @@ async fn a_provider_is_fetched_once_and_kept() {
     );
     for _ in 0..3 {
         let known = oidc.provider(ISSUER, Some("one")).await.unwrap();
-        assert_eq!(known.endpoints.authorization, format!("{ISSUER}/authorize"));
+        let sign_in = known.endpoints.sign_in.unwrap();
+        assert_eq!(sign_in.authorization, format!("{ISSUER}/authorize"));
     }
     assert_eq!(oidc.ports.sites.discoveries.load(Ordering::SeqCst), 1);
     assert_eq!(oidc.ports.sites.fetches.load(Ordering::SeqCst), 1);

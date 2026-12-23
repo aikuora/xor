@@ -3,6 +3,7 @@
 // and for entering a key the project's public key, its id and the act's ticket the act answered,
 // all of them values the platform hands out to seal with, never the key.
 import { ProviderKind } from "../api/generated/platform.ts";
+import type { AppAt } from "../apps/apps.ts";
 import type { KeyTarget } from "../sealing/info.ts";
 
 export type PendingAct =
@@ -15,7 +16,11 @@ export type PendingAct =
       publicKey: string;
       ticket: string;
     }
-  | { kind: "revoke_credential"; id: string; target: KeyTarget };
+  | { kind: "revoke_credential"; id: string; target: KeyTarget }
+  | { kind: "add_app"; id: string; app: AppAt }
+  | { kind: "remove_app"; id: string; app: AppAt };
+
+type AppActKind = "add_app" | "remove_app";
 
 const storageKey = (project: string): string => `xor-console:act:${project}`;
 
@@ -47,6 +52,13 @@ function targetOf(value: unknown): KeyTarget | null {
   return null;
 }
 
+/** A kept app act: its app, by its issuer and client id there. */
+function appAct(kind: AppActKind, id: string, value: unknown): PendingAct | null {
+  if (!isFields(value)) return null;
+  const [issuer, clientId] = [text(value, "issuer"), text(value, "clientId")];
+  return issuer === null || clientId === null ? null : { kind, id, app: { issuer, clientId } };
+}
+
 function entering(fields: Fields, id: string, target: KeyTarget): PendingAct | null {
   const [key, publicKey, ticket] = [
     text(fields, "key"),
@@ -65,6 +77,9 @@ export function parsePending(fields: Fields): PendingAct | null {
     return typeof fields.version === "number"
       ? { kind: "approve_changes", id, version: fields.version }
       : null;
+  }
+  if (fields.kind === "add_app" || fields.kind === "remove_app") {
+    return appAct(fields.kind, id, fields.app);
   }
   const target = targetOf(fields.target);
   if (target === null) return null;

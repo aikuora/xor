@@ -1,8 +1,8 @@
 //! What identity needs from outside: where people, sign-ins, sessions and acts are kept; `egress`,
 //! which reaches each OIDC provider; the OIDC relying party, which builds the authorization request
 //! and verifies ID tokens; tenancy, which knows each project's providers and project admins; the
-//! record, which keeps every refused sign-in and redemption; and the modules each act's effect is
-//! performed by.
+//! record, which keeps every refused sign-in and redemption; the modules each act's effect is
+//! performed by; and, in `tokens`, what the token exchange and every end user's route need.
 
 use std::future::Future;
 
@@ -14,8 +14,12 @@ use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId}
 use super::domain::{Act, ActState, Cookie, Purpose};
 
 mod effects;
+mod tokens;
 
 pub use effects::{EffectRefusal, Effects};
+pub use tokens::{
+    AppFound, Apps, EndUserRow, EndUserStore, IdTokens, PersonTokens, Signer, Stamp, Unsigned,
+};
 
 /// A sign-in about to start: the provider, what the authorization request made, and its purpose.
 pub struct NewSignIn<'a> {
@@ -172,7 +176,8 @@ pub trait IdentityStore: Sync {
 
 /// A trusted provider as `egress` answers it.
 pub struct Discovered {
-    pub authorization_endpoint: String,
+    /// None for a provider `egress` believes only for its key set, which no one signs in through.
+    pub authorization_endpoint: Option<String>,
     pub key_set: Map<String, Value>,
 }
 
@@ -199,8 +204,9 @@ pub enum EgressError {
 
 /// `egress`, the only unit that reaches an OIDC provider.
 pub trait Providers: Sync {
-    /// The provider's authorization endpoint and key set; `kid`, the key id a token named, has a
-    /// key set without it fetched again, as often as `egress` allows.
+    /// The provider's key set, and its authorization endpoint when one may sign in through it;
+    /// `kid`, the key id a token named, has a key set without it fetched again, as often as
+    /// `egress` allows.
     fn discover(
         &self,
         issuer: &str,

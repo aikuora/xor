@@ -5,10 +5,13 @@
 
 use serde_json::{Value, json};
 
+use crate::identity::tests::ISSUER;
+use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::REVOCATION;
 use crate::identity::tests::modelled::{
     CLAUDE, GPT, SESSION, STEP, agents, answered, call, modelled,
 };
+use crate::ids::PersonId;
 
 /// Each refused model call's entry, as its session, step and why, in order.
 fn refusals(steps: &[(&str, &str)]) -> Vec<(Option<String>, Option<String>, Option<String>)> {
@@ -361,4 +364,30 @@ async fn usage_is_counted_only_for_the_project_whose_call_it_was_in_postgres() {
         .await
         .unwrap();
     assert_eq!(everywhere, [own.clone(), own]);
+}
+
+#[tokio::test]
+async fn each_model_call_entry_names_the_person_of_its_session_in_postgres() {
+    let (platform, _, turns) = modelled().await;
+    platform.fresh_token(END_USER).await;
+    let person = platform.person_of(ISSUER, END_USER).await.unwrap();
+    turns.belongs_to(SESSION, &PersonId::parse(&person).unwrap());
+    let project = platform.project.clone();
+    let made = platform
+        .model_call(&call(&project, STEP, "assistant", CLAUDE))
+        .await;
+    assert_eq!(made.status, 201);
+    let refused = platform
+        .model_call(&call(&project, "t1/a1/2", "assistant", CLAUDE))
+        .await;
+    assert_eq!(refused.status, 409);
+    for kind in ["model_call", "model_call.refused"] {
+        let people: Vec<Option<String>> = platform
+            .entries(kind)
+            .await
+            .into_iter()
+            .map(|(_, person, _)| person)
+            .collect();
+        assert_eq!(people, [Some(person.clone())], "{kind}");
+    }
 }

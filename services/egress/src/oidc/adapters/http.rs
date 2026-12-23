@@ -68,7 +68,9 @@ fn refused(failure: &OidcError) -> Response {
         OidcError::NotConfigured => StatusCode::NOT_FOUND,
         OidcError::NoSecret => StatusCode::CONFLICT,
         OidcError::Refused => StatusCode::UNPROCESSABLE_ENTITY,
-        OidcError::Discovery(_) | OidcError::Unavailable => StatusCode::BAD_GATEWAY,
+        OidcError::Discovery(_) | OidcError::Unavailable | OidcError::KeysOnly => {
+            StatusCode::BAD_GATEWAY
+        }
     };
     error(status, failure.to_string())
 }
@@ -78,18 +80,19 @@ fn within(text: &str, most: usize) -> bool {
     (1..=most).contains(&text.chars().count())
 }
 
-/// A trusted provider's authorization endpoint and key set, read at its configured base URL.
+/// A trusted provider's key set, and its authorization endpoint when a project admin may sign in
+/// through it, read at its configured base URL, or its key set at its configured origin.
 #[utoipa::path(
     post,
     path = "/v1/oidc/provider",
     operation_id = "readProvider",
     request_body = OidcProviderRequest,
     responses(
-        (status = 200, description = "The provider's authorization endpoint and key set.", body = OidcProvider),
+        (status = 200, description = "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.", body = OidcProvider),
         (status = 400, description = "Not one request of the contract.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
-        (status = 502, description = "The provider could not be reached or answered something else; its discovery document named another issuer or an endpoint at another origin; or nothing usable is kept and it was asked less than a minute ago.", body = Error),
+        (status = 502, description = "The provider could not be reached or answered something else; its discovery document named another issuer, an endpoint at another origin than its issuer, or a key set at another origin than the one configured for it; or nothing usable is kept and it was asked less than a minute ago.", body = Error),
     ),
 )]
 async fn provider_handler(
@@ -109,7 +112,7 @@ async fn provider_handler(
     }
     match oidc.provider(&asked.issuer, asked.kid.as_deref()).await {
         Ok(known) => Json(OidcProvider {
-            authorization_endpoint: known.endpoints.authorization,
+            authorization_endpoint: known.endpoints.sign_in.map(|sign_in| sign_in.authorization),
             key_set: known.keys.into_document(),
         })
         .into_response(),
@@ -131,7 +134,7 @@ async fn provider_handler(
         (status = 409, description = "The project has no client secret for this provider.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
         (status = 422, description = "The provider refused the code exchange.", body = Error),
-        (status = 502, description = "The provider or vault could not be reached or answered something else, or the provider could not be believed.", body = Error),
+        (status = 502, description = "The provider or vault could not be reached or answered something else, or the provider could not be believed, or is believed only for its key set.", body = Error),
     ),
 )]
 async fn token_handler(

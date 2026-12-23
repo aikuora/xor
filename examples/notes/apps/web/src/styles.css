@@ -1,0 +1,12 @@
+/* The app's look: Tailwind's utilities for its layout, with `@aikuora/ui`'s neutral theme mapped
+   into them and the package's components, so a builder's app does not look like Xor's console. */
+@import "tailwindcss" source(none);
+@import "@aikuora/ui/theme.css";
+@import "@aikuora/ui/styles.css";
+
+@source "./";
+
+html,
+body {
+  margin: 0;
+}

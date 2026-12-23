@@ -1,13 +1,13 @@
 // Revoking a key, a system's or a model provider's: what it stops, said before it is done; then
 // signing in again, which the act asks for, and the act is performed when the browser comes back.
-import { ArrowRightGlyph, Button, Dialog, ShieldCheckGlyph } from "@aikuora/ui";
+import { Dialog } from "@aikuora/ui";
 import type { ReactElement } from "react";
 
 import { keyActRequest } from "../acts/ask.ts";
 import { useAsking } from "../acts/asking.ts";
 import { useProject } from "../project/context.ts";
 import type { KeyTarget } from "../sealing/info.ts";
-import { RevokeDialog } from "./dialog.tsx";
+import { RevokeDialog, SignInAgainDecision } from "./dialog.tsx";
 
 /** What revoking `target`'s key stops, and how it is restored, in a sentence each. */
 function stopWords(project: string, target: KeyTarget): { stops: string; restore: string } {
@@ -55,23 +55,12 @@ export function RevokeKeyDialog({
       description={description}
       failed={state.failed}
     >
-      <span className="mr-auto flex items-center gap-ui-2 text-meta text-muted">
-        <ShieldCheckGlyph />
-        You’ll sign in again first.
-      </span>
-      <Button.Root variant="ghost" onClick={onClose}>
-        Cancel
-      </Button.Root>
-      <Button.Root
-        variant="danger"
-        loading={state.busy}
-        onClick={() => state.ask(keyActRequest("revoke_credential", target))}
-      >
-        Revoke key
-        <Button.Icon>
-          <ArrowRightGlyph />
-        </Button.Icon>
-      </Button.Root>
+      <SignInAgainDecision
+        label="Revoke key"
+        busy={state.busy}
+        onCancel={onClose}
+        onConfirm={() => state.ask(keyActRequest("revoke_credential", target))}
+      />
     </RevokeDialog>
   );
 }

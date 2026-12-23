@@ -220,7 +220,7 @@ async fn a_call_is_recorded_before_it_leaves_and_its_outcome_before_its_end_line
         ]
     );
     let outcomes = setup.outcomes.lock().unwrap();
-    let ModelCallOutcome::Answered(answer) = &outcomes[0].model_call else {
+    let Some(ModelCallOutcome::Answered(answer)) = &outcomes[0].model_call else {
         panic!("{outcomes:?}");
     };
     assert_eq!(

@@ -1,17 +1,20 @@
 //! The isolated runner. Its main process asks `conductor` which projects have work and starts one
 //! process per project, `sandbox project <id>`, the same binary, handing it its project's key on
-//! its standard input. A project process loads its project's component once, from the kept
-//! compiled one that key tags or by compiling and keeping it, and asks for the
-//! project's runs while its bounds admit one more, and for its next build: each run's tool runs at
-//! once beside the others, in an instance of its own of the project's WebAssembly component within
-//! its time and memory limits, and each call it makes leaves through `egress` only once `conductor`
-//! lets it; a build, beside the runs, compiles a version's bundle with no network and reads its
-//! manifest with nothing granted. It reports each result as it ends, exits once its project has
-//! been idle a while with no run in flight and no build under way, and accepts no connection.
+//! its standard input. A project process asks for the project's runs while its bounds admit one
+//! more, and for its next build: each run's tool runs at once beside the others, in an instance of
+//! its own of the WebAssembly component its version's build kept, within its time and memory
+//! limits, and each call it makes leaves through `egress` only once `conductor` lets it. It loads
+//! each version's component once, from the kept compiled one that key tags, or read from
+//! `conductor`, checked against the SHA-256 the run names, compiled and kept. A build, beside the
+//! runs, compiles a version's bundle with no network, reads its manifest with nothing granted, and
+//! sends the component to `conductor` before its result. It reports each result as it ends, exits
+//! once its project has been idle a while with no run in flight and no build under way, and
+//! accepts no connection.
 
 mod builds;
 mod conductor;
 mod config;
+mod digest;
 mod keys;
 mod project;
 mod runs;
@@ -22,12 +25,14 @@ use crate::keys::Key;
 use crate::project::{Builds, IDLE_LIMIT, Runs};
 use builds::{ComponentReader, ConductorBuilds, NodeCompiler};
 use runs::{
-    ComponentRuntime, ConductorCalls, ConductorWork, EgressGate, Exits, Kept, RUN_LIMITS, Running,
+    ComponentRuntime, ConductorCalls, ConductorComponents, ConductorWork, EgressGate, Exits, Kept,
+    RUN_LIMITS, Running,
 };
 use supervisor::{ConductorIndex, Processes};
 
 /// A project's runs, each within `RUN_LIMITS`, as many at once as `config` admits.
-type ProjectRuns = Running<ConductorWork, ComponentRuntime, ConductorCalls, EgressGate>;
+type ProjectRuns =
+    Running<ConductorWork, ComponentRuntime<ConductorComponents>, ConductorCalls, EgressGate>;
 /// A project's builds.
 type ProjectBuilds = builds::Ports<ConductorBuilds, NodeCompiler, ComponentReader>;
 
@@ -72,16 +77,14 @@ async fn supervise(config: &Config) -> anyhow::Result<()> {
     }
 }
 
-/// The runs of `project`, which is a checked id, its compiled component kept under `key`.
+/// The runs of `project`, which is a checked id, its compiled components kept under `key`.
 fn project_runs(config: &Config, project: &str, key: Key) -> anyhow::Result<ProjectRuns> {
     let kept = Kept::new(config.compiled.join(project), key);
+    let placed = (config.tools.as_ref()).map(|tools| tools.join(format!("{project}.wasm")));
+    let components = ConductorComponents::new(&config.conductor_url, project)?;
     let ports = runs::Ports {
         work: ConductorWork::new(&config.conductor_url, project)?,
-        runtime: ComponentRuntime::new(
-            config.tools.join(format!("{project}.wasm")),
-            kept,
-            RUN_LIMITS,
-        )?,
+        runtime: ComponentRuntime::new(placed, components, kept, RUN_LIMITS)?,
         exits: Exits {
             calls: ConductorCalls::new(&config.conductor_url, project)?,
             egress: EgressGate::new(&config.egress_url)?,

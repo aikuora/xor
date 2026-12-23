@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Operation API",
-    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, and a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content.",
+    "description": "What an operator asks of the platform, with the credential `conductor install` made: projects with the OIDC providers they trust, each provider's client secret sealed for the project's key and stored once, the credentials that let a builder deploy a project for an hour, a project's newest agent sessions with each one's trace: its turns' model steps and tool calls, never their content, and a project's usage over a period: its model tokens, executions and compute, per meter and kind and per person who asked.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/v1/projects": {
@@ -186,6 +186,90 @@
           },
           "404": {
             "description": "No such project of this operator, or no such session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/usage": {
+      "get": {
+        "summary": "Reads the project's usage in a period, per meter and kind and per person who asked.",
+        "operationId": "readUsage",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The period's first moment, included, as RFC 3339 writes it, such as\n`2026-12-01T00:00:00Z`; a `+` of an offset is sent as `%2B`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "The moment the period ends, excluded, after `from`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's usage in the period.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`from` or `to` is missing or not an RFC 3339 date and time, or `from` is not before `to`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
             "content": {
               "application/json": {
                 "schema": {
@@ -523,6 +607,14 @@
         "properties": {
           "error": {
             "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "enum": [
+              "app_listed",
+              "platform_client"
+            ]
           }
         },
         "examples": [
@@ -567,6 +659,35 @@
           }
         ]
       },
+      "PersonUsage": {
+        "type": "object",
+        "description": "What one person who asked used of a meter's kind.",
+        "required": [
+          "person_id",
+          "quantity"
+        ],
+        "properties": {
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person, as a platform token names them in `sub`; null for usage metered before the\nplatform knew who asked."
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+            "quantity": 2
+          }
+        ]
+      },
       "Project": {
         "type": "object",
         "description": "A project just made, and the path of its first project admin's invitation, a page of the\nproject's console below the platform's address; the invitation is shown only now.",
@@ -587,6 +708,65 @@
           {
             "id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
             "invitation": "/console/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/invitations/5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+          }
+        ]
+      },
+      "ProjectUsage": {
+        "type": "object",
+        "description": "A project's usage in a period, from `from`, included, to `to`, excluded, by when each unit was\nmetered: one total per meter and kind it used, so a kind it did not use is absent.",
+        "required": [
+          "from",
+          "to",
+          "totals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageTotal"
+            }
+          }
+        },
+        "examples": [
+          {
+            "from": "2026-12-01T00:00:00Z",
+            "to": "2027-01-01T00:00:00Z",
+            "totals": [
+              {
+                "kind": "milliseconds",
+                "meter": "compute",
+                "people": [
+                  {
+                    "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                    "quantity": 412
+                  }
+                ],
+                "quantity": 412
+              },
+              {
+                "kind": "input",
+                "meter": "model_tokens",
+                "people": [
+                  {
+                    "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                    "quantity": 1530
+                  },
+                  {
+                    "person_id": null,
+                    "quantity": 300
+                  }
+                ],
+                "quantity": 1830
+              }
+            ]
           }
         ]
       },
@@ -981,6 +1161,63 @@
               }
             ],
             "turn": 1
+          }
+        ]
+      },
+      "UsageTotal": {
+        "type": "object",
+        "description": "What the project used of one kind of a meter in the period, in all and per person who asked:\n`model_tokens` by kind of token, `executions` as `tool_call` and `external_call`, and\n`compute` as the `milliseconds` its runs' attempts spent in `sandbox`.",
+        "required": [
+          "meter",
+          "kind",
+          "quantity",
+          "people"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input",
+              "output",
+              "cache_read",
+              "cache_write",
+              "reasoning",
+              "tool_call",
+              "external_call",
+              "milliseconds"
+            ]
+          },
+          "meter": {
+            "type": "string",
+            "enum": [
+              "model_tokens",
+              "executions",
+              "compute"
+            ]
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonUsage"
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "examples": [
+          {
+            "kind": "tool_call",
+            "meter": "executions",
+            "people": [
+              {
+                "person_id": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+                "quantity": 2
+              }
+            ],
+            "quantity": 2
           }
         ]
       }

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vite-plus/test";
 
 import { UnexpectedAnswer } from "../src/client/index.ts";
 import type { SessionEventKind, Streamed } from "../src/client/index.ts";
+import type { InterfaceTree } from "../src/generated/platform.ts";
 import {
   SESSION,
   closePlatforms,
@@ -17,6 +18,34 @@ import {
 } from "./platform.ts";
 
 afterEach(closePlatforms);
+
+/** The tree an approval is shown in, with a node of each kind, one fact holding markup. */
+const TREE = {
+  id: "8a1d4c7e-5b2f-4e39-9c06-1f7e3a2b6d45",
+  version: 2,
+  root: {
+    kind: "effect",
+    id: "effect",
+    tool: "rename_note",
+    connector: "notes",
+    host: "notes.example.com",
+    method: "PATCH",
+    path: "/notes/n1",
+    write: true,
+    children: [
+      {
+        kind: "fact",
+        id: "fact-title",
+        name: "title",
+        in: "body",
+        value: { said: ["<b>hello</b>", 1e300] },
+      },
+      { kind: "text", id: "description", text: "Renames a note." },
+      { kind: "action", id: "reject", action: "reject" },
+      { kind: "action", id: "approve", action: "approve" },
+    ],
+  },
+} satisfies InterfaceTree;
 
 /** One event of each kind the platform API names, with every field it may carry. */
 const KINDS = {
@@ -33,6 +62,7 @@ const KINDS = {
     type: "tool_waiting",
     tool_call_id: "t1/a1/c1",
     approval_id: "9d8e1b52-3f0a-4c6b-a1e7-7f2d5c3b9e10",
+    tree: TREE,
   },
   tool_result: {
     type: "tool_result",
@@ -129,6 +159,24 @@ describe("the stream's durable events", () => {
       kept(6, KINDS.message),
     ]);
     expect(shown(given)).toEqual(["6 message"]);
+  });
+
+  test("leaves out a tool_waiting whose tree lacks a field or holds a node of a kind it does not know", async () => {
+    const child = (node: Record<string, unknown>) => ({
+      ...KINDS.tool_waiting,
+      tree: { ...TREE, root: { ...TREE.root, children: [node] } },
+    });
+    const given = await streamOf([
+      kept(1, { ...KINDS.tool_waiting, tree: { ...TREE, version: 0 } }),
+      kept(2, { ...KINDS.tool_waiting, tree: without(TREE, "root") }),
+      kept(3, child({ kind: "markup", id: "html", html: "<script>alert(1)</script>" })),
+      kept(4, child({ kind: "fact", id: "fact-text", name: "text", in: "header", value: "x" })),
+      kept(5, child({ kind: "fact", id: "fact-text", name: "text", in: "body" })),
+      kept(6, child({ kind: "action", id: "approve", action: "pay" })),
+      kept(7, child({ kind: "text", id: "description" })),
+      kept(8, KINDS.tool_waiting),
+    ]);
+    expect(shown(given)).toEqual(["8 tool_waiting"]);
   });
 
   test("leaves out a frame without its turn or its time, or with a sequence below 1", async () => {

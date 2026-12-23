@@ -1,14 +1,135 @@
-//! What a project admin does, recorded with the person who did it, and what a revocation waits
-//! on: every call recorded through what it revoked before it, until its run ended or the call
-//! outlived the time it may still take to arrive, when it is marked uncertain.
+//! What a project admin does, recorded with the person who did it; how the person who asked
+//! answered an approval, or that it expired; each refusal of a known person, up to a cap per
+//! person; and what a revocation waits on: every call recorded through what it revoked before it,
+//! until its run ended or the call outlived the time it may still take to arrive, when it is
+//! marked uncertain.
 
 use crate::database::{StoreError, Work};
 use crate::governance::Scope;
-use crate::ids::{PersonId, ProjectId, RevocationId, RunId};
+use crate::identity::{ActingError, Caller};
+use crate::ids::{PersonId, ProjectId, RevocationId, RunId, StepId};
 
-use super::super::domain::EntryKind;
+use super::super::domain::{EntryKind, REFUSAL_PERIOD_SECONDS, REFUSALS_MAX};
 use super::super::ports::{NewEntry, RecordStore, RunCheck};
 use super::entry;
+
+/// An approval's answer, or its expiry: its run and step, the person who asked, and who answered
+/// with which node of which version of its tree (`by`), who approved it when `approved`.
+pub struct Answered<'a> {
+    pub run: &'a RunId,
+    pub step: Option<&'a StepId>,
+    pub asked: Option<&'a PersonId>,
+    pub by: Option<(&'a PersonId, u32, &'a str)>,
+    pub approved: bool,
+}
+
+/// A refusal of a known person: of what, whose, and why.
+pub struct Refused<'a> {
+    pub kind: EntryKind,
+    pub person: &'a PersonId,
+    pub reason: &'a str,
+    /// The run whose call was refused, when a run's call was.
+    pub run: Option<&'a RunId>,
+}
+
+/// Records, as part of `work`, an approval's answer or its expiry as `kind`, so the entry commits
+/// with it: the person who answered acted, and is the one who approved an approval approved.
+pub async fn record_answer(
+    store: &impl RecordStore,
+    work: &mut Work,
+    project: &ProjectId,
+    (kind, answer): (EntryKind, Answered<'_>),
+) -> Result<(), StoreError> {
+    let person = answer.by.map(|(person, _, _)| person);
+    let entry = NewEntry {
+        run: Some(answer.run),
+        step: answer.step,
+        actor: person,
+        asked: answer.asked,
+        approved_by: person.filter(|_| answer.approved),
+        tree: answer.by.map(|(_, version, node)| (version, node)),
+        ..entry(kind)
+    };
+    store.append_in(work, project, entry).await.map(drop)
+}
+
+/// Records `refused` with its person and its reason, unless the person already had
+/// `REFUSALS_MAX` refusals recorded within `REFUSAL_PERIOD_SECONDS`: the refused call gets the same
+/// answer either way, so no answer says the cap was reached. The count and the entry are one
+/// transaction that holds the person's refusals alone, so the cap holds however many come at once.
+pub async fn record_refused(
+    store: &impl RecordStore,
+    project: &ProjectId,
+    refused: Refused<'_>,
+) -> Result<(), StoreError> {
+    let whose = (project, refused.person);
+    let (work, recorded) = store.hold_refusals(whose, REFUSAL_PERIOD_SECONDS).await?;
+    append_refused(store, (work, recorded), project, refused).await
+}
+
+/// Records the refusal `kind` of `caller`'s person for `reason`, as `record_refused` does, in the
+/// work that holds their refusals, once it checked that their platform token still counts; once it
+/// does not, nothing is recorded and the refusal is `ActingError::Stopped`, so the request gets the
+/// token's refusal.
+pub async fn record_caller_refused(
+    store: &impl RecordStore,
+    caller: &impl Caller,
+    (kind, reason): (EntryKind, &str),
+) -> Result<(), ActingError> {
+    let (project, person) = (caller.project(), caller.person());
+    let (mut work, recorded) = store
+        .hold_refusals((project, person), REFUSAL_PERIOD_SECONDS)
+        .await?;
+    caller.check(&mut work).await?;
+    let refused = Refused {
+        kind,
+        person,
+        reason,
+        run: None,
+    };
+    Ok(append_refused(store, (work, recorded), project, refused).await?)
+}
+
+/// Appends `refused` and commits, as part of `held`, the work that holds the person's refusals and
+/// how many it counted, unless they reached `REFUSALS_MAX`.
+async fn append_refused(
+    store: &impl RecordStore,
+    (mut work, recorded): (Work, u32),
+    project: &ProjectId,
+    refused: Refused<'_>,
+) -> Result<(), StoreError> {
+    if recorded >= REFUSALS_MAX {
+        return Ok(());
+    }
+    let entry = NewEntry {
+        run: refused.run,
+        actor: Some(refused.person),
+        outcome: Some(refused.reason),
+        ..entry(refused.kind)
+    };
+    store.append_in(&mut work, project, entry).await?;
+    work.commit().await
+}
+
+/// Records that `run`'s call was refused for `reason`, at the call route or here, with the person
+/// the run acts for, as `record_refused` records a person's refusal, within the cap; a run that
+/// acts for no one, as one made before runs named their person, records nothing.
+pub async fn record_call_refused(
+    (store, runs): (&impl RecordStore, &impl RunCheck),
+    (project, run): (&ProjectId, &RunId),
+    reason: &str,
+) -> Result<(), StoreError> {
+    let Some(person) = runs.person(project, run).await? else {
+        return Ok(());
+    };
+    let refused = Refused {
+        kind: EntryKind::ExternalCallRefused,
+        person: &person,
+        reason,
+        run: Some(run),
+    };
+    record_refused(store, project, refused).await
+}
 
 /// How many exchanges through `link` may still come between a call's recording and its arrival
 /// at its host: `egress` may still be waiting on the record's answer, then opens the credential in
@@ -53,8 +174,8 @@ pub async fn record_failed_runs(
 }
 
 /// Whether every call recorded through what `scope` covers before `revocation` is done with: its
-/// run ended, or the call was recorded longer ago than it may still take to arrive, and is then
-/// marked uncertain, once.
+/// run ended, it has its outcome, or it was recorded longer ago than it may still take to arrive,
+/// and is then marked uncertain, once.
 pub async fn settled(
     store: &impl RecordStore,
     runs: &impl RunCheck,
@@ -77,7 +198,7 @@ pub async fn settled(
             call.sent.method.as_str(),
             call.sent.path.as_str(),
         );
-        if run.ended || call.uncertain || !scope.covers(&run.tool, went) {
+        if run.ended || call.ended || !scope.covers(&run.tool, went) {
             continue;
         }
         if call.old {

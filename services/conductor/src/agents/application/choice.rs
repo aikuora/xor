@@ -58,20 +58,8 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             return Ok(Some(Ran::no_grant(&choice.tool)));
         };
         match run {
-            ToolRun::Ended { succeeded, output } => {
-                Ok(Some(Ran::ended(succeeded, output.as_deref())))
-            }
-            ToolRun::Waiting(approval) => {
-                if let Some(approval) = approval {
-                    let waiting = Event::ToolWaiting {
-                        tool_call_id: step.to_string(),
-                        approval_id: approval.to_string(),
-                    };
-                    self.keep(turn, &step, &waiting).await?;
-                }
-                self.wait(turn, step, choice).await
-            }
             ToolRun::Going => self.wait(turn, step, choice).await,
+            ended => Ok(ran(&ended, &choice.tool)),
         }
     }
 
@@ -93,10 +81,8 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             .request(&held.project, call, (&held.session, &step))
             .await?
         {
-            Some(ToolRun::Ended { succeeded, output }) => {
-                Ok(Some(Ran::ended(succeeded, output.as_deref())))
-            }
-            _ => Err(TurnError::Lost),
+            Some(ToolRun::Going) | None => Err(TurnError::Lost),
+            Some(ended) => Ok(ran(&ended, &choice.tool)),
         }
     }
 
@@ -105,5 +91,16 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
         self.store
             .append(turn.held, (turn.number, &origin), event)
             .await
+    }
+}
+
+/// What a tool call that ended gives the model: its output or error, or that the person who asked
+/// rejected its call or let its approval expire; `None` while it goes on.
+fn ran(run: &ToolRun, tool: &str) -> Option<Ran> {
+    match run {
+        ToolRun::Going => None,
+        ToolRun::Ended { succeeded, output } => Some(Ran::ended(*succeeded, output.as_deref())),
+        ToolRun::Rejected => Some(Ran::rejected(tool)),
+        ToolRun::Expired => Some(Ran::expired(tool)),
     }
 }

@@ -11,6 +11,7 @@ import {
   SESSION,
   SESSIONS,
   STREAM,
+  TOKEN,
   closePlatforms,
   connect,
   first,
@@ -34,7 +35,7 @@ describe("sessions.open", () => {
       json(response, 201, { id: SESSION });
     });
     expect(await connect(address).sessions.open("assistant")).toBe(SESSION);
-    expect(asked).toEqual([`POST ${SESSIONS} {"agent":"assistant"} undefined`]);
+    expect(asked).toEqual([`POST ${SESSIONS} {"agent":"assistant"} Bearer ${TOKEN}`]);
   });
 
   test("an agent the newest version does not declare is the platform's refusal", async () => {
@@ -47,7 +48,10 @@ describe("sessions.open", () => {
   });
 
   test("refuses a project id that is not a UUID before anything is sent", () => {
-    expect(() => client({ platform: "http://127.0.0.1:1", project: "../x" })).toThrow(TypeError);
+    const token = () => TOKEN;
+    expect(() => client({ platform: "http://127.0.0.1:1", project: "../x", token })).toThrow(
+      TypeError,
+    );
   });
 });
 

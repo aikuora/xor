@@ -1,15 +1,20 @@
 //! The calls a run asks for, through conductor's own work and record APIs, in a project whose tool
-//! `curate` uses three endpoints of `notes`: `list` reads, `create` and `remove` write. Each call
-//! the call route refuses is refused again by the record, so nothing leaves.
+//! `curate` uses three endpoints of `notes`: `list` reads, `create` and `remove` write, each with
+//! the facts `text` and `count` in its body. Each call the call route refuses is refused again by
+//! the record, so nothing leaves.
 
 use serde_json::{Value, json};
 
+use crate::database::testing::sha256;
 use crate::identity::tests::Platformed;
-use crate::identity::tests::governed::ADMIN;
+use crate::identity::tests::governed::{ADMIN, component};
 
 /// A manifest whose `curate` reads and writes notes, and whose `list_notes` only reads them.
 fn curating() -> Value {
-    let endpoint = |method: &str, effect: &str| json!({"method": method, "path": "/notes", "effect": effect, "facts": {}});
+    let endpoint = |method: &str, effect: &str| {
+        json!({"method": method, "path": "/notes", "effect": effect,
+            "facts": {"text": {"in": "body"}, "count": {"in": "body"}}})
+    };
     json!({
         "format": 1,
         "connectors": [{"name": "notes", "host": "api.notes.example",
@@ -26,7 +31,7 @@ fn curating() -> Value {
 
 /// A project whose admin approved `curating`'s changes and entered `notes`' credential, and the
 /// admin's session.
-async fn curated() -> (Platformed, String) {
+pub(super) async fn curated() -> (Platformed, String) {
     let platform = crate::identity::tests::platformed().await;
     let session = platform.admin(ADMIN).await;
     platform.deploy(&curating()).await;
@@ -35,16 +40,17 @@ async fn curated() -> (Platformed, String) {
     (platform, session)
 }
 
-/// A run of `curate`, approved and taken by `sandbox`.
-async fn running(platform: &Platformed) -> String {
+/// A run of `curate`, queued at once and taken by `sandbox`.
+pub(super) async fn running(platform: &Platformed) -> String {
     let accepted = platform.tool_call("curate").await.json();
-    assert_eq!(accepted["state"], "waiting");
-    let approval = accepted["approval_id"].as_str().unwrap();
-    assert_eq!(platform.approve_run(approval).await.status, 200);
+    assert_eq!(accepted["state"], "queued");
     let work = platform.hand_out().await.unwrap();
+    let version = work["version_id"].as_str().unwrap();
+    let sha256 = sha256(&platform.database.admin, component(version).as_bytes()).await;
     assert_eq!(
         work,
-        json!({"run_id": accepted["id"], "tool": "curate", "input": {"text": "hello"}})
+        json!({"run_id": accepted["id"], "tool": "curate", "input": {"text": "hello"},
+            "version_id": version, "component_sha256": sha256})
     );
     accepted["id"].as_str().unwrap().to_owned()
 }
@@ -72,7 +78,13 @@ impl Platformed {
 
     /// Asks for `run`'s call of `sequence` to `endpoint`, refused as `reason`, and has the record
     /// refuse it again.
-    async fn refused_twice(&self, run: &str, asked: (u32, &str), request: &Value, reason: &str) {
+    pub(super) async fn refused_twice(
+        &self,
+        run: &str,
+        asked: (u32, &str),
+        request: &Value,
+        reason: &str,
+    ) {
         let (decided, recorded) = self.asked_and_recorded(run, asked, request).await;
         assert_eq!(
             decided,
@@ -83,14 +95,14 @@ impl Platformed {
     }
 
     /// Asks for `run`'s call of `sequence` to `endpoint` and has it recorded: the request issued.
-    async fn sent(&self, run: &str, asked: (u32, &str)) -> Value {
+    pub(super) async fn sent(&self, run: &str, asked: (u32, &str)) -> Value {
         let (decided, recorded) = self.asked_and_recorded(run, asked, &json!({})).await;
         assert_eq!(decided["decision"], "send", "{asked:?}: {decided}");
         assert_eq!(recorded, 201, "{asked:?}");
         decided["request"].clone()
     }
 
-    async fn external_calls(&self, run: &str) -> i64 {
+    pub(super) async fn external_calls(&self, run: &str) -> i64 {
         sqlx::query_scalar(
             "SELECT count(*) FROM record_entry WHERE kind = 'external_call' AND run_id = $1::uuid",
         )
@@ -102,22 +114,18 @@ impl Platformed {
 }
 
 /// The request of a call to `notes`' `name`, with `method`, at `/notes`.
-fn notes(name: &str, method: &str) -> Value {
+pub(super) fn notes(name: &str, method: &str) -> Value {
     json!({"connector": "notes", "endpoint": name, "method": method, "path": "/notes"})
 }
 
 #[tokio::test]
-async fn a_tool_runs_only_while_every_endpoint_it_uses_has_a_grant_and_waits_when_one_writes_in_postgres()
- {
+async fn a_tool_runs_only_while_every_endpoint_it_uses_has_a_grant_in_postgres() {
     let (platform, session) = curated().await;
-    assert_eq!(
-        platform.tool_call("curate").await.json()["state"],
-        "waiting"
-    );
-    assert_eq!(
-        platform.tool_call("list_notes").await.json()["state"],
-        "queued"
-    );
+    for tool in ["curate", "list_notes"] {
+        let accepted = platform.tool_call(tool).await;
+        assert_eq!(accepted.status, 202);
+        assert_eq!(accepted.json()["state"], "queued", "{tool}");
+    }
     let grants = platform.grants(&session).await;
     let list = grants
         .iter()
@@ -131,11 +139,11 @@ async fn a_tool_runs_only_while_every_endpoint_it_uses_has_a_grant_and_waits_whe
     assert_eq!(platform.tool_call("list_notes").await.status, 202);
 }
 
-/// Code isolation attack 3: a call outside the tool's `uses`, out of sequence, past the 16 calls a
-/// run may make, or a second write in one run is refused by the call route and again by the record,
-/// and nothing of it is recorded; reads beyond the one write still leave.
+/// Code isolation attack 3: a call outside the tool's `uses`, out of sequence, or past the 16
+/// calls a run may make is refused by the call route and again by the record, and nothing of it is
+/// recorded.
 #[tokio::test]
-async fn a_runs_call_outside_its_uses_out_of_sequence_past_its_calls_or_a_second_write_is_refused_twice_in_postgres()
+async fn a_runs_call_outside_its_uses_out_of_sequence_or_past_its_calls_is_refused_twice_in_postgres()
  {
     let (platform, _) = curated().await;
     let run = running(&platform).await;
@@ -158,24 +166,17 @@ async fn a_runs_call_outside_its_uses_out_of_sequence_past_its_calls_or_a_second
     platform
         .refused_twice(&run, (2, "notes.list"), &list, "out_of_sequence")
         .await;
+    let step = platform.step_id(&run, 1).await;
+    assert_eq!(step, None, "a refused call was saved");
+    let first = platform.sent(&run, (1, "notes.list")).await;
     assert_eq!(
-        platform.sent(&run, (1, "notes.list")).await,
-        json!({"project_id": platform.project, "run_id": run, "sequence": 1, "connector": "notes",
-            "endpoint": "list", "method": "GET", "path": "/notes"})
+        first,
+        json!({"project_id": platform.project, "run_id": run,
+            "step_id": platform.step_id(&run, 1).await, "sequence": 1, "connector": "notes",
+            "endpoint": "list", "method": "GET", "path": "/notes",
+            "declaration": {"body": ["count", "text"]}, "facts": "{\"text\":\"hello\"}"})
     );
-    platform
-        .refused_twice(&run, (1, "notes.list"), &list, "out_of_sequence")
-        .await;
-    platform.sent(&run, (2, "notes.create")).await;
-    let create = notes("create", "POST");
-    platform
-        .refused_twice(&run, (3, "notes.create"), &create, "second_write")
-        .await;
-    let remove = notes("remove", "DELETE");
-    platform
-        .refused_twice(&run, (3, "notes.remove"), &remove, "second_write")
-        .await;
-    for sequence in 3..=16 {
+    for sequence in 2..=16 {
         platform.sent(&run, (sequence, "notes.list")).await;
     }
     platform
@@ -263,4 +264,31 @@ async fn a_refusal_a_revocation_causes_at_the_call_route_is_recorded_once_with_i
         [(Some(run.clone()), None, Some(revocation))]
     );
     assert_eq!(platform.external_calls(&run).await, 0);
+}
+
+/// A call with the longest body a run may send, of `\`, which JSON writes in two bytes, is let out
+/// naming that body as its facts, and recorded with it beside its request's facts, more than the
+/// 128 KiB conductor's other routes read; a body as many characters long and a byte longer is over
+/// the call route's limits.
+#[tokio::test]
+async fn a_call_with_the_longest_body_is_let_out_and_recorded_beside_its_facts_in_postgres() {
+    let (platform, _) = curated().await;
+    let run = running(&platform).await;
+    let pairs = (protocol::CALL_BODY_MAX_BYTES - r#"{"text":"a"}"#.len()) / 2;
+    let longest = format!(r#"{{"text":"a{}"}}"#, r"\\".repeat(pairs));
+    assert_eq!(longest.len(), protocol::CALL_BODY_MAX_BYTES);
+    let over = longest.replacen('a', "é", 1);
+    assert_eq!(over.chars().count(), protocol::CALL_BODY_MAX_BYTES);
+    let asked = platform.ask_with(&run, (1, "notes.list"), &over).await;
+    assert_eq!(asked.status, 400, "a byte over");
+    let decided = platform
+        .ask_with(&run, (1, "notes.list"), &longest)
+        .await
+        .json();
+    assert_eq!(decided["decision"], "send");
+    assert_eq!(decided["request"]["facts"], longest.as_str());
+    let recorded = platform
+        .record_body(&run, &decided["request"], &longest)
+        .await;
+    assert_eq!(recorded.status, 201);
 }

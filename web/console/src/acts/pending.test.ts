@@ -1,12 +1,12 @@
 // An act asked for in this tab survives the way to the provider and back in `sessionStorage`,
 // holding only what the platform hands out to seal with, and nothing when the platform refuses;
-// entering and revoking a key, a connector's or a model provider's, each ask the platform for the
-// act and leave to sign in again before anything is performed.
+// entering and revoking a key, a connector's or a model provider's, and adding and removing an app,
+// each ask the platform for the act and leave to sign in again before anything is performed.
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { KeyTarget } from "../sealing/info.ts";
-import { askAndSignIn, keyActRequest } from "./ask.ts";
+import { appActRequest, askAndSignIn, keyActRequest } from "./ask.ts";
 import { forgetAct, keepAct, parsePending, pendingAct } from "./pending.ts";
 
 const PROJECT = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
@@ -19,9 +19,10 @@ const ENTERING = {
   ticket: "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b",
 };
 const SIGN_IN = "https://accounts.example/authorize?prompt=login";
+const NOTES_WEB = { issuer: "https://accounts.example", clientId: "notes-web" };
 
 /** The platform's answer to asking for an act of `kind`, with its sign-in. */
-function asked(kind: "enter_credential" | "revoke_credential") {
+function asked(kind: "enter_credential" | "revoke_credential" | "add_app" | "remove_app") {
   const sealing =
     kind === "enter_credential" ? ENTERING : { key: null, public_key: null, ticket: null };
   return { id: ACT, kind, ...sealing, authorization_url: SIGN_IN };
@@ -95,6 +96,15 @@ describe("a pending act", () => {
     ]) {
       expect(parsePending({ kind: "revoke_credential", id: ACT, target })).toBeNull();
     }
+    for (const app of [
+      { issuer: NOTES_WEB.issuer },
+      { clientId: "notes-web" },
+      "notes-web",
+      null,
+    ]) {
+      expect(parsePending({ kind: "add_app", id: ACT, app })).toBeNull();
+    }
+    expect(parsePending({ kind: "remove_app", id: ACT, target: NOTES })).toBeNull();
     expect(parsePending({ kind: "something_else", id: ACT })).toBeNull();
     const storage = new Memory();
     storage.setItem(`xor-console:act:${PROJECT}`, "not json");
@@ -174,6 +184,23 @@ describe("a pending act", () => {
         id: ACT,
         target,
       });
+    }
+  });
+
+  it("adding or removing an app each sign in again, kept with the app alone", async () => {
+    for (const kind of ["add_app", "remove_app"] as const) {
+      const fetched = platform(asked(kind));
+      const storage = new Memory();
+      const go = vi.fn();
+      await askAndSignIn(PROJECT, appActRequest(kind, NOTES_WEB), 0, { storage, go });
+      expect(fetched).toHaveBeenCalledTimes(1);
+      expect(bodyOf(fetched)).toEqual({
+        kind,
+        app: { issuer: NOTES_WEB.issuer, client_id: "notes-web" },
+      });
+      expect(go).toHaveBeenCalledWith(SIGN_IN);
+      expect(pendingAct(storage, PROJECT, ACT)).toEqual({ kind, id: ACT, app: NOTES_WEB });
+      vi.unstubAllGlobals();
     }
   });
 

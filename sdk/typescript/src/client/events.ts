@@ -2,7 +2,15 @@
 // kind with every field it requires, rebuilt from the fields checked, so an app never meets an
 // event of a kind this client does not know, or one missing a field, typed as a known one.
 
-import type { SessionEvent, SessionEventKind, ToolFailure } from "../generated/platform.ts";
+import type {
+  InterfaceTree,
+  SessionEvent,
+  SessionEventKind,
+  ToolFailure,
+  TreeAction,
+  TreeNode,
+  TreeTravel,
+} from "../generated/platform.ts";
 
 type Fields = Record<string, unknown>;
 type Kind = SessionEventKind["type"];
@@ -19,7 +27,7 @@ export function isCount(value: unknown): value is number {
 }
 
 /** Whether `value` is one of `table`'s keys, the values a field's enumeration allows. */
-function oneOf<T extends string>(
+export function oneOf<T extends string>(
   table: { readonly [K in T]: unknown },
   value: unknown,
 ): value is T {
@@ -43,6 +51,70 @@ const REASONS: { readonly [R in Of<"turn_ended">["reason"]]: true } = {
   provider_failed: true,
   agent_gone: true,
 };
+
+const TRAVELS: { readonly [T in TreeTravel]: true } = { path: true, query: true, body: true };
+const ACTIONS: { readonly [A in TreeAction]: true } = { approve: true, reject: true };
+
+type NodeOf<K extends TreeNode["kind"]> = Extract<TreeNode, { kind: K }>;
+
+function isNode(node: TreeNode | undefined): node is TreeNode {
+  return node !== undefined;
+}
+
+/** An effect, its children each read as a node; `undefined` when one is not. */
+function effectNode(id: string, fields: Fields): NodeOf<"effect"> | undefined {
+  const { tool, connector, host, method, path, write, children } = fields;
+  if (
+    typeof tool !== "string" ||
+    typeof connector !== "string" ||
+    typeof host !== "string" ||
+    typeof method !== "string" ||
+    typeof path !== "string"
+  ) {
+    return undefined;
+  }
+  if (typeof write !== "boolean" || !Array.isArray(children)) {
+    return undefined;
+  }
+  const read = children.map(treeNode);
+  return read.every(isNode)
+    ? { kind: "effect", id, tool, connector, host, method, path, write, children: read }
+    : undefined;
+}
+
+/** How each kind of node is read from its id and fields: the node, or `undefined`. */
+const NODES: {
+  readonly [K in TreeNode["kind"]]: (id: string, fields: Fields) => NodeOf<K> | undefined;
+} = {
+  effect: effectNode,
+  fact: (id, fields) =>
+    typeof fields.name === "string" && oneOf(TRAVELS, fields.in) && Object.hasOwn(fields, "value")
+      ? { kind: "fact", id, name: fields.name, in: fields.in, value: fields.value }
+      : undefined,
+  text: (id, { text }) => (typeof text === "string" ? { kind: "text", id, text } : undefined),
+  action: (id, { action }) => (oneOf(ACTIONS, action) ? { kind: "action", id, action } : undefined),
+};
+
+/**
+ * A node of an interface tree, rebuilt from the fields its kind requires, its children each read
+ * so; `undefined` when it is of a kind this client does not know, lacks a field, or holds a child
+ * that does.
+ */
+function treeNode(value: unknown): TreeNode | undefined {
+  if (!isFields(value) || typeof value.id !== "string" || !oneOf(NODES, value.kind)) {
+    return undefined;
+  }
+  return NODES[value.kind](value.id, value);
+}
+
+/** The interface tree an approval is shown in, rebuilt as its nodes are. */
+export function interfaceTree(value: unknown): InterfaceTree | undefined {
+  if (!isFields(value) || typeof value.id !== "string" || !isCount(value.version)) {
+    return undefined;
+  }
+  const root = treeNode(value.root);
+  return root === undefined ? undefined : { id: value.id, version: value.version, root };
+}
 
 function isFailure(value: unknown): value is ToolFailure {
   return isFields(value) && typeof value.code === "string" && Object.hasOwn(value, "parameters");
@@ -97,10 +169,14 @@ const KINDS: { readonly [K in Kind]: (fields: Fields) => Of<K> | undefined } = {
       ? { type: "tool_call", tool_call_id, tool, input }
       : undefined;
   },
-  tool_waiting: ({ tool_call_id, approval_id }) =>
-    typeof tool_call_id === "string" && typeof approval_id === "string"
-      ? { type: "tool_waiting", tool_call_id, approval_id }
-      : undefined,
+  tool_waiting: ({ tool_call_id, approval_id, tree }) => {
+    const shown = interfaceTree(tree);
+    return typeof tool_call_id === "string" &&
+      typeof approval_id === "string" &&
+      shown !== undefined
+      ? { type: "tool_waiting", tool_call_id, approval_id, tree: shown }
+      : undefined;
+  },
   tool_result: toolResult,
   turn_ended: turnEnded,
 };
@@ -120,4 +196,12 @@ export function sessionEvent(fields: Fields): SessionEvent | undefined {
   }
   const read = KINDS[kind](event);
   return read === undefined ? undefined : { seq, turn, at, event: read };
+}
+
+/**
+ * The durable event `value` holds, read as a stream reads each, for an app whose server relays the
+ * stream to its pages; `undefined` when it holds none, or one this client does not know.
+ */
+export function eventFrom(value: unknown): SessionEvent | undefined {
+  return isFields(value) ? sessionEvent(value) : undefined;
 }

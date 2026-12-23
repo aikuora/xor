@@ -1,6 +1,7 @@
-//! What the record needs from outside: where entries are kept, a run's tool, whether its tool uses
-//! an endpoint, a Grant and a connector's credential allow it, and, for a model call, the session's turn, the newest
-//! version's agent, the provider's key and where its usage is metered.
+//! What the record needs from outside: where entries are kept, a run's tool, person and steps,
+//! whether its tool uses an endpoint, a Grant and a connector's credential allow it, for a model
+//! call, the session's turn, the newest version's agent and the provider's key, and where the
+//! usage each entry records is metered.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -8,9 +9,10 @@ use std::pin::Pin;
 use protocol::{ModelProvider, Usage};
 
 use crate::database::{StoreError, Work};
-use crate::governance::{Endpoint, Standing, ToolName};
-use crate::ids::{AgentSessionId, PersonId, ProjectId, RevocationId, RunId};
-use crate::runs::{RunCall, Sent};
+use crate::governance::{Called, Endpoint, Standing, ToolName};
+use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RevocationId, RunId, StepId};
+use crate::metering::Execution;
+use crate::runs::{RunCall, Sent, Step, StepState};
 
 use super::domain::{EntryKind, KeptStep, ModelCall, SessionStep};
 
@@ -35,12 +37,21 @@ pub struct NewEntry<'a> {
     pub endpoint: Option<&'a Endpoint>,
     /// The call's sequence within its run.
     pub sequence: Option<i32>,
+    /// The step of its run the call is.
+    pub step: Option<&'a StepId>,
     /// The model call it is about.
     pub model: Option<&'a ModelCall>,
     /// Why a model's answer ended.
     pub finish: Option<&'a str>,
     pub outcome: Option<&'a str>,
     pub content: Option<&'a str>,
+    /// The person who asked: for an approval, the call it let out, a model call, and a run's start
+    /// and each of its attempts.
+    pub asked: Option<&'a PersonId>,
+    /// The person who approved, for an approval and the call it let out.
+    pub approved_by: Option<&'a PersonId>,
+    /// The version of the tree an approval was answered in, and the node answered with.
+    pub tree: Option<(u32, &'a str)>,
 }
 
 pub trait RecordStore: Sync {
@@ -80,8 +91,8 @@ pub trait RecordStore: Sync {
 
     /// Appends, as part of `work`, an entry only if none it would repeat is recorded: an external
     /// call of a sequence its run recorded, a refusal of a call its run's revocation refused
-    /// already, or an outcome of a model call that has one. Its id, or
-    /// `None` when such an entry is recorded already.
+    /// already, or an outcome of a model call or of a step that has one. Its id, or `None` when
+    /// such an entry is recorded already.
     fn append_once(
         &self,
         work: &mut Work,
@@ -89,12 +100,20 @@ pub trait RecordStore: Sync {
         entry: NewEntry<'_>,
     ) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send;
 
-    /// Every call of `run` recorded so far, read as part of `work`.
-    fn sent(
+    /// The run, the step and the sequence of the external call recorded as the entry `entry`, read
+    /// as part of `work`.
+    fn external_call(
         &self,
         work: &mut Work,
-        run: &RunId,
-    ) -> impl Future<Output = Result<Vec<Sent>, StoreError>> + Send;
+        entry: i64,
+    ) -> impl Future<Output = Result<Option<(RunId, StepId, i32)>, StoreError>> + Send;
+
+    /// The content of the answer recorded for `step`, read as part of `work`.
+    fn step_answer(
+        &self,
+        work: &mut Work,
+        step: &StepId,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 
     /// Appends an entry marking the call recorded as the entry `call` uncertain, with its run,
     /// where it went and its sequence.
@@ -128,6 +147,15 @@ pub trait RecordStore: Sync {
         seconds: u32,
     ) -> impl Future<Output = Result<Vec<(ModelCall, bool)>, StoreError>> + Send;
 
+    /// A work of `project` that holds `person`'s refusals alone, so their count and their entry
+    /// are one step and the cap holds however many come at once, with how many refusals of theirs,
+    /// of approvals, tool calls and sessions, were appended in the last `seconds`.
+    fn hold_refusals(
+        &self,
+        whose: (&ProjectId, &PersonId),
+        seconds: u32,
+    ) -> impl Future<Output = Result<(Work, u32), StoreError>> + Send;
+
     /// How many entries of `kind` about `person` were appended in the last `seconds`.
     fn count_about(
         &self,
@@ -138,8 +166,8 @@ pub trait RecordStore: Sync {
     ) -> impl Future<Output = Result<u32, StoreError>> + Send;
 
     /// Each call recorded through a connector before a revocation was, `through` naming both,
-    /// with whether it was recorded more than `seconds` ago and whether it was marked uncertain
-    /// since.
+    /// with whether it was recorded more than `seconds` ago and whether it has its outcome since:
+    /// answered, or marked uncertain.
     fn calls(
         &self,
         project: &ProjectId,
@@ -161,17 +189,18 @@ pub trait SessionSteps: Sync {
 }
 
 /// A call as recorded: its entry, its run, where it went, whether it is older than a call may
-/// take, and whether it was already marked uncertain.
+/// take, and whether it has its outcome already, answered or marked uncertain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedCall {
     pub entry: i64,
     pub run: RunId,
     pub sent: Sent,
     pub old: bool,
-    pub uncertain: bool,
+    pub ended: bool,
 }
 
-/// What a run calls: its tool while it is running, and whether it ended.
+/// What a run calls: its tool while it is running, whether it ended, and its steps, which the
+/// record reads and marks as part of the work it records a call or its outcome in.
 pub trait RunCheck: Sync {
     fn running_tool(
         &self,
@@ -184,26 +213,49 @@ pub trait RunCheck: Sync {
         project: &ProjectId,
         run: &RunId,
     ) -> impl Future<Output = Result<Option<RunCall>, StoreError>> + Send;
+
+    /// The person `run` acts for, if it names one.
+    fn person(
+        &self,
+        project: &ProjectId,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<PersonId>, StoreError>> + Send;
+
+    /// The person `run` acts for, if it names one, read as part of `work`.
+    fn person_in(
+        &self,
+        work: &mut Work,
+        run: &RunId,
+    ) -> impl Future<Output = Result<Option<PersonId>, StoreError>> + Send;
+
+    /// The step `step` of `run`, read as part of `work`.
+    fn step(
+        &self,
+        work: &mut Work,
+        of: (&RunId, &StepId),
+    ) -> impl Future<Output = Result<Option<Step>, StoreError>> + Send;
+
+    /// Moves `step` from one state to another, as part of `work`; false when it was not in the
+    /// first.
+    fn mark(
+        &self,
+        work: &mut Work,
+        step: &StepId,
+        moved: (StepState, StepState),
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// Governance's answer on a tool's use of an endpoint and its Grant, and credentials' on a
 /// connector's credential, each read as part of the work the call is recorded in.
 pub trait Allowance: Sync {
-    /// The endpoint `name` of `connector` as `tool` uses it, and where its Grant stands; `None`
-    /// when the tool does not use it.
+    /// The endpoint `name` of `connector` as `tool` uses it, with its effect, the facts it
+    /// declares in the body, and where its Grant stands; `None` when the tool does not use it.
     fn called(
         &self,
         work: &mut Work,
         tool: &ToolName,
         named: (&str, &str),
-    ) -> impl Future<Output = Result<Option<(Endpoint, Standing)>, StoreError>> + Send;
-
-    /// Every endpoint a Grant of `tool` approved as a write, revoked ones included.
-    fn writes(
-        &self,
-        work: &mut Work,
-        tool: &ToolName,
-    ) -> impl Future<Output = Result<Vec<Endpoint>, StoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<Called>, StoreError>> + Send;
 
     fn credential(
         &self,
@@ -217,6 +269,14 @@ pub trait Allowance: Sync {
         work: &mut Work,
         provider: &ModelProvider,
     ) -> impl Future<Output = Result<Standing, StoreError>> + Send;
+
+    /// Who approved the approval `approval`, with which node of which version of its tree, if it
+    /// was approved, read as part of `work`.
+    fn approved(
+        &self,
+        work: &mut Work,
+        approval: &ApprovalId,
+    ) -> impl Future<Output = Result<Option<(PersonId, u32, String)>, StoreError>> + Send;
 }
 
 /// The newest version's agents, as deploys keeps them.
@@ -229,13 +289,38 @@ pub trait Agents: Sync {
     ) -> impl Future<Output = Result<Option<(ModelProvider, String)>, StoreError>> + Send;
 }
 
-/// Where a model call's usage is metered, in the work of its outcome.
+/// The entry usage is metered against, and the person who asked for what it records, if one is
+/// known.
+pub type Metered<'a> = (i64, Option<&'a PersonId>);
+
+/// Where usage is metered, each in the work of the entry it is metered against.
 pub trait Meter: Sync {
+    /// A model call's tokens, against its outcome's entry.
     fn model_tokens(
         &self,
         work: &mut Work,
         project: &ProjectId,
-        entry: (i64, &Usage),
+        metered: Metered<'_>,
+        usage: &Usage,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// One execution, against the entry that records it once.
+    fn execution(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        metered: Metered<'_>,
+        executed: Execution,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// The compute of a run's attempt that spent `run_micros` in `sandbox`, against the entry of
+    /// how it ended.
+    fn compute(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        metered: Metered<'_>,
+        run_micros: u64,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -253,6 +338,14 @@ pub trait Turns: Send + Sync {
         project: &'a ProjectId,
         session: &'a AgentSessionId,
     ) -> Pending<'a, Option<(SessionStep, String)>>;
+
+    /// The person `session` belongs to, read as part of `work`, whom its model calls act for.
+    fn person<'a>(
+        &'a self,
+        work: &'a mut Work,
+        project: &'a ProjectId,
+        session: &'a AgentSessionId,
+    ) -> Pending<'a, Option<PersonId>>;
 
     /// Queues `session`'s turn again, as part of `work`, once a model call of it has its outcome.
     fn requeue<'a>(

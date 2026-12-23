@@ -1,4 +1,5 @@
-//! Building one version: take it, compile its bundle, read its manifest twice, report the verdict.
+//! Building one version: take it, compile its bundle, read its manifest twice, report the verdict
+//! with the component it judged.
 
 use super::domain::{Outcome, not_compiled, verdict};
 use super::ports::{BuildSource, Compiler, ManifestReader, PortError};
@@ -21,9 +22,9 @@ pub async fn build_next<S: BuildSource, C: Compiler, R: ManifestReader>(
     };
     let outcome = match ports.compiler.compile(&build).await {
         Err(reason) => not_compiled(&reason),
-        Ok(component) => match ports.reader.read_twice(component).await {
+        Ok(component) => match ports.reader.read_twice(component.clone()).await {
             Err(reason) => Outcome::Refused(format!("the component could not be loaded: {reason}")),
-            Ok([first, second]) => verdict(first, second),
+            Ok(reads) => verdict(component, reads),
         },
     };
     ports.builds.report(&build.version_id, outcome).await?;

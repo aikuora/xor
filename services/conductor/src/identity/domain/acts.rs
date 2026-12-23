@@ -22,13 +22,19 @@ pub enum ActKind {
     EnterCredential,
     /// Revoking a connector's credential or a model provider's key.
     RevokeCredential,
+    /// Adding an app of a trusted provider, which is given its secret.
+    AddApp,
+    /// Removing an app, which stops every token traded through it.
+    RemoveApp,
 }
 
 impl ActKind {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::ApproveChanges,
         Self::EnterCredential,
         Self::RevokeCredential,
+        Self::AddApp,
+        Self::RemoveApp,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -36,6 +42,8 @@ impl ActKind {
             Self::ApproveChanges => "approve_changes",
             Self::EnterCredential => "enter_credential",
             Self::RevokeCredential => "revoke_credential",
+            Self::AddApp => "add_app",
+            Self::RemoveApp => "remove_app",
         }
     }
 
@@ -50,7 +58,7 @@ impl ActKind {
 
     /// The act about `target`, only when its kind is about that kind of thing: approving names a
     /// version and its manifest's hash, entering and revoking a credential name its connector or
-    /// its model provider.
+    /// its model provider, and adding and removing an app name its issuer and client id.
     pub fn about(self, target: Target) -> Option<Act> {
         let fits = matches!(
             (&target, self),
@@ -59,6 +67,7 @@ impl ActKind {
                     Target::Connector(_) | Target::ModelProvider { .. },
                     Self::EnterCredential | Self::RevokeCredential
                 )
+                | (Target::App { .. }, Self::AddApp | Self::RemoveApp)
         );
         fits.then_some(Act { kind: self, target })
     }
@@ -74,6 +83,9 @@ pub enum Target {
     Connector(String),
     /// A declared model provider, by its name and the kind the act names for it.
     ModelProvider { name: String, kind: ProviderKind },
+    /// An app of a trusted provider, by its issuer and its client id there, both as a trusted
+    /// provider's are written.
+    App { issuer: String, client_id: String },
 }
 
 impl Target {

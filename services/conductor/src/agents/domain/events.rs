@@ -1,12 +1,14 @@
 //! A session's durable events, its content, each kept once with a gap-free sequence: a message,
-//! a whole answer, an attempt whose shown text is dropped, a tool call, its wait for approval, its
-//! result, and the end of a turn with its reason.
+//! a whole answer, an attempt whose shown text is dropped, a tool call, its wait for approval with
+//! the interface tree the approval is shown in, its result, and the end of a turn with its reason.
 
 use protocol::{ToolError, one_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 use utoipa::openapi::schema::Object;
+
+use crate::trees::InterfaceTree;
 
 /// Why a turn ended, each named so the app can show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,11 +135,14 @@ pub enum Event {
         tool: String,
         input: Value,
     },
-    /// The tool call's run writes, and waits for this approval.
+    /// A call of the tool call's run writes, and waits for this approval, shown in this tree,
+    /// which the person who asked answers with one of its actions and its version; one for each
+    /// such call.
     ToolWaiting {
         tool_call_id: String,
         #[schema(format = "uuid")]
         approval_id: String,
+        tree: InterfaceTree,
     },
     /// What the tool gave the model: its output, or its error.
     ToolResult {

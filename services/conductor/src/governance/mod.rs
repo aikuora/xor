@@ -1,5 +1,6 @@
 //! Action governance: the Grants a project admin approves, one per tool and endpoint with the
-//! values a version declares, their revocations, and approvals of exact effects. Its public
+//! values a version declares, their revocations, and approvals of exact effects, each shown in an
+//! interface tree, answered once by the person who asked, and expired past its lifetime. Its public
 //! interface is what this file re-exports.
 
 mod adapters;
@@ -11,12 +12,13 @@ mod ports;
 mod tests;
 
 pub use adapters::http::router as platform_router;
-pub use adapters::postgres::PgGovernance;
+pub use adapters::postgres::{PgGovernance, endpoint_of};
+pub use adapters::sweep::serve_expiry;
 pub use application::{
-    ChangesRefusal, DecideError, approval_of_run, approve_changes, approved, called, decide,
-    open_approval, tools_through, writes,
+    Called, ChangesRefusal, DecideError, Opened, Opening, approval_answer, approve_changes,
+    approved, called, cancel_approvals, decide, open_approval, tools_through,
 };
 pub use domain::{
-    Approved, Effect, Endpoint, Grant, Method, Newest, Scope, Standing, TOOL_NAME_MAX, ToolName,
-    Use,
+    ApprovalLifetime, ApprovalState, Approved, Decided, Effect, Endpoint, Method, Newest, Scope,
+    Standing, TOOL_NAME_MAX, ToolName, Use,
 };

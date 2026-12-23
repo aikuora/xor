@@ -1,14 +1,18 @@
-//! A call, its answer, the credential that opens it, and striking that credential.
+//! A call, the call that leaves in its place, built from its request's facts, its answer, how it
+//! ended as the record keeps it, the credential that opens it, and striking that credential.
 
 pub mod forms;
+mod leaving;
 
 use std::fmt;
+
+pub use leaving::NotItsFacts;
 
 /// The request for one exact call of a run, as `conductor` issued it when the run asked for the
 /// call; it travels unchanged.
 pub use protocol::Request;
 
-/// A run's call: its request and the body to send.
+/// A run's call: its request and the body its tool gave, or, once built, the body that leaves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub request: Request,
@@ -20,6 +24,15 @@ pub struct Call {
 pub struct Answer {
     pub status: u16,
     pub body: String,
+}
+
+/// How a recorded call ended, which `conductor` saves as its run's step's answer: the external
+/// system's answer, the credential struck from it, or not known, since the system could not be
+/// reached or did not answer within a call's time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome<'a> {
+    Answered(&'a Answer),
+    Uncertain,
 }
 
 /// What replaces the credential wherever it appears in an answer.

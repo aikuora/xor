@@ -1,6 +1,8 @@
 //! The OIDC routes answer only what the outbound requests contract declares. A fake provider on
 //! 127.0.0.1, served in-process, publishes a discovery document for an issuer whose host egress
-//! never reaches, and records every request it receives; a fake `vault` gives the client secret.
+//! never reaches, and records every request it receives; a provider shaped as Google is two such
+//! fakes, one for its issuer and one for the origin of its key set; a fake `vault` gives the client
+//! secret.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +23,7 @@ use tokio::net::TcpListener;
 use link::Url;
 
 use super::model_calls::unreached;
-use crate::oidc::{self, Clock, Moment, Oidc, Ports, ProviderLinks, VaultSecrets};
+use crate::oidc::{self, Clock, Moment, Oidc, Ports, ProviderLinks, Reach, VaultSecrets};
 use crate::outbound_api;
 
 const OUTBOUND: &str = "internal/outbound.openapi.json";
@@ -58,11 +60,25 @@ pub struct Seen {
     pub body: String,
 }
 
-/// A fake provider: what it publishes, how its token endpoint answers, and what it received.
+/// An issuer egress is configured to reach Google at, its key set at another origin.
+pub const GOOGLE: &str = "https://accounts.google.com";
+/// The path Google publishes its key set at, on that other origin.
+pub const GOOGLE_CERTS: &str = "/oauth2/v3/certs";
+/// The paths a fake answers its key set at.
+const KEY_SETS: [&str; 2] = ["/keys", GOOGLE_CERTS];
+
+/// A fake provider: what it publishes, the key set it answers now, how its token endpoint answers,
+/// and what it received.
 pub struct Fake {
     pub document: Value,
+    pub keys: Mutex<Value>,
     pub token: (StatusCode, Value),
     pub seen: Mutex<Vec<Seen>>,
+}
+
+/// A key set of one key, `kid`.
+pub fn key_set(kid: &str) -> Value {
+    json!({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": kid, "x": "AA"}]})
 }
 
 impl Fake {
@@ -115,9 +131,8 @@ async fn answer(
     fake.seen.lock().unwrap().push(seen);
     if method == Method::GET && path.ends_with("/.well-known/openid-configuration") {
         Json(fake.document.clone()).into_response()
-    } else if method == Method::GET && path.ends_with("/keys") {
-        Json(json!({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "one", "x": "AA"}]}))
-            .into_response()
+    } else if method == Method::GET && KEY_SETS.iter().any(|keys| path.ends_with(keys)) {
+        Json(fake.keys.lock().unwrap().clone()).into_response()
     } else if method == Method::POST && path.ends_with("/token") {
         (fake.token.0, Json(fake.token.1.clone())).into_response()
     } else {
@@ -129,6 +144,7 @@ async fn answer(
 pub async fn provider(document: Value, token: (StatusCode, Value)) -> (String, Arc<Fake>) {
     let fake = Arc::new(Fake {
         document,
+        keys: Mutex::new(key_set("one")),
         token,
         seen: Mutex::new(Vec::new()),
     });
@@ -179,11 +195,17 @@ impl Clock for FakeClock {
 
 /// egress configured with `providers`, issuer to base URL, and `vault` at `vault`, on its clock.
 pub async fn egress(providers: &[(&str, &str)], vault: &str, clock: &FakeClock) -> Served {
-    let bases: BTreeMap<String, String> = providers
+    let reaches = providers
         .iter()
-        .map(|(issuer, base)| ((*issuer).to_owned(), (*base).to_owned()))
+        .map(|(issuer, base)| ((*issuer).to_owned(), Reach::Base((*base).to_owned())))
         .collect();
-    let providers = oidc::providers(&bases).unwrap();
+    reached(reaches, vault, clock).await
+}
+
+/// egress configured with `reaches`, issuer to where it is reached, and `vault` at `vault`, on its
+/// clock.
+pub async fn reached(reaches: BTreeMap<String, Reach>, vault: &str, clock: &FakeClock) -> Served {
+    let providers = oidc::providers(&reaches).unwrap();
     let ports = Ports {
         sites: ProviderLinks::new(&providers).unwrap(),
         secrets: VaultSecrets::new(vault, VAULT_KEY).unwrap(),
@@ -199,6 +221,36 @@ pub async fn one(document: Value, token: (StatusCode, Value)) -> (Served, Arc<Fa
     let (base, fake) = provider(document, token).await;
     let served = egress(&[(ISSUER, &base)], &vault().await, &FakeClock::default()).await;
     (served, fake)
+}
+
+/// Google's discovery document, its key set at `keys`, another origin than its issuer's, and its
+/// token endpoint at a third.
+pub fn google_document(keys: &str) -> Value {
+    json!({
+        "issuer": GOOGLE,
+        "authorization_endpoint": format!("{GOOGLE}/o/oauth2/v2/auth"),
+        "token_endpoint": "https://oauth2.googleapis.com/token",
+        "jwks_uri": format!("{keys}{GOOGLE_CERTS}"),
+        "response_types_supported": ["code", "token", "id_token"],
+        "id_token_signing_alg_values_supported": ["RS256"]
+    })
+}
+
+/// A provider shaped as Google: a fake of its issuer, publishing the document `published` makes
+/// from the key set's origin, and a fake of that origin; egress is configured with both, the
+/// second as the issuer's `keys`. Its fakes are the issuer's, then the key set's.
+pub async fn google(published: impl FnOnce(&str) -> Value) -> (Served, Arc<Fake>, Arc<Fake>) {
+    let (keys_base, keys) = provider(json!({}), ok()).await;
+    let (base, issuer) = provider(published(&keys_base), ok()).await;
+    let reach: Reach = serde_json::from_value(json!({"base": base, "keys": keys_base})).unwrap();
+    let reaches = BTreeMap::from([(GOOGLE.to_owned(), reach)]);
+    let served = reached(reaches, &vault().await, &FakeClock::default()).await;
+    (served, issuer, keys)
+}
+
+/// The paths `fake` received, in order.
+pub fn paths(fake: &Fake) -> Vec<String> {
+    fake.seen().into_iter().map(|seen| seen.path).collect()
 }
 
 pub fn exchange(project: &str) -> Value {
@@ -231,11 +283,26 @@ async fn a_provider_is_answered_as_declared_from_its_configured_base() {
     let provider: Value = answer.json().unwrap();
     assert_eq!(provider["authorization_endpoint"], format!("{ISSUER}/auth"));
     assert_eq!(provider["key_set"]["keys"][0]["kid"], "one");
-    let paths: Vec<String> = fake.seen().into_iter().map(|seen| seen.path).collect();
     assert_eq!(
-        paths,
+        paths(&fake),
         ["/dex/.well-known/openid-configuration", "/dex/keys"]
     );
+}
+
+#[tokio::test]
+async fn a_provider_shaped_as_google_is_answered_only_its_key_set_from_its_keys_origin() {
+    let (egress, issuer, keys) = google(google_document).await;
+    for _ in 0..2 {
+        let asked = json!({"issuer": GOOGLE, "kid": "one"});
+        let answer = egress.call(&PROVIDER, &[], Some(&asked)).await.unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(
+            answer.json::<Value>().unwrap(),
+            json!({"key_set": key_set("one")})
+        );
+    }
+    assert_eq!(paths(&issuer), ["/.well-known/openid-configuration"]);
+    assert_eq!(paths(&keys), [GOOGLE_CERTS]);
 }
 
 #[tokio::test]

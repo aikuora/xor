@@ -41,6 +41,17 @@ impl Ran {
         failed("no_grant", json!({"tool": tool}))
     }
 
+    /// A tool whose call the person who asked rejected, so nothing was sent.
+    pub fn rejected(tool: &str) -> Self {
+        failed("rejected", json!({"tool": tool}))
+    }
+
+    /// A tool whose call's approval expired before the person who asked answered it, so nothing
+    /// was sent.
+    pub fn expired(tool: &str) -> Self {
+        failed("expired", json!({"tool": tool}))
+    }
+
     /// An input that is not a JSON object, or holds a NUL character, which nothing keeps.
     pub fn invalid_input() -> Self {
         failed("invalid_input", json!({}))

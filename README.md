@@ -23,8 +23,8 @@ moon run repo:check
 ```
 
 Start the governed chain on this machine (the four units, PostgreSQL, OpenBao as `vault`'s key
-service, Dex as the test OIDC provider, the end-to-end test's notes API and the test model provider,
-isolated per worktree), print its host ports, and remove it:
+service, Dex as the test OIDC provider, the end-to-end test's notes API, the test model provider and
+the notes example's web app, isolated per worktree), print its host ports, and remove it:
 
 ```sh
 moon run local:up
@@ -33,15 +33,21 @@ moon run local:down
 ```
 
 `moon run local:up` prints, as `label: value` lines, the platform's address, Dex's issuer, the
-platform's client id and secret at Dex, and Dex's two test users with their passwords:
+platform's client id and secret at Dex, the test app's client id and secret at Dex, whose password
+grant gives a test an end user's ID token without a browser, the same for the end-to-end fixture's
+app with the secret the fixture's project lists it with, and Dex's two test users with their
+passwords:
 `admin@xor.example`, who redeems a project's invitation and so becomes its project admin, and
 `visitor@xor.example`, who is never a project admin, so `console` refuses to sign them in, and the
 notes API key to enter in `console`, which the notes API accepts and `vault`'s configuration never
-holds; a model provider's key to enter in `console`, which the test model provider accepts, as it
-accepts any; and how to start the notes example's chat. The first time, it also prints the operator
-credential. These values are made once per Compose project, one per worktree, and
-kept in `target/local/<Compose project>/`, never committed; the platform's and Dex's host ports are
-kept there too, since Dex's configuration names them, and every other host port is left to Docker.
+holds; a model provider's key to enter in `console`, which the test model provider accepts, as
+it accepts any; and the notes web app's address and its client id at Dex, to add in `console`. The first time, it also prints the operator credential. These values are made once per Compose project, one per worktree, and
+kept in `target/local/<Compose project>/`, never committed; the platform's, Dex's and the notes web
+app's host ports are kept there too, since Dex's configuration names them, and every other host port
+is left to Docker. The images' cargo target cache is named after the worktree, so a worktree's build
+never reuses what another compiled. The notes web app starts once
+`sh deploy/local/run.sh app-secret <project id>` gives it the secret `console` showed when its client
+id was added ([how](examples/notes/README.md#on-this-repositorys-local-run)).
 `moon run local:down` removes them with the stack, so the next start makes new ones. To sign in, with
 the printed values:
 
@@ -56,13 +62,9 @@ that, the project's console address, `<platform>/console/<project id>/`, signs t
 again. `moon run local:up` builds `console` first, into `web/console/dist`, and `conductor` serves
 that build.
 
-`sandbox` does not keep the component a deploy builds as the project's tools, so they run only once
-its component is placed, as `moon run local:up` places the end-to-end project's. After `xor deploy`,
-place it with the project's id and folder, from the repository's root:
-
-```sh
-moon run local:tool -- <project id> examples/notes/xor
-```
+A deploy's build keeps the component it compiled with its version, in `conductor`'s PostgreSQL,
+and each run loads the component of the version that was newest when its tool call was asked for,
+so a project's tools run once `xor deploy` says its version runs.
 
 Every model call of the local run reaches the test model provider, `egress` sending both kinds,
 `anthropic` and `openai`, to it over plain HTTP on the Compose network; with nothing scripted, it
@@ -75,9 +77,6 @@ enter the provider's real key in `console`:
 ```sh
 XOR_EGRESS_MODEL_PROVIDERS= moon run local:up
 ```
-
-Talking to the notes example's agent from a terminal is in
-[examples/notes](examples/notes/README.md).
 
 Format the Rust and TypeScript code:
 
@@ -92,7 +91,7 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console` while an app talks to its agent, in Docker and Chromium | `moon run repo:e2e` |
+| Run the end-to-end tests of the governed write, of deploys, the examples included, and of a project admin governing a project in `console` while an app talks to its agent and an end user approves and rejects its writes in the notes web app, in Docker and Chromium | `moon run repo:e2e` |
 | Install the Chromium `console`'s end-to-end test drives | `moon run repo:browsers` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |
@@ -106,18 +105,18 @@ install` installs only proto's built-in tools; `moon run repo:setup` trusts the 
 
 | Unit | Folder | What it does |
 |---|---|---|
-| [conductor](services/conductor/README.md) | `services/conductor` | Runs each agent's sessions and turns, asking its model through `egress` and its tools through Grants and approvals; governs tool calls, hands out runs and records every call, model calls included, before it leaves, and meters their tokens; makes projects and passes each OIDC client secret to `vault` sealed; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential and each declared model provider's key, sealed, and revoke a Grant, a credential or a key |
+| [conductor](services/conductor/README.md) | `services/conductor` | Runs each agent's sessions and turns, asking its model through `egress` and its tools through Grants and approvals; governs tool calls, each call of a run a step that a write's approval by the person the run acts for lets out, shown in an interface tree whose action node and version they answer with, or ends rejected or expired, hands out runs, replayed from their start once approved, and records every call, model calls included, before it leaves, with its answer, and meters model tokens, executions and each run attempt's compute for the person who asked, answering a project's usage to its operator; makes projects and passes each OIDC client secret to `vault` sealed; trades an app's end user's ID token for a platform token every end user's call carries, and signs them out; signs project admins in to `console` through `egress`, serves `console`'s files, and lets a project admin approve a version's changes, enter each connector's credential and each declared model provider's key, sealed, add or remove an app, and revoke a Grant, a credential or a key |
 | [contracts](contracts/README.md) | `contracts` | The schemas of what crosses between units |
 | [vault](services/vault/README.md) | `services/vault` | Keeps each project's credentials sealed for its own key, and gives `egress` the one a call, a code exchange or a model call needs |
-| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system and an agent's model call to its provider, each once `conductor` recorded it, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
-| [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, a project's runs at once, each in its own instance and its only way out its calls, and keeps each project's compiled component |
+| [egress](services/egress/README.md) | `services/egress` | Sends a run's call to its external system, built only from the facts its request names, and an agent's model call to its provider, each once `conductor` recorded it, and has `conductor` keep each one's outcome, and reaches a project's OIDC providers for `conductor`, each only at its configured base URL |
+| [sandbox](services/sandbox/README.md) | `services/sandbox` | Runs tools as WebAssembly components, each run from the one its version's build kept, a project's runs at once, each in its own instance and its only way out its calls, an attempt ending where a call waits for its approval; builds each version's component and keeps it compiled |
 | [link](crates/link/README.md) | `crates/link` | Shared library: HTTP to one configured base URL, and nowhere else |
 | [protocol](crates/protocol/README.md) | `crates/protocol` | Shared library: the internal contracts' wire types |
 | [config](crates/config/README.md) | `crates/config` | Shared library: a unit's settings from the environment, checked at start |
 | [cli](cli/README.md) | `cli` | `xor`: starts a project from a template, signs in, creates projects with their OIDC providers' client secrets sealed for `vault`, deploys them, and lists a project's agent sessions and each one's trace, without content |
-| [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors, tools, model providers, models and agents in TypeScript, and the build that bundles them; `@aikuora/xor/client`, the session client an app talks to a project's agents with |
+| [sdk-typescript](sdk/typescript/README.md) | `sdk/typescript` | `@aikuora/xor`: a project's connectors, tools, model providers, models and agents in TypeScript, and the build that bundles them; `@aikuora/xor/client`, which trades an app's end user's ID token for a platform token and talks to a project's agents as that person |
 | [examples](examples/README.md) | `examples` | Project codebases a builder copies to start a project, each showing one feature of Xor |
-| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key and each declared model provider's key, sealed in the browser, and revokes an action or a key |
+| [console](web/console/README.md) | `web/console` | The web app where a project admin governs one project: approves what each version asks, enters each system's key and each declared model provider's key, sealed in the browser, revokes an action or a key, and adds or removes an app, its secret shown once |
 
 `tools/checks` holds the repository's own checks, `tools/schema` holds the contract tests'
 shared checks, with jsonschema, and [`tools/model`](tools/model/README.md) is the test model

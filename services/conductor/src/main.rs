@@ -19,6 +19,7 @@ mod platform;
 mod record;
 mod runs;
 mod tenancy;
+mod trees;
 mod vault;
 
 use std::io::Write;
@@ -110,14 +111,22 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
         .map(console::Files::read)
         .transpose()?;
     let pool = database::connect(&config.database_url).await?;
-    let platform = Platform::new(&pool, units, config.console, config.issuers);
+    let configured = platform::Configured {
+        console: config.console,
+        issuers: config.issuers,
+        signing: config.signing,
+        approvals: config.approvals,
+    };
+    let platform = Platform::new(&pool, units, configured);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TcpListener::bind(config.internal_address).await?;
     let public = axum::serve(public, public_api(platform.clone(), files));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
+    let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));
     let internal = axum::serve(internal, internal_api(platform));
     let served = tokio::try_join!(public.into_future(), internal.into_future());
     turns.abort();
+    expiry.abort();
     served?;
     Ok(())
 }

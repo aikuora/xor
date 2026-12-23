@@ -3,14 +3,19 @@
 # builds so a change recompiles only what it touches. egress is built on its own, since cargo unifies
 # the features of the packages one build names: built together, its TLS would reach every unit.
 # The local run's test model provider, `model`, has a stage of its own that no unit's image builds.
+# Every worktree shares the machine's one BuildKit, so the cargo target cache is named by the build
+# argument XOR_CARGO_TARGET, which Compose sets per worktree: a build never reuses artifacts another
+# worktree compiled from other sources. The registry cache, which holds only downloaded crates, stays
+# shared.
 
 FROM rust:1.100.1-slim-trixie AS source
 WORKDIR /src
 COPY . .
 
 FROM source AS build
+ARG XOR_CARGO_TARGET=xor-cargo-target
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=xor-cargo-target,target=/src/target,sharing=locked \
+    --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
     cargo build --release --locked -p conductor -p vault -p sandbox \
     && cargo build --release --locked -p egress \
     && mkdir -p /out \
@@ -46,8 +51,9 @@ ENTRYPOINT ["egress"]
 # The test model provider, for the local run and the tests only: built in a cargo build of its own,
 # so it shares no features with a unit, and copied into no unit's image.
 FROM source AS model-build
+ARG XOR_CARGO_TARGET=xor-cargo-target
 RUN --mount=type=cache,id=xor-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=xor-cargo-target,target=/src/target,sharing=locked \
+    --mount=type=cache,id=${XOR_CARGO_TARGET},target=/src/target,sharing=locked \
     cargo build --release --locked -p test-model \
     && mkdir -p /out \
     && cp target/release/model /out/

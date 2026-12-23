@@ -2,6 +2,7 @@
 //! of its own, and report how it ended as soon as it ends.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use tokio::task::JoinSet;
 
@@ -81,27 +82,22 @@ where
     }
 }
 
-/// Runs `work`'s tool and reports how it ended.
+/// Runs `work`'s tool and reports how its attempt ended, with its time from taking it.
 ///
 /// A tool that cannot be loaded, fails, or is stopped at its limits fails its run, so a run handed
-/// out is always reported.
+/// out is always reported; one stopped at a call reports what that call says.
 async fn run_one<W: WorkSource, T: ToolRuntime, C: CallRoute, E: Egress>(
     ports: &Ports<W, T, C, E>,
     work: Work,
 ) -> Result<(), PortError> {
-    let finished = match ports.runtime.run(&work, ports.exits.clone()).await {
-        Ok(run) => Finished::from(run),
-        Err(failure) => failed(&failure.0),
+    let taken = Instant::now();
+    let ran = ports.runtime.run(&work, ports.exits.clone()).await;
+    let run_micros = u64::try_from(taken.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let finished = match ran {
+        Ok(run) => Finished::of(run, run_micros),
+        Err(failure) => Finished::failed(&failure.0, run_micros),
     };
     ports.work.report(&work.run_id, finished).await
-}
-
-fn failed(output: &str) -> Finished {
-    Finished {
-        succeeded: false,
-        output: output.to_owned(),
-        startup_micros: 0,
-    }
 }
 
 #[cfg(test)]

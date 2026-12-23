@@ -1,6 +1,6 @@
-//! What deploys needs from outside: where versions are kept, tenancy's answer on who may deploy a
-//! project, governance's answer on what its project admins approved, and credentials' answer on
-//! which model providers' keys are entered.
+//! What deploys needs from outside: where versions and the components their builds kept are kept,
+//! tenancy's answer on who may deploy a project, governance's answer on what its project admins
+//! approved, and credentials' answer on which model providers' keys are entered.
 
 use std::future::Future;
 
@@ -29,12 +29,25 @@ pub struct Build {
 /// How a build ended, as it is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finished {
-    /// The manifest, as the component answered it, and the changes it makes that wait.
+    /// The manifest, as the component answered it, the changes it makes that wait, and the
+    /// SHA-256 of the component it was read from, in lowercase hexadecimal.
     Active {
         manifest: String,
         changes: Vec<Change>,
+        component_sha256: String,
     },
     Refused(String),
+}
+
+/// What keeping how a build ended did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finishing {
+    Kept,
+    /// The version was no longer building.
+    NotBuilding,
+    /// The component kept for the version, if any, does not have the SHA-256 the build reported,
+    /// so the version still builds.
+    OtherComponent,
 }
 
 /// An active version: its id, its number, its manifest's `sha256()` in lowercase hexadecimal, and
@@ -105,13 +118,37 @@ pub trait DeploysStore: Sync {
         work: &mut Work,
     ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
-    /// Ends a building version's build; false when it was no longer building.
+    /// Ends a building version's build: an active one only if the component kept for it has the
+    /// SHA-256 the build reported.
     fn finish(
         &self,
         project: &ProjectId,
         version: &VersionId,
         finished: &Finished,
+    ) -> impl Future<Output = Result<Finishing, StoreError>> + Send;
+
+    /// Stores or replaces the component of a building version; false when it was not building.
+    fn keep_component(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+        component: &[u8],
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The component kept for `version`, only once it is active.
+    fn component(
+        &self,
+        project: &ProjectId,
+        version: &VersionId,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send;
+
+    /// The SHA-256 of the component kept for `version`, in lowercase hexadecimal, if one is, read
+    /// as part of `work`.
+    fn component_sha256(
+        &self,
+        work: &mut Work,
+        version: &VersionId,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send;
 
     /// The projects with a queued run or a building version, across every project.
     fn projects_with_work(&self)

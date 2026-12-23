@@ -146,15 +146,18 @@ async fn answer<R: Records, K: Keys, P: Providers>(
         }
         Err(error) => (Vec::new(), ModelCallOutcome::Failed(unopened(&error))),
     };
-    let outcome = within_bound(Outcome {
-        project_id: asked.project_id,
-        model_call: outcome,
-    });
-    post(&ports.records, entry, &outcome, until).await;
-    last.push(match outcome.model_call {
+    let outcome = within_bound(&asked.project_id, outcome);
+    let line = match &outcome {
         ModelCallOutcome::Answered(_) => ModelLine::End(Recorded { entry_id: entry }),
-        ModelCallOutcome::Failed(failed) => ModelLine::Failed(failed),
-    });
+        ModelCallOutcome::Failed(failed) => ModelLine::Failed(*failed),
+    };
+    let outcome = Outcome {
+        project_id: asked.project_id,
+        model_call: Some(outcome),
+        connector_call: None,
+    };
+    post(&ports.records, entry, &outcome, until).await;
+    last.push(line);
     send(&sender, last);
 }
 
@@ -183,15 +186,18 @@ fn unopened(error: &PortError) -> ModelFailure {
     }
 }
 
-/// `outcome`, or the failure of an answer too large when it is over what `conductor` records.
-fn within_bound(outcome: Outcome) -> Outcome {
-    let size = serde_json::to_vec(&outcome).map_or(usize::MAX, |written| written.len());
-    if size <= OUTCOME_MAX_BYTES {
-        return outcome;
-    }
-    Outcome {
-        project_id: outcome.project_id,
-        model_call: ModelCallOutcome::Failed(failure(FailureCode::AnswerTooLarge)),
+/// The model call's `outcome` for `project`, or the failure of an answer too large when it is over
+/// what `conductor` records.
+fn within_bound(project: &str, outcome: ModelCallOutcome) -> ModelCallOutcome {
+    let written = Outcome {
+        project_id: project.to_owned(),
+        model_call: Some(outcome),
+        connector_call: None,
+    };
+    let size = serde_json::to_vec(&written).map_or(usize::MAX, |written| written.len());
+    match written.model_call {
+        Some(outcome) if size <= OUTCOME_MAX_BYTES => outcome,
+        _ => ModelCallOutcome::Failed(failure(FailureCode::AnswerTooLarge)),
     }
 }
 

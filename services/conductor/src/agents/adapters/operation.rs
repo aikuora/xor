@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema, openapi::schema::Object};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::http::{PlatformError, bearer, internal, platform_error};
-use crate::ids::{AgentSessionId, ProjectId};
+use crate::http::{PlatformError, internal, platform_error};
+use crate::ids::AgentSessionId;
 use crate::platform::Platform;
-use crate::tenancy::{TenancyError, operated};
+use crate::tenancy::operated_project;
 
 use super::super::application::{TraceStep, TurnTrace, read_session, recent_sessions, trace};
 use super::super::ports::SessionView;
@@ -231,31 +231,6 @@ fn turn_body(turn: TurnTrace) -> TurnTraceBody {
     }
 }
 
-/// The project, when the operator whose credential `headers` carry made it.
-async fn project_of(
-    platform: &Platform,
-    headers: &HeaderMap,
-    project: &str,
-) -> Result<ProjectId, Response> {
-    let refused = |error: TenancyError| match error {
-        TenancyError::Unauthorized => {
-            platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential")
-        }
-        TenancyError::Store(_) => internal(),
-        _ => platform_error(StatusCode::NOT_FOUND, "no such project of this operator"),
-    };
-    let secret = bearer(headers).unwrap_or_default();
-    let parsed = ProjectId::parse(project).map_err(|_| TenancyError::NotFound);
-    let project = match parsed {
-        Ok(project) => project,
-        Err(error) => return Err(refused(error)),
-    };
-    operated(&platform.tenancy, secret, &project)
-        .await
-        .map_err(refused)?;
-    Ok(project)
-}
-
 /// Reads the project's newest sessions, newest first.
 #[utoipa::path(
     get,
@@ -276,7 +251,7 @@ async fn sessions_handler(
     Path(project): Path<String>,
     query: Result<Query<SessionsQuery>, QueryRejection>,
 ) -> Response {
-    let project = match project_of(&platform, &headers, &project).await {
+    let project = match operated_project(&platform, &headers, &project).await {
         Ok(project) => project,
         Err(refused) => return refused,
     };
@@ -317,7 +292,7 @@ async fn trace_handler(
     headers: HeaderMap,
     Path((project, session)): Path<(String, String)>,
 ) -> Response {
-    let project = match project_of(&platform, &headers, &project).await {
+    let project = match operated_project(&platform, &headers, &project).await {
         Ok(project) => project,
         Err(refused) => return refused,
     };

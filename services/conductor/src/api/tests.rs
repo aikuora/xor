@@ -2,10 +2,14 @@
 //! one they declare. Answers that need the store run against conductor's own migrations in
 //! PostgreSQL 18, in tests whose names end in `in_postgres`; the others reach no store.
 
+use link::Answer;
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 
 use crate::database::testing::{Database, PROJECT, allowed, database, run};
+use crate::identity::tests::exchange::END_USER;
+use crate::identity::tests::platformed;
+use crate::ids::RunId;
 use crate::platform::{self, Platform};
 use crate::{internal_api, platform_api};
 
@@ -27,10 +31,15 @@ const READ_TOOL_CALL: Operation = Operation {
     method: "GET",
     path: "/v1/projects/{project_id}/tool-calls/{tool_call_id}",
 };
-const APPROVE: Operation = Operation {
+const READ_APPROVAL: Operation = Operation {
+    contract: PLATFORM,
+    method: "GET",
+    path: "/v1/projects/{project_id}/approvals/{approval_id}",
+};
+const ANSWER_APPROVAL: Operation = Operation {
     contract: PLATFORM,
     method: "POST",
-    path: "/v1/projects/{project_id}/approvals/{approval_id}/approve",
+    path: "/v1/projects/{project_id}/approvals/{approval_id}/answer",
 };
 const HAND_OUT_WORK: Operation = Operation {
     contract: WORK,
@@ -116,53 +125,53 @@ fn tool_call(tool: &str, input: &Value) -> Value {
     json!({"tool": tool, "input": input})
 }
 
-/// The call of `run` to the notes connector's one endpoint.
-fn notes_call(run: &str) -> Value {
+/// The call of `run` to the notes connector's one endpoint, as its step `step`.
+fn notes_call(run: &str, step: &str) -> Value {
     json!({
         "request": {
             "project_id": PROJECT,
             "run_id": run,
+            "step_id": step,
             "sequence": 1,
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
-            "path": "/notes"
+            "path": "/notes",
+            "facts": "{\"text\":\"hello\"}"
         },
         "body": "{\"text\":\"hello\"}"
     })
 }
 
+fn answer(version: u64, node: &str) -> Value {
+    json!({"tree_version": version, "node": node})
+}
+
 fn result(outcome: &str) -> Value {
-    json!({"outcome": outcome, "output": "{\"id\":1}", "startup_micros": 1830})
+    json!({"outcome": outcome, "output": "{\"id\":1}", "startup_micros": 1830,
+        "run_micros": 2400})
 }
 
 #[tokio::test]
-async fn tool_call_refusals_are_declared() {
+async fn end_user_refusals_without_a_platform_token_are_declared() {
     let (platform, _) = without_store().await;
     let hello = tool_call("add_note", &json!({"text": "hello"}));
-    let not_an_object = tool_call("add_note", &json!("hello"));
-    assert_eq!(
-        status(&platform, &REQUEST_TOOL_CALL, &["nope"], Some(hello)).await,
-        404
-    );
-    assert_eq!(
-        status(
-            &platform,
-            &REQUEST_TOOL_CALL,
-            &[PROJECT],
-            Some(not_an_object)
-        )
-        .await,
-        400
-    );
-    assert_eq!(
-        status(&platform, &READ_TOOL_CALL, &[PROJECT, "nope"], None).await,
-        404
-    );
-    assert_eq!(
-        status(&platform, &APPROVE, &[PROJECT, "nope"], None).await,
-        404
-    );
+    let approve = answer(1, "approve");
+    for (operation, values, body) in [
+        (&REQUEST_TOOL_CALL, vec!["nope"], Some(&hello)),
+        (&REQUEST_TOOL_CALL, vec![PROJECT], Some(&hello)),
+        (&READ_TOOL_CALL, vec![PROJECT, "nope"], None),
+        (&READ_APPROVAL, vec![PROJECT, "nope"], None),
+        (&ANSWER_APPROVAL, vec![PROJECT, "nope"], Some(&approve)),
+    ] {
+        for bearer in [None, Some("not-a-platform-token")] {
+            let answer = platform
+                .call_as(operation, &values, bearer, body)
+                .await
+                .unwrap();
+            assert_eq!(answer.status, 401, "{}", operation.path);
+        }
+    }
 }
 
 #[tokio::test]
@@ -182,17 +191,12 @@ async fn work_and_record_refusals_are_declared() {
         status(&internal, &FINISH_RUN, &[PROJECT, "nope"], succeeded).await,
         409
     );
-    let malformed = Some(notes_call("nope"));
+    let malformed = Some(notes_call("nope", NOTHING));
     assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
     let asked = Some(asked_call(1, "notes.create"));
     assert_eq!(
         status(&internal, &ASK_CALL, &[PROJECT, "nope"], asked).await,
         404
-    );
-    let long = Some(asked_call(1, &"n".repeat(130)));
-    assert_eq!(
-        status(&internal, &ASK_CALL, &[PROJECT, NOTHING], long).await,
-        400
     );
 }
 
@@ -234,13 +238,13 @@ async fn model_call_and_outcome_refusals_are_declared() {
     );
 }
 
-/// A Grant of the notes connector's one endpoint to `tool`, which reads or writes.
-async fn grant(database: &Database, tool: &str, effect: &str) {
+/// A Grant of the notes connector's one endpoint to `tool` in `project`, which reads or writes.
+async fn grant(database: &Database, project: &str, (tool, effect): (&str, &str)) {
     sqlx::query(
         "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect)
          VALUES ($1::uuid, $2, 'notes', 'create', 'POST', '/notes', $3)",
     )
-    .bind(PROJECT)
+    .bind(project)
     .bind(tool)
     .bind(effect)
     .execute(&database.admin)
@@ -248,56 +252,116 @@ async fn grant(database: &Database, tool: &str, effect: &str) {
     .unwrap();
 }
 
+/// A live credential of the notes connector in `project`, so its calls may leave.
+async fn notes_credential(database: &Database, project: &str) {
+    sqlx::query(
+        "INSERT INTO connector_credential (project_id, connector) VALUES ($1::uuid, 'notes')",
+    )
+    .bind(project)
+    .execute(&database.admin)
+    .await
+    .unwrap();
+}
+
+/// The platform API served for a project of the identity harness, whose end user calls it with
+/// the platform token their app traded for.
+struct EndUserApi {
+    api: Served,
+    token: String,
+}
+
+impl EndUserApi {
+    async fn call(
+        &self,
+        operation: &Operation<'_>,
+        values: &[&str],
+        body: Option<Value>,
+    ) -> Answer {
+        self.api
+            .call_as(operation, values, Some(&self.token), body.as_ref())
+            .await
+            .unwrap()
+    }
+
+    async fn status(&self, operation: &Operation<'_>, values: &[&str], body: Option<Value>) -> u16 {
+        self.call(operation, values, body).await.status
+    }
+}
+
 #[tokio::test]
 async fn platform_answers_are_declared_in_postgres() {
-    let database = database().await;
-    grant(&database, "add_note", "write").await;
-    grant(&database, "count_notes", "read").await;
-    let (platform, _) = serve(platform::without_vault(&database.app)).await;
+    let platformed = platformed().await;
+    let project = platformed.project.as_str();
+    grant(&platformed.database, project, ("add_note", "write")).await;
+    grant(&platformed.database, project, ("count_notes", "read")).await;
+    notes_credential(&platformed.database, project).await;
+    let platform = EndUserApi {
+        api: serve(platformed.platform.clone()).await.0,
+        token: platformed.end_user(END_USER).await,
+    };
     let input = json!({"text": "hello"});
+    let not_an_object = Some(tool_call("add_note", &json!("hello")));
+    assert_eq!(
+        platform
+            .status(&REQUEST_TOOL_CALL, &[project], not_an_object)
+            .await,
+        400
+    );
     let write = Some(tool_call("add_note", &input));
-    let accepted: Value = platform
-        .call(&REQUEST_TOOL_CALL, &[PROJECT], write.as_ref())
-        .await
-        .unwrap()
-        .json()
-        .unwrap();
-    assert_eq!(accepted["state"], "waiting");
-    let read = platform
-        .call(
-            &REQUEST_TOOL_CALL,
-            &[PROJECT],
-            Some(&tool_call("count_notes", &input)),
-        )
-        .await
-        .unwrap();
+    let accepted = platform.call(&REQUEST_TOOL_CALL, &[project], write).await;
+    let accepted: Value = accepted.json().unwrap();
+    assert_eq!(accepted, json!({"id": accepted["id"], "state": "queued"}));
+    let count = Some(tool_call("count_notes", &input));
+    let read = platform.call(&REQUEST_TOOL_CALL, &[project], count).await;
     assert_eq!(
         (read.status, read.json::<Value>().unwrap()["state"].clone()),
         (202, json!("queued"))
     );
     let ungranted = Some(tool_call("drop_notes", &input));
     assert_eq!(
-        status(&platform, &REQUEST_TOOL_CALL, &[PROJECT], ungranted).await,
+        platform
+            .status(&REQUEST_TOOL_CALL, &[project], ungranted)
+            .await,
         404
     );
-    let (id, approval) = (
-        accepted["id"].as_str().unwrap(),
-        accepted["approval_id"].as_str().unwrap(),
-    );
+    let id = accepted["id"].as_str().unwrap();
+    let approval = platformed.until_it_waits(id).await;
+    let approval = approval.as_str();
     assert_eq!(
-        status(&platform, &READ_TOOL_CALL, &[PROJECT, id], None).await,
+        platform.status(&READ_TOOL_CALL, &[project, id], None).await,
         200
     );
     assert_eq!(
-        status(&platform, &READ_TOOL_CALL, &[PROJECT, NOTHING], None).await,
+        platform
+            .status(&READ_TOOL_CALL, &[project, NOTHING], None)
+            .await,
         404
     );
+    approval_answers_are_declared(&platform, [project, approval]).await;
+}
+
+/// Each status the approval routes declare but 401, for `waits`, a project and an approval of the
+/// token's person that waits.
+async fn approval_answers_are_declared(platform: &EndUserApi, waits: [&str; 2]) {
+    assert_eq!(platform.status(&READ_APPROVAL, &waits, None).await, 200);
+    let nothing = [waits[0], NOTHING];
+    assert_eq!(platform.status(&READ_APPROVAL, &nothing, None).await, 404);
+    let approve = || Some(answer(1, "approve"));
     assert_eq!(
-        status(&platform, &APPROVE, &[PROJECT, approval], None).await,
+        platform.status(&ANSWER_APPROVAL, &nothing, approve()).await,
+        404
+    );
+    let unversioned = Some(json!({"node": "approve"}));
+    assert_eq!(
+        platform.status(&ANSWER_APPROVAL, &waits, unversioned).await,
+        400
+    );
+    assert_eq!(
+        platform.status(&ANSWER_APPROVAL, &waits, approve()).await,
         200
     );
     assert_eq!(
-        status(&platform, &APPROVE, &[PROJECT, approval], None).await,
+        platform.status(&ANSWER_APPROVAL, &waits, approve()).await,
         409
     );
 }
@@ -324,27 +388,67 @@ async fn internal_answers_are_declared_in_postgres() {
         status(&internal, &FINISH_RUN, &finished, Some(result("failed"))).await,
         409
     );
-    let running = run(&database, PROJECT, "running").await;
-    let call = Some(notes_call(running.as_str()));
+    let writing = run(&database, PROJECT, "running").await;
+    // A call over its limits is recorded with the person its run acts for, so it reaches the store.
+    let long = Some(asked_call(1, &"n".repeat(130)));
+    assert_eq!(
+        status(&internal, &ASK_CALL, &[PROJECT, writing.as_str()], long).await,
+        400
+    );
+    let call = Some(notes_call(writing.as_str(), NOTHING));
     assert_eq!(
         status(&internal, &RECORD_CALL, &[], call.clone()).await,
         409
     );
-    let asked = Some(asked_call(1, "notes.create"));
-    let ran = [PROJECT, running.as_str()];
-    let decision = |asked: Option<Value>| {
-        let internal = &internal;
-        async move {
-            let answer = internal
-                .call(&ASK_CALL, &ran, asked.as_ref())
-                .await
-                .unwrap();
-            assert_eq!(answer.status, 200);
-            answer.json::<Value>().unwrap()["decision"].clone()
-        }
-    };
-    assert_eq!(decision(asked.clone()).await, "refused");
+    assert_eq!(decision(&internal, &writing).await["decision"], "refused");
     allowed(&database, PROJECT).await;
-    assert_eq!(decision(asked).await, "send");
-    assert_eq!(status(&internal, &RECORD_CALL, &[], call).await, 201);
+    assert_eq!(
+        decision(&internal, &writing).await,
+        json!({"decision": "wait"})
+    );
+    let waits = [PROJECT, writing.as_str()];
+    assert_eq!(
+        status(&internal, &FINISH_RUN, &waits, Some(result("waiting"))).await,
+        204
+    );
+    read_answered_and_replayed(&database, &internal).await;
+}
+
+/// The call route's decision on a running run's first call, `notes.create` with its facts.
+async fn decision(internal: &Served, run: &RunId) -> Value {
+    let values = [PROJECT, run.as_str()];
+    let asked = asked_call(1, "notes.create");
+    let answer = internal.call(&ASK_CALL, &values, Some(&asked)).await;
+    let answer = answer.unwrap();
+    assert_eq!(answer.status, 200);
+    answer.json::<Value>().unwrap()
+}
+
+/// A read is sent, recorded and answered once, and its replay gets its answer back.
+async fn read_answered_and_replayed(database: &Database, internal: &Served) {
+    let reading = run(database, PROJECT, "running").await;
+    grant(database, PROJECT, ("count_notes", "read")).await;
+    sqlx::query("UPDATE run SET tool = 'count_notes' WHERE id = $1::uuid")
+        .bind(reading.as_str())
+        .execute(&database.admin)
+        .await
+        .unwrap();
+    let sent = decision(internal, &reading).await;
+    assert_eq!(sent["decision"], "send");
+    let recorded = json!({"request": sent["request"], "body": "{\"text\":\"hello\"}"});
+    let recorded = internal.call(&RECORD_CALL, &[], Some(&recorded)).await;
+    let entry = recorded.unwrap().json::<Value>().unwrap()["entry_id"].to_string();
+    let answered = json!({"project_id": PROJECT,
+        "connector_call": {"answered": {"status": 200, "body": "[]"}}});
+    for expected in [201, 409] {
+        let outcome = Some(answered.clone());
+        assert_eq!(
+            status(internal, &RECORD_OUTCOME, &[&entry], outcome).await,
+            expected
+        );
+    }
+    assert_eq!(
+        decision(internal, &reading).await,
+        json!({"decision": "replay", "answer": {"status": 200, "body": "[]"}})
+    );
 }

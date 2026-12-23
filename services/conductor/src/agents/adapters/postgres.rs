@@ -5,8 +5,8 @@ use serde_json::json;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
-use crate::database::{StoreError, in_project, unknown};
-use crate::ids::{AgentSessionId, ProjectId};
+use crate::database::{StoreError, Work, in_project, unknown};
+use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
 use super::super::domain::{Event, Kept, ModelStep, SessionState, message_origin};
 use super::super::ports::{Held, Live, Posted, SessionStore, SessionView, ToolTrace};
@@ -22,7 +22,7 @@ pub const PIECES_CHANNEL: &str = "xor_session_pieces";
 /// A session's columns as its routes read them.
 macro_rules! session_columns {
     () => {
-        "id::text AS id, agent, state, last_seq,
+        "id::text AS id, person_id::text AS person_id, agent, state, last_seq,
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at"
     };
 }
@@ -49,8 +49,12 @@ impl PgAgents {
 fn session(row: &PgRow) -> Result<SessionView, StoreError> {
     let id: String = row.try_get("id")?;
     let state: String = row.try_get("state")?;
+    let person: Option<String> = row.try_get("person_id")?;
     Ok(SessionView {
         id: AgentSessionId::parse(&id).map_err(|error| unknown(&error.0))?,
+        person: person
+            .map(|person| PersonId::parse(&person).map_err(|error| unknown(&error.0)))
+            .transpose()?,
         agent: row.try_get("agent")?,
         state: SessionState::parse(&state).ok_or_else(|| unknown(&state))?,
         last_seq: row.try_get("last_seq")?,
@@ -67,6 +71,25 @@ pub(super) fn kept(row: &PgRow) -> Result<Kept, StoreError> {
         at: row.try_get("at")?,
         event: serde_json::from_str(&body).map_err(|error| unknown(&error.to_string()))?,
     })
+}
+
+/// The session's events after `after`, at most `limit`, in order, as part of `work`.
+pub(super) async fn events_in(
+    work: &mut Work,
+    id: &AgentSessionId,
+    (after, limit): (i64, u32),
+) -> Result<Vec<Kept>, StoreError> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        event_columns!(),
+        " FROM session_event WHERE session_id = $1::uuid AND seq > $2 ORDER BY seq LIMIT $3"
+    ))
+    .bind(id.as_str())
+    .bind(after)
+    .bind(i64::from(limit))
+    .fetch_all(work.connection())
+    .await?;
+    rows.iter().map(kept).collect()
 }
 
 /// Keeps `event` as the session's next event, on `connection`, whose transaction holds the
@@ -122,18 +145,20 @@ async fn message_seq(
     .await?)
 }
 
-/// Each tool call of a session with its wait and result, if any, by its tool call id; only the
-/// tool's name, the result's state and the error's code are read, never an input or output.
+/// Each tool call of a session with whether a call of its run waited and its result, if any, by
+/// its tool call id; only the tool's name, the result's state and the error's code are read, never
+/// an input or output.
 const TOOL_STEPS: &str = "
     SELECT c.body->>'tool_call_id' AS step, c.body->>'tool' AS tool,
            CASE WHEN r.seq IS NOT NULL THEN r.body->>'state'
-                WHEN w.seq IS NOT NULL THEN 'waiting' ELSE 'called' END AS state,
+                WHEN EXISTS (SELECT 1 FROM session_event AS w
+                             WHERE w.session_id = c.session_id AND w.kind = 'tool_waiting'
+                               AND w.body->>'tool_call_id' = c.body->>'tool_call_id')
+                THEN 'waiting' ELSE 'called' END AS state,
            to_char(c.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS start,
            (extract(epoch FROM r.at - c.at) * 1000)::bigint AS took,
            r.body->'error'->>'code' AS code
     FROM session_event AS c
-    LEFT JOIN session_event AS w ON w.session_id = c.session_id AND w.kind = 'tool_waiting'
-         AND w.body->>'tool_call_id' = c.body->>'tool_call_id'
     LEFT JOIN session_event AS r ON r.session_id = c.session_id AND r.kind = 'tool_result'
          AND r.body->>'tool_call_id' = c.body->>'tool_call_id'
     WHERE c.session_id = $1::uuid AND c.kind = 'tool_call'
@@ -180,16 +205,26 @@ async fn begin_turn(
 }
 
 impl SessionStore for PgAgents {
-    async fn open(&self, project: &ProjectId, agent: &str) -> Result<AgentSessionId, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+    async fn begin(&self, project: &ProjectId) -> Result<Work, StoreError> {
+        Work::begin(&self.pool, project).await
+    }
+
+    async fn open(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        agent: &str,
+        person: &PersonId,
+    ) -> Result<AgentSessionId, StoreError> {
         let id: String = sqlx::query_scalar(
-            "INSERT INTO session (project_id, agent) VALUES ($1::uuid, $2) RETURNING id::text",
+            "INSERT INTO session (project_id, agent, person_id) VALUES ($1::uuid, $2, $3::uuid)
+             RETURNING id::text",
         )
         .bind(project.as_str())
         .bind(agent)
-        .fetch_one(&mut *transaction)
+        .bind(person.as_str())
+        .fetch_one(work.connection())
         .await?;
-        transaction.commit().await?;
         AgentSessionId::parse(&id).map_err(|error| unknown(&error.0))
     }
 
@@ -198,65 +233,61 @@ impl SessionStore for PgAgents {
         project: &ProjectId,
         id: &AgentSessionId,
     ) -> Result<Option<SessionView>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+        let mut work = Work::begin(&self.pool, project).await?;
+        let view = self.read_in(&mut work, id).await?;
+        work.commit().await?;
+        Ok(view)
+    }
+
+    async fn read_in(
+        &self,
+        work: &mut Work,
+        id: &AgentSessionId,
+    ) -> Result<Option<SessionView>, StoreError> {
         let row = sqlx::query(concat!(
             "SELECT ",
             session_columns!(),
             " FROM session WHERE id = $1::uuid"
         ))
         .bind(id.as_str())
-        .fetch_optional(&mut *transaction)
+        .fetch_optional(work.connection())
         .await?;
-        transaction.commit().await?;
         row.as_ref().map(session).transpose()
     }
 
     async fn post(
         &self,
+        work: &mut Work,
         project: &ProjectId,
         id: &AgentSessionId,
         (message, text): (&str, &str),
     ) -> Result<Posted, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
         let state: Option<String> =
             sqlx::query_scalar("SELECT state FROM session WHERE id = $1::uuid FOR UPDATE")
                 .bind(id.as_str())
-                .fetch_optional(&mut *transaction)
+                .fetch_optional(work.connection())
                 .await?;
         let Some(state) = state else {
             return Ok(Posted::NoSession);
         };
         let origin = message_origin(message);
-        if let Some(seq) = message_seq(&mut transaction, id, &origin).await? {
+        if let Some(seq) = message_seq(work.connection(), id, &origin).await? {
             return Ok(Posted::Kept(seq));
         }
         if state != SessionState::Idle.as_str() {
             return Ok(Posted::Busy);
         }
-        let seq = begin_turn(&mut transaction, (project, id), (message, text)).await?;
-        transaction.commit().await?;
+        let seq = begin_turn(work.connection(), (project, id), (message, text)).await?;
         Ok(Posted::Kept(seq))
     }
 
     async fn events(
         &self,
-        project: &ProjectId,
+        work: &mut Work,
         id: &AgentSessionId,
-        (after, limit): (i64, u32),
+        page: (i64, u32),
     ) -> Result<Vec<Kept>, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let rows = sqlx::query(concat!(
-            "SELECT ",
-            event_columns!(),
-            " FROM session_event WHERE session_id = $1::uuid AND seq > $2 ORDER BY seq LIMIT $3"
-        ))
-        .bind(id.as_str())
-        .bind(after)
-        .bind(i64::from(limit))
-        .fetch_all(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        rows.iter().map(kept).collect()
+        events_in(work, id, page).await
     }
 
     async fn recent(
@@ -282,7 +313,10 @@ impl SessionStore for PgAgents {
         project: &ProjectId,
         id: &AgentSessionId,
     ) -> Result<Vec<Kept>, StoreError> {
-        self.events(project, id, (0, u32::MAX)).await
+        let mut work = Work::begin(&self.pool, project).await?;
+        let events = events_in(&mut work, id, (0, u32::MAX)).await?;
+        work.commit().await?;
+        Ok(events)
     }
 
     async fn tool_steps(
