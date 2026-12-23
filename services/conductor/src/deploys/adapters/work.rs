@@ -45,8 +45,8 @@ pub fn router() -> OpenApiRouter<Platform> {
     security(("sandbox" = [])),
     responses(
         (status = 200, description = "Their ids; none when nothing waits.", body = ProjectsWithWork),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `egress`'s, or a project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `egress`'s, or a project's own key, which is any key of a project key's form.", body = protocol::Error),
     ),
 )]
 async fn projects_handler(State(platform): State<Platform>) -> Response {

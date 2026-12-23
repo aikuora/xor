@@ -49,10 +49,10 @@ impl<'a> Expected<'a> {
 /// Why a request is refused before conductor does anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// No key, or one that is no caller's.
+    /// No key, or one that is no caller's and not of a project key's form.
     Unknown,
-    /// Another caller's key: `sandbox`'s, `egress`'s, or a project's own key on a route that is not
-    /// that project's.
+    /// Another caller's key: `sandbox`'s, `egress`'s, or a project's own key, which is any key of a
+    /// project key's form, on a route that is not that project's.
     Other,
 }
 
@@ -108,8 +108,9 @@ impl Callers {
                 Ok(())
             }
             (Some(_), _) => Err(Refusal::Other),
-            // Any project's key has this form, and none other does; the one of the route's own
-            // project was checked above, so this is another project's.
+            // Any project's key has this form, and none other does. On a project's route its own
+            // project's was checked above; off one there is no project to check it against. Either
+            // way it may be a project's own key, so it is refused as another caller's.
             (None, _) if tag.is_some() => Err(Refusal::Other),
             (None, _) => Err(Refusal::Unknown),
         }

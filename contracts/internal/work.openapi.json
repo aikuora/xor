@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.6.1"
+    "version": "0.6.2"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/builds/next": {
@@ -596,7 +596,7 @@
             }
           },
           "401": {
-            "description": "No key, or one that is no caller's.",
+            "description": "No key, or one that is no caller's and not of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {
@@ -606,7 +606,7 @@
             }
           },
           "403": {
-            "description": "Another caller's key: `egress`'s, or a project's own key.",
+            "description": "Another caller's key: `egress`'s, or a project's own key, which is any key of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {

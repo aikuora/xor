@@ -561,10 +561,10 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   id as text, sent as `Authorization: Bearer` in unpadded base64url; it computes that HMAC for the
   project in the path and compares in constant time through `hmac`'s own check, so it keeps no
   state for the projects, and every replica of `sandbox` derives the same keys. A route answers
-  `401` without a key or with one that is no caller's, and `403` with another caller's: `sandbox`'s
-  or `egress`'s anywhere but on its own routes, and a project's own key, or any key of that form, on
-  another project's routes. Interface: `Callers`, `admit`, which `conductor serve` layers on every
-  internal route.
+  `401` without a key or with one that is no caller's and not of a project key's form, and `403`
+  with another caller's: `sandbox`'s or `egress`'s anywhere but on its own routes, and a project's
+  own key, or any key of that form, anywhere but on that project's routes. Interface: `Callers`,
+  `admit`, which `conductor serve` layers on every internal route.
 
 `console`'s files are served outside any module (`console.rs`): read whole at start from
 `XOR_CONDUCTOR_CONSOLE_DIR`, each project's pages at `/console/<project>/` answered with its

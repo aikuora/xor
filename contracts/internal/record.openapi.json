@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.7.1"
+    "version": "0.7.2"
   },
   "paths": {
     "/internal/v1/model-calls": {
@@ -46,7 +46,7 @@
             }
           },
           "401": {
-            "description": "No key, or one that is no caller's.",
+            "description": "No key, or one that is no caller's and not of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {
@@ -56,7 +56,7 @@
             }
           },
           "403": {
-            "description": "Another caller's key, `sandbox`'s or a project's own; or a request that is not one conductor signed for this model call, naming its project, session, session step, provider and model, within its time. Nothing is recorded.",
+            "description": "Another caller's key, `sandbox`'s or a project's own, which is any key of a project key's form; or a request that is not one conductor signed for this model call, naming its project, session, session step, provider and model, within its time. Nothing is recorded.",
             "content": {
               "application/json": {
                 "schema": {
@@ -109,7 +109,7 @@
             }
           },
           "401": {
-            "description": "No key, or one that is no caller's.",
+            "description": "No key, or one that is no caller's and not of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {
@@ -119,7 +119,7 @@
             }
           },
           "403": {
-            "description": "Another caller's key, `sandbox`'s or a project's own; or a request that is not one conductor signed for a connector call, within its time. Nothing is recorded.",
+            "description": "Another caller's key, `sandbox`'s or a project's own, which is any key of a project key's form; or a request that is not one conductor signed for a connector call, within its time. Nothing is recorded.",
             "content": {
               "application/json": {
                 "schema": {
@@ -195,7 +195,7 @@
             }
           },
           "401": {
-            "description": "No key, or one that is no caller's.",
+            "description": "No key, or one that is no caller's and not of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {
@@ -205,7 +205,7 @@
             }
           },
           "403": {
-            "description": "Another caller's key: `sandbox`'s, or a project's own key.",
+            "description": "Another caller's key: `sandbox`'s, or a project's own key, which is any key of a project key's form.",
             "content": {
               "application/json": {
                 "schema": {
