@@ -84,7 +84,10 @@ invitation `xor projects create` prints is a token: a governance client the inst
 (`XOR_CONDUCTOR_GOVERNANCE_CLIENTS`) passes it to the governance API's `authorize`, and the project
 admin signs in at Dex as `admin@xor.example`, which redeems it; after that, the client signs them
 in again without it. The engine is headless: it serves no page, and a project admin governs only
-through the governance API.
+through the governance API. The local run registers a governance client only when it is started
+with one, as in
+`XOR_CONDUCTOR_GOVERNANCE_CLIENTS='[{"id":"cli","redirect_uris":["http://127.0.0.1/callback"]}]' moon run local:up`,
+whose loopback address matches any port.
 
 A deploy's build keeps the component it compiled with its version, in `conductor`'s PostgreSQL,
 and each run loads the component of the version that was newest when its tool call was asked for,

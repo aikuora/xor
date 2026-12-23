@@ -154,7 +154,7 @@ tasks:
       - 'contracts/external/sealed.schema.json'
       - 'pnpm-lock.yaml'
 
-  # console's build, which conductor serves under `/console/`, and `local:up` with it.
+  # console's build, which nothing serves: `check` builds it so a change that breaks console fails.
   console-build:
     command: 'pnpm --filter console --silent exec vp build'
     deps: ['~:console-generate']

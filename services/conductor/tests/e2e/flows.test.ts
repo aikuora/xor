@@ -7,17 +7,19 @@
 // naming its person and one naming no one; the first admin enters both keys sealed in the test and
 // adds the test app; its end user asks the agent for a write, which waits with its tree and leaves
 // once approved, recorded first, and nothing leaves when the record store refuses or the end user
-// rejects. Throughout, the operator follows the feed, its stream cut and resumed (`feed.ts`). An
-// invitation project is then governed through Dex's login form. Then come the walls (`walls.ts`), a
-// client reconnecting, `conductor` and `egress` lost mid-answer (`agents.ts`), the metering
-// (`usage.ts`) and both keys revoked. Two searches close it: for every secret, governance tokens,
-// codes, verifiers and the engine's client assertions among them, in every log, row, answer, prompt
-// and event (`search.ts`); and for any note text, issuer, subject or email in the feed's events and
-// the operation API's answers. Each step is a test of its own, named for the user it acts as, going
-// on from where the one before left the stack. With XOR_E2E_MEASURE=1 it also measures the time
-// added per tool call and the queue's wait (`latency.ts`), and an event's arrival on an open
-// stream, an exchange, 50 writes at once, a component compiled again and the stack's start
-// (`measure.ts`), written to target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
+// rejects. The end user's call to a tool a later deploy adds is refused with 404, recorded with
+// their person, until both admins approve it. Throughout, the operator follows the feed, its stream
+// cut and resumed (`feed.ts`). An invitation project is then governed through Dex's login form.
+// Then come the walls (`walls.ts`), a client reconnecting, `conductor` and `egress` lost mid-answer
+// (`agents.ts`), the metering (`usage.ts`) and both keys revoked. Two searches close it: for every
+// secret, governance tokens, codes, verifiers and the engine's client assertions among them, in
+// every log, row, answer, prompt and event (`search.ts`); and for any note text, message, model
+// answer, prompt, issuer, subject or email in the feed's events and the operation API's answers.
+// Each step is a test of its own, named for the user it acts as, going on from where the one before
+// left the stack. With XOR_E2E_MEASURE=1 it also measures the time added per tool call and the
+// queue's wait (`latency.ts`), and an event's arrival on an open stream, an exchange, 50 writes at
+// once, a component compiled again and the stack's start (`measure.ts`), written to
+// target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,7 +31,7 @@ import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import type { Fixture } from "./bundle.ts";
-import { Platform, notesIn, notesWith } from "./calls.ts";
+import { Platform, notesIn, notesWith, text } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
 import type { Operator } from "./feed.ts";
 import { notes } from "./fixtures/notes.ts";
@@ -90,6 +92,8 @@ const MODEL_CALL_TIME = "45s";
 const PROVIDER = { name: "anthropic", kind: "anthropic" } as const;
 /** The connector's host in the version whose deploy named no one. */
 const MOVED_HOST = "notes.e2e.example";
+/** The tool a later version adds, which no Grant covers until its changes are approved. */
+const COUNTED = "count_notes";
 /** What the notes fixture's tools say when the notes API refuses, and what its copy whose words
  * changed says instead. */
 const SAID = "the notes API answered";
@@ -111,6 +115,7 @@ const FOLLOWED = [
   "changes.approved",
   "credential.entered",
   "app.added",
+  "tool_call.refused",
   "approval.pending",
   "approval.approved",
   "external_call.recorded",
@@ -189,12 +194,36 @@ function atHost(fixture: Fixture, host: string): Fixture {
   return { ...fixture, manifest: { ...fixture.manifest, connectors } };
 }
 
-/** The notes fixture of the version whose deploy named no one, with its tools' words changed and
- * its declarations the same. */
+/** `fixture` with `count_notes` added, a read of the notes as `list_notes` makes it. */
+function counting(fixture: Fixture): Fixture {
+  const listing = fixture.manifest.tools.find((tool) => tool.name === "list_notes");
+  const tool = { ...need(listing, "list_notes"), name: COUNTED, description: "Counts the notes" };
+  const code = `  ${COUNTED}(input, call) {
+      const answer = call("notes.list", {});
+      if (answer.status !== 200) throw \`${SAID} \${answer.status}\`;
+      return { count: JSON.parse(answer.body).length };
+    },
+  }`;
+  return {
+    manifest: { ...fixture.manifest, tools: [...fixture.manifest.tools, tool] },
+    tools: fixture.tools.replace(/\}$/, code),
+  };
+}
+
+/** The notes fixture of the last version approved, with its tools' words changed and its
+ * declarations the same. */
 function reworded(): Fixture {
-  const moved = atHost(notes, MOVED_HOST);
-  expect(moved.tools).toContain(SAID);
-  return { ...moved, tools: moved.tools.replaceAll(SAID, SAID_NEWER) };
+  const approved = counting(atHost(notes, MOVED_HOST));
+  expect(approved.tools).toContain(SAID);
+  return { ...approved, tools: approved.tools.replaceAll(SAID, SAID_NEWER) };
+}
+
+/** The opaque id of the end user, the one person of `project` who signs in at Dex. */
+async function endUser(run: Run, project: string): Promise<string> {
+  return run.stack.sql(
+    "postgres",
+    `SELECT id FROM person WHERE project_id = ${literal(project)} AND issuer = ${literal(run.dex.issuer)}`,
+  );
 }
 
 /** The approval of the changes now waiting in `project`, as `governor` reads them. */
@@ -395,7 +424,19 @@ async function operationAnswers(run: Run, project: string): Promise<string[]> {
   return run.operator.kept;
 }
 
-/** Every note text the flow asked to write, kept or not, and every issuer, subject and email of
+/** Every text the stack's session events of `kind` hold: what an end user sent the agent, or what
+ * the model answered. */
+async function sessionTexts(run: Run, kind: "message" | "answer"): Promise<string[]> {
+  const kept = await run.stack.sql(
+    "postgres",
+    `SELECT json_agg(DISTINCT body->>'text') FROM session_event
+     WHERE kind = ${literal(kind)} AND body ? 'text'`,
+  );
+  return kept === "" ? [] : (JSON.parse(kept) as string[]);
+}
+
+/** Every note text the flow asked to write, kept or not, every message the end user sent the
+ * agent, every text the model answered, the agent's prompt, and every issuer, subject and email of
  * its people, each in every form an echo could carry it. */
 async function personalOf(run: Run): Promise<Sought[]> {
   const asked = await run.stack.sql(
@@ -406,7 +447,12 @@ async function personalOf(run: Run): Promise<Sought[]> {
     ...asked.split("\n"),
     ...(await notesIn(run.notes, run.notesKey)).map((note) => note.text),
   ];
-  expect(texts.length).toBeGreaterThan(0);
+  const messages = await sessionTexts(run, "message");
+  const answered = await sessionTexts(run, "answer");
+  const prompts = (notes.manifest.agents ?? []).map((agent) => agent.instructions);
+  for (const sought of [texts, messages, answered, prompts]) {
+    expect(sought.length).toBeGreaterThan(0);
+  }
   const people = await run.stack.sql("postgres", "SELECT DISTINCT subject FROM person");
   const each = (kind: string, values: string[]): Sought[] =>
     [...new Set(values.filter((one) => one !== ""))].map((one, index) => ({
@@ -415,6 +461,9 @@ async function personalOf(run: Run): Promise<Sought[]> {
     }));
   return [
     ...each("note text", texts),
+    ...each("message", messages),
+    ...each("model answer", answered),
+    ...each("prompt", prompts),
     ...each("issuer", [run.dex.issuer, run.team.issuer]),
     ...each("subject", [...people.split("\n"), ...run.subjects]),
     ...each("email", [run.admin.email, run.visitor.email]),
@@ -744,6 +793,34 @@ describe("flows", () => {
   );
 
   step(
+    "the end user's call to a tool a deploy adds is refused with 404 and recorded with their person, until its changes are approved",
+    async (on) => {
+      const { first, second } = admins(on);
+      const id = project(on);
+      const { api } = talking(on).agents;
+      const credential = need(on.unnamed, "deploy credential naming no one");
+      const at = { platform: on.platform, project: id, credential };
+      const version = await deployed(at, counting(atHost(notes, MOVED_HOST)));
+      expect(version).toMatchObject({ version: 3, state: "active", review: { needed: 2 } });
+      expect(version.changes).toEqual([{ kind: "tool", name: COUNTED, uses: ["notes.list"] }]);
+      expect((await api.call(COUNTED, {})).status).toBe(404);
+      const refused = await on.stack.sql(
+        "postgres",
+        `SELECT count(*) || ' ' || max(person_id::text) FROM record_entry
+         WHERE project_id = ${literal(id)} AND kind = 'tool_call.refused'`,
+      );
+      expect(refused).toBe(`1 ${await endUser(on, id)}`);
+      const request = await approval(id, first);
+      expect(await first.act(request)).toMatchObject({ status: 200, data: { needed: 1 } });
+      expect(await second.act(request)).toMatchObject({ status: 200, data: { needed: 0 } });
+      expect(await waitingIn(id, first)).toMatchObject({ changes: [] });
+      const asked = await api.call(COUNTED, {});
+      expect(asked.status).toBe(202);
+      expect(await api.finished(text(asked.body, "id"))).toMatchObject({ state: "succeeded" });
+    },
+  );
+
+  step(
     "the operator follows the feed in seq order, and its stream cut and resumed gives the rest once",
     async (on) => {
       const id = project(on);
@@ -937,6 +1014,7 @@ describe("flows", () => {
       const { first, firstId, secondId } = admins(on);
       const { agents: run } = talking(on);
       const id = project(on);
+      const person = await endUser(on, id);
       const revocation = await revokedBy(first, { kind: "revoke_credential", connector: "notes" });
       const note = `after the revocation ${process.pid}`;
       const done = await run.api.called(note);
@@ -949,7 +1027,8 @@ describe("flows", () => {
            AND revocation_id = ${literal(revocation)}`,
       );
       expect(refused).toBe("1");
-      // The acts of a person no run or session holds, each with the project admin who acted.
+      // The acts of a person no run or session holds, each with its person: the project admin who
+      // acted, or the end user whose call was refused.
       const acted = await on.stack.sql(
         "postgres",
         `SELECT string_agg(kind || ' ' || person_id, ', ' ORDER BY id) FROM record_entry
@@ -969,6 +1048,9 @@ describe("flows", () => {
         by("credential.entered", firstId),
         by("credential.entered", firstId),
         by("app.added", firstId),
+        by("tool_call.refused", person),
+        by("changes.reviewed", firstId),
+        by("changes.approved", secondId),
         by("credential.revoked", firstId),
         by("credential.revoked", firstId),
       ]);

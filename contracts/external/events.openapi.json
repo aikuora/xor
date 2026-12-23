@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "paths": {
     "/v1/events": {
@@ -654,7 +654,7 @@
               "string",
               "null"
             ],
-            "description": "The model step of the session's turn, as `t<turn>/a<attempt>/<step>`."
+            "description": "The model call's step of the session's turn, as `t<turn>/a<answer>/<attempt>`."
           },
           "step": {
             "type": [
