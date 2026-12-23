@@ -17,8 +17,8 @@ use crate::identity::tests::exchange::{APP, END_USER, basic, trading};
 use crate::identity::tests::{Call, ISSUER, project};
 
 use super::super::adapters::postgres::PIECES_CHANNEL;
-use super::super::adapters::stream::STREAMS_PER_SESSION;
 use super::{Agents, Reply, agents_platform, says};
+use crate::streams::STREAMS_MAX;
 
 const STREAM: &str = "/v1/projects/{project_id}/sessions/{session_id}/stream";
 
@@ -262,7 +262,7 @@ async fn a_ninth_stream_of_a_session_is_refused_until_one_closes_in_postgres() {
     let token = agents.token().await;
     let ids = (agents.project(), session.as_str(), token.as_str());
     let mut open_streams = Vec::new();
-    for _ in 0..STREAMS_PER_SESSION {
+    for _ in 0..STREAMS_MAX {
         open_streams.push(Sse::open(&base, ids, None).await);
     }
     let call = Call::new("GET", STREAM, &[agents.project(), &session]).with_token(&token);

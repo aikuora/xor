@@ -20,6 +20,7 @@ mod platform;
 mod record;
 mod requests;
 mod runs;
+mod streams;
 mod tenancy;
 mod trees;
 mod vault;
