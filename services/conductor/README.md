@@ -50,7 +50,13 @@ long a console session lasts, such as `90s`, `30m` or `12h`, positive and at mos
 default. `XOR_CONDUCTOR_TOKEN_KEYS_FILE` is the file of the keys platform tokens are signed with
 (a Compose secret): one or two lines, each an Ed25519 private key in PKCS#8, in base64; the first
 signs, and each checks and is published, so a key rotates in three deploys: added second, moved
-first, then removed once a token lifetime has passed. `XOR_CONDUCTOR_TOKEN_LIFETIME` is how long a
+first, then removed once a token lifetime has passed. `XOR_CONDUCTOR_REQUEST_KEYS_FILE` is the
+file of the keys `conductor` signs each connector call's, model call's and code exchange's request
+with, in the same form: a compact JWS of type `request+jwt`, EdDSA, naming its key by its RFC 7638
+thumbprint, valid for 120 seconds. Its first key signs and each checks the requests the record
+routes take again; it rotates in three deploys too: the new public key is added to `egress` and
+`vault`, the new key then signs first here, and the old one leaves all three once 150 seconds,
+a request's lifetime and its leeway, have passed. `XOR_CONDUCTOR_TOKEN_LIFETIME` is how long a
 platform token lasts, positive and at most `1h`, `15m` by default. `XOR_CONDUCTOR_APPROVAL_LIFETIME`
 is how long the approval of a write's step waits for the person who asked, positive and at most
 `168h`, `24h` by default; a sweep every minute, and every read or answer of it, expires it once

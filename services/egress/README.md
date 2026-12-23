@@ -23,7 +23,8 @@ listener, with the certificate and key in the files `XOR_EGRESS_TLS_CERT_FILE` a
 file `XOR_EGRESS_VAULT_KEY_FILE`, each as its bearer credential: both `https` URLs (`http` only on
 the loopback, where the tests' fakes listen), each reached with one client of `link`'s, built at
 start, that trusts only the installation's authority in the file `XOR_EGRESS_CA_FILE`, never the
-system's roots. It reaches each
+system's roots. It checks each request `conductor` signed with the one or two public keys in the
+file `XOR_EGRESS_REQUEST_KEYS_FILE`, within the request's 120 seconds and 30 of leeway. It reaches each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
@@ -232,7 +233,10 @@ External calls, credentials and identity, whose attack lists are `security/exter
 attack a run's call defends (a fact other than the approved one or written another way, the
 approved fact beside another value elsewhere, a header the tool tries to set or `sandbox` sends,
 and the credential echoed back in the answer) has its own test in `src/api/tests/call_attacks.rs`,
-against a fake external system that keeps whatever reaches it, and in `src/calls/domain/leaving.rs`.
+against a fake `conductor` that records every call as the approved one and a fake external system
+that keeps whatever reaches it, and in `src/calls/domain/leaving.rs`. A request `conductor` did not
+sign for a connector call within its time sends nothing (`src/api/tests.rs` and
+`src/calls/application/tests.rs`).
 Each
 attack the OIDC requests defend (unknown key ids forcing key-set fetches, a key the provider
 removed kept in use past 5 minutes, a discovery document pointing at another origin or naming

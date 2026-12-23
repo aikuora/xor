@@ -22,8 +22,13 @@ PostgreSQL only over TLS, verifying its certificate for its name. It reaches Ope
 listens), through one client of `link`'s trusting only the installation's authority in the file
 `XOR_VAULT_CA_FILE`, with the token in the file `XOR_VAULT_OPENBAO_TOKEN_FILE`, and knows its
 callers by the service keys in the files `XOR_VAULT_CONDUCTOR_KEY_FILE` and
-`XOR_VAULT_EGRESS_KEY_FILE`, which must differ. It reads no credential from its configuration: each
-one it opens is sealed. It refuses to start when a setting is missing or invalid.
+`XOR_VAULT_EGRESS_KEY_FILE`, which must differ. It opens a credential only with a request
+`conductor` signed, checked with the one or two public keys in the file
+`XOR_VAULT_REQUEST_KEYS_FILE`, for the purpose asked, within its 120 seconds and 30 of leeway, and
+takes the project, and the connector, model provider or issuer, only from its claims. It spends
+each request once, in `spent_request`, in the transaction that opens the credential, and forgets
+first its project's requests no check could accept any more. It reads no credential from its
+configuration: each one it opens is sealed. It refuses to start when a setting is missing or invalid.
 
 ```mermaid
 flowchart LR
@@ -31,7 +36,7 @@ flowchart LR
   callers["callers: admit"]
   keys["keys: project_key, open"]
   credentials["credentials: store_sealed, delete_sealed, open_credential"]
-  postgres[("PostgreSQL: project_key, sealed_credential, spent_ticket")]
+  postgres[("PostgreSQL: project_key, sealed_credential, spent_ticket, spent_request")]
   openbao["OpenBao Transit: xor-master"]
   http -- "the service key" --> callers
   http --> keys
@@ -55,7 +60,7 @@ opening and never cached. Sealing is HPKE in base mode with DHKEM(X25519, HKDF-S
 HKDF-SHA256 and AES-128-GCM, and an empty AAD. Interface: `router`, `Keys`, `KeysError`,
 `Sealing`, `OpenBaoTransit`, `PgKeys`.
 
-**credentials** owns `sealed_credential` and `spent_ticket`. It stores one sealed credential per
+**credentials** owns `sealed_credential`, `spent_ticket` and `spent_request`. It stores one sealed credential per
 request, of at most 4 KiB, under its entry (a connector's name, an OIDC provider's issuer, or a
 declared model provider's name): it checks the format, requires a model key to name its
 provider's kind and refuses a kind on anything else, refuses a ticket already spent, then opens
@@ -66,8 +71,10 @@ deleted or replaced. An entry holds one credential, so a model key replaces what
 held, of any kind. To `egress`, it opens a connector's credential and an OIDC client's secret only
 when sealed, and a model key only when sealed for the kind asked, so
 a key of another kind under the same name answers as none. A connector's purpose never opens a
-model key, nor `model` a connector's credential, even under one name. A `Credential` never prints
-its secret in a debug form. Interface: `router` and `PgSealed`.
+model key, nor `model` a connector's credential, even under one name. It opens each signed
+request once: `spent_request` keeps its project, its `jti` and when it expires, unique by project
+and `jti`, so a request used again, or one that found nothing, opens nothing. A `Credential` never
+prints its secret in a debug form. Interface: `router` and `PgSealed`.
 
 ## Contracts
 
@@ -98,8 +105,10 @@ the architecture checks its roles and settings.
 ## Sensitive zones
 
 Credentials, whose attack list is `security/credentials.md` in the system's direction repository.
-Each attack vault defends has its own test in `src/api/tests/attacks.rs`, `src/api/tests.rs` or,
-for model keys, `src/api/tests/model_keys.rs`.
+Each attack vault defends has its own test in `src/api/tests/attacks.rs`, `src/api/tests.rs`,
+for model keys, `src/api/tests/model_keys.rs`, or, for signed requests, `src/api/tests/requests.rs`:
+a request `conductor` did not sign within its time, used again, or for another project or
+connector than its claims name opens nothing.
 
 ## Use cases
 

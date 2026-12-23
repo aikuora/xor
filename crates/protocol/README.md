@@ -19,7 +19,10 @@ flowchart LR
 examples included, and reads only that schema's fields, refusing any other; checking what the
 values mean is the receiving unit's job. The checks it shares are `is_uuid`, since every id in the
 internal contracts is a UUID, `is_sha256`, 64 lowercase hexadecimal digits, as the work contract
-names a component, and `canonical`, a call's facts in canonical form: its body read as a JSON
+names a component, the signing and checking of a request behind the feature `signing`
+(`RequestKeys`, which `conductor` signs with, and `RequestCheckers`, which `egress` and `vault`
+check with, each read from a file of one or two keys; `testing` adds a key of the tests' own), and
+`canonical`, a call's facts in canonical form: its body read as a JSON
 object of the fields its endpoint declares, written again with its keys sorted, no whitespace,
 `serde_json`'s string escaping and each number in its shortest form, refusing (`FactsError`) a
 field no fact declares, a key given twice, a number written otherwise, such as `1.8e2` for `180`,

@@ -119,8 +119,10 @@ component's `run` export is called
 with the run's tool and input: the component imports only `xor:tool/connector`, so it reaches no
 clock, randomness, file, network, environment or other run. The connector import refuses any fact in the path or the
 query, which nothing sends yet, numbers each call after the ones it let out or got back, and asks
-`conductor`'s call route for it: only on `send`, with a request issued for that run, sequence and
-endpoint (`<connector>.<endpoint>`), naming its step, does it send the call's body to `egress`; on
+`conductor`'s call route for it: only on `send`, with a request `conductor` signed for that run,
+sequence and endpoint (`<connector>.<endpoint>`), naming its step, does it send the request as it
+came and the call's body to `egress`; it reads the request's claims only to take it for that call,
+and holds no key to check its signature, which `egress` and the record check; on
 `replay` it returns the answer the step saved in an earlier attempt, and nothing leaves; a refused
 call fails with its reason and takes no number. A call answered `wait`, or refused `diverged` or
 `uncertain`, traps, so the tool's code goes no further, and the attempt ends there: `waiting`, its
