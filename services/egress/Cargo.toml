@@ -11,7 +11,10 @@ anyhow.workspace = true
 axum.workspace = true
 config.workspace = true
 futures-util.workspace = true
-link = { workspace = true, features = ["tls"] }
+# Every client of a connector's external system, an OIDC provider or a model provider, over the
+# system's roots; `conductor` and `vault` trusting only the installation's authority; and egress's
+# own TLS listener.
+link = { workspace = true, features = ["tls", "serve"] }
 rig-core.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

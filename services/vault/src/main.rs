@@ -14,6 +14,7 @@ mod keys;
 mod vault;
 
 use axum::Router;
+use link::{Identity, TlsListener};
 use tokio::net::TcpListener;
 
 use crate::config::{ServeConfig, migration_database_url};
@@ -31,6 +32,8 @@ enum VaultError {
     Start(#[from] StartError),
     #[error("cannot listen: {0}")]
     Io(#[from] std::io::Error),
+    #[error("cannot serve TLS: {0}")]
+    Tls(#[from] link::ServeError),
 }
 
 /// Runs the migrations built into the binary, connected as the role that owns vault's tables.
@@ -46,8 +49,9 @@ fn credential_api(vault: Vault) -> Router {
     routes.with_state(vault)
 }
 
-/// Serves the credential API; the container's init process stops it.
+/// Serves the credential API over TLS; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), VaultError> {
+    let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
     let pool = database::connect(&config.database_url).await?;
     let start = Start {
         openbao_url: &config.openbao_url,
@@ -56,7 +60,7 @@ async fn serve(config: ServeConfig) -> Result<(), VaultError> {
         egress_key: &config.egress_key,
     };
     let vault = Vault::start(&pool, &start).await?;
-    let listener = TcpListener::bind(config.address).await?;
+    let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);
     axum::serve(listener, credential_api(vault)).await?;
     Ok(())
 }

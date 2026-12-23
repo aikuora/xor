@@ -17,12 +17,12 @@ pub struct VaultCredentials {
 }
 
 impl VaultCredentials {
-    /// `vault` at `base`, asked with egress's service `key`.
-    pub fn new(base: &str, key: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
+    /// `vault` through `client`, asked with egress's service `key`.
+    pub fn new(client: Link, key: &str) -> Self {
+        Self {
+            client,
             key: Arc::from(key),
-        })
+        }
     }
 }
 

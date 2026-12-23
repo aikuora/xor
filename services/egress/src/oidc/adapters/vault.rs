@@ -1,6 +1,6 @@
 //! `vault`'s credential API, asked for a project's OIDC client secret with egress's service key.
 
-use link::{ClientError, Link, Outgoing};
+use link::{Link, Outgoing};
 
 use super::super::domain::ClientSecret;
 use super::super::ports::{PortError, SecretStore};
@@ -17,15 +17,10 @@ pub struct VaultSecrets {
 }
 
 impl VaultSecrets {
-    /// `vault` at `base`, asked with egress's service `key`.
-    ///
-    /// # Errors
-    ///
-    /// When `base` is not an http or https URL.
-    pub fn new(base: &str, key: &str) -> Result<Self, ClientError> {
-        let client = Link::new(base)?;
+    /// `vault` through `client`, asked with egress's service `key`.
+    pub fn new(client: Link, key: &str) -> Self {
         let key = key.to_owned();
-        Ok(Self { client, key })
+        Self { client, key }
     }
 }
 

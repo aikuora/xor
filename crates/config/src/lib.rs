@@ -2,6 +2,7 @@
 //! with an error before listening when any is missing or invalid.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 
 use serde::de::DeserializeOwned;
 
@@ -62,6 +63,54 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
             return Err(invalid(name, "the path of a file holding a secret"));
         }
         Ok(secret.to_owned())
+    }
+
+    /// The path in `name` of a file that exists, such as a certificate, which the unit reads
+    /// once at start.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, or names no file.
+    pub fn file(&self, name: &str) -> Result<PathBuf, SettingError> {
+        let path = PathBuf::from(self.required(name)?);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(invalid(name, "the path of a file that exists"))
+        }
+    }
+
+    /// Where a server's certificate chain and its private key are, in `certificate` and `key`.
+    ///
+    /// # Errors
+    ///
+    /// When either is not set, or names no file.
+    pub fn server_files(&self, certificate: &str, key: &str) -> Result<ServerFiles, SettingError> {
+        Ok(ServerFiles {
+            certificate: self.file(certificate)?,
+            key: self.file(key)?,
+        })
+    }
+
+    /// The base URL in `name` of another of the platform's units: https, which its client
+    /// reaches over TLS trusting only the installation's authority, or http only on the loopback,
+    /// where tests serve in-process fakes.
+    ///
+    /// # Errors
+    ///
+    /// When it is not set, has no host, or is not https and not on the loopback.
+    pub fn internal_url(&self, name: &str) -> Result<String, SettingError> {
+        let text = self.required(name)?;
+        let refused = || invalid(name, INTERNAL_URL);
+        let url = link::Url::parse(&text).map_err(|_| refused())?;
+        let reached = match url.scheme() {
+            "https" => true,
+            "http" => link::on_loopback(&url),
+            _ => false,
+        };
+        (reached && url.has_host())
+            .then_some(text)
+            .ok_or_else(refused)
     }
 
     /// The PostgreSQL connection URL in `name`.
@@ -127,6 +176,17 @@ impl<F: Fn(&str) -> Option<String>> Settings<F> {
         count.checked_mul(*per).map(Some).ok_or_else(refused)
     }
 }
+
+/// Where a server's certificate chain and its private key are, both in PEM, which it serves TLS
+/// with; it reads them once at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFiles {
+    pub certificate: PathBuf,
+    pub key: PathBuf,
+}
+
+/// What another unit's base URL must be.
+const INTERNAL_URL: &str = "an https URL, or an http one on the loopback";
 
 /// The seconds in each unit a duration may be written in.
 const SECONDS_PER: [(char, u32); 3] = [('s', 1), ('m', 60), ('h', 3600)];
@@ -222,6 +282,55 @@ mod tests {
         for name in ["OTHER", "BARE", "UNSET"] {
             assert!(read.postgres_url(name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn another_units_address_is_https_or_http_only_on_the_loopback() {
+        for taken in [
+            "https://vault:8080",
+            "https://conductor:8081/internal",
+            "http://127.0.0.1:41234",
+            "http://localhost:41234",
+            "http://[::1]:41234",
+        ] {
+            let read = settings(&[("URL", taken)]).internal_url("URL");
+            assert_eq!(read.as_deref(), Ok(taken), "{taken}");
+        }
+        for refused in [
+            "http://vault:8080",
+            "http://10.0.0.7:8080",
+            "ftp://vault",
+            "vault:8080",
+            "https://",
+        ] {
+            assert_eq!(
+                settings(&[("URL", refused)]).internal_url("URL"),
+                Err(invalid("URL", INTERNAL_URL)),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_setting_names_a_file_that_exists() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let pairs = [
+            ("FILE", file),
+            ("FOLDER", env!("CARGO_MANIFEST_DIR")),
+            ("NONE", "/no/such/file"),
+        ];
+        let read = settings(&pairs);
+        assert_eq!(read.file("FILE").unwrap(), PathBuf::from(file));
+        for name in ["FOLDER", "NONE"] {
+            assert_eq!(
+                read.file(name),
+                Err(invalid(name, "the path of a file that exists"))
+            );
+        }
+        assert_eq!(
+            read.file("UNSET"),
+            Err(SettingError::Missing("UNSET".to_owned()))
+        );
     }
 
     #[test]

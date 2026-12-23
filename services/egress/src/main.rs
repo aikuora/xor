@@ -14,6 +14,7 @@ mod oidc;
 use std::sync::Arc;
 
 use axum::Router;
+use link::{Authority, Identity, Link, TlsListener};
 use tokio::net::TcpListener;
 
 use crate::api::Outbound;
@@ -38,33 +39,52 @@ fn outbound_api(oidc: OidcPorts, models: ModelPorts) -> Router {
     })
 }
 
+/// `conductor` and `vault`, each reached through one client trusting only the installation's
+/// authority, whose connections and TLS sessions every port shares.
+struct Units {
+    conductor: Link,
+    vault: Link,
+}
+
 /// The model calls' ports, each reaching what `config` names, every answer within the production
 /// limits and read for as long as the operator set.
-fn model_ports(config: &Config) -> anyhow::Result<ModelPorts> {
+fn model_ports(config: &Config, units: &Units) -> anyhow::Result<ModelPorts> {
     Ok(CallModel::new(models::Ports {
-        records: ConductorRecords::new(&config.conductor_url)?,
-        keys: VaultKeys::new(&config.vault_url, &config.vault_key)?,
+        records: ConductorRecords::new(units.conductor.clone()),
+        keys: VaultKeys::new(units.vault.clone(), &config.vault_key),
         providers: RigProviders::new(&config.model_providers, ANSWER_LIMITS)?,
     })
     .with_answer_time(config.model_call_time))
 }
 
+/// One client per unit `config` names, each trusting only the authority in its file.
+fn units(config: &Config) -> anyhow::Result<Units> {
+    let authority = Authority::read(&config.authority)?;
+    let reach = |base: &str| Link::internal(base, &authority);
+    Ok(Units {
+        conductor: reach(&config.conductor_url)?,
+        vault: reach(&config.vault_url)?,
+    })
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config = Config::read(&::config::environment())?;
+    let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
+    let units = units(&config)?;
     let ports = calls::Ports {
-        recorder: ConductorRecorder::new(&config.conductor_url)?,
-        credentials: VaultCredentials::new(&config.vault_url, &config.vault_key)?,
+        recorder: ConductorRecorder::new(units.conductor.clone()),
+        credentials: VaultCredentials::new(units.vault.clone(), &config.vault_key),
         external: Connectors::new(&config.connectors)?,
     };
     let oidc_ports = oidc::Ports {
         sites: ProviderLinks::new(&config.providers)?,
-        secrets: VaultSecrets::new(&config.vault_url, &config.vault_key)?,
+        secrets: VaultSecrets::new(units.vault.clone(), &config.vault_key),
         clock: Box::new(SystemClock::new()) as Box<dyn oidc::Clock>,
     };
     let oidc = Oidc::new(&config.providers, oidc_ports);
-    let models = model_ports(&config)?;
-    let listener = TcpListener::bind(config.address).await?;
+    let models = model_ports(&config, &units)?;
+    let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);
     axum::serve(listener, call_api(ports).merge(outbound_api(oidc, models))).await?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! `egress`, the only way a run's call leaves.
 
-use link::{ClientError, Link};
+use link::Link;
 
 use super::super::domain::{Answer, Request};
 use super::super::ports::Egress;
@@ -13,10 +13,9 @@ pub struct EgressGate {
 }
 
 impl EgressGate {
-    pub fn new(base: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
-        })
+    /// `egress` through `client`.
+    pub fn new(client: Link) -> Self {
+        Self { client }
     }
 }
 

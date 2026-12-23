@@ -2,9 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use ::config::{SettingError, Settings, every_interface, invalid};
+use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
 
 use crate::models::{ANSWER_TIME, Addresses};
 use crate::oidc::{Providers, Reach, providers as read_providers};
@@ -17,6 +18,9 @@ const CONNECTORS: &str = "XOR_EGRESS_CONNECTORS";
 const PROVIDERS: &str = "XOR_EGRESS_PROVIDERS";
 const MODEL_PROVIDERS: &str = "XOR_EGRESS_MODEL_PROVIDERS";
 const MODEL_CALL_TIME: &str = "XOR_EGRESS_MODEL_CALL_TIME";
+const TLS_CERT_FILE: &str = "XOR_EGRESS_TLS_CERT_FILE";
+const TLS_KEY_FILE: &str = "XOR_EGRESS_TLS_KEY_FILE";
+const CA_FILE: &str = "XOR_EGRESS_CA_FILE";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 const EXPECTED: &str = "a JSON object of connector names to base URLs";
 const PROVIDERS_EXPECTED: &str = "a JSON object of OIDC issuers, each to its base URL or to {\"base\", \"keys\"}, its base URL and the origin of its key set, each an http or https URL";
@@ -27,9 +31,13 @@ const MODEL_CALL_EXPECTED: &str =
 
 pub struct Config {
     pub address: SocketAddr,
-    /// `conductor`'s internal listener, where calls are recorded.
+    /// The certificate and key egress serves TLS with.
+    pub tls: ServerFiles,
+    /// The installation's authority, the only one trusted for `conductor` and `vault`.
+    pub authority: PathBuf,
+    /// `conductor`'s internal listener, where calls are recorded: an https URL.
     pub conductor_url: String,
-    /// `vault`'s credential API.
+    /// `vault`'s credential API: an https URL.
     pub vault_url: String,
     /// The service key egress sends `vault`, read from its file.
     pub vault_key: String,
@@ -51,14 +59,14 @@ impl Config {
     pub fn read(
         settings: &Settings<impl Fn(&str) -> Option<String>>,
     ) -> Result<Self, SettingError> {
-        let connectors: BTreeMap<String, String> = settings.json(CONNECTORS, EXPECTED)?;
-        if connectors.is_empty() {
-            return Err(invalid(CONNECTORS, EXPECTED));
-        }
+        let connectors = connectors(settings)?;
+        let (tls, authority) = tls(settings)?;
         Ok(Self {
             address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
-            conductor_url: settings.required(CONDUCTOR_URL)?,
-            vault_url: settings.required(VAULT_URL)?,
+            tls,
+            authority,
+            conductor_url: settings.internal_url(CONDUCTOR_URL)?,
+            vault_url: settings.internal_url(VAULT_URL)?,
             vault_key: settings.secret_file(VAULT_KEY_FILE)?,
             connectors,
             providers: providers(settings)?,
@@ -66,6 +74,27 @@ impl Config {
             model_call_time: model_call_time(settings)?,
         })
     }
+}
+
+/// The certificate and key egress serves with, and the installation's authority.
+fn tls(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(ServerFiles, PathBuf), SettingError> {
+    Ok((
+        settings.server_files(TLS_CERT_FILE, TLS_KEY_FILE)?,
+        settings.file(CA_FILE)?,
+    ))
+}
+
+/// The connectors of `XOR_EGRESS_CONNECTORS`, at least one.
+fn connectors(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<BTreeMap<String, String>, SettingError> {
+    let connectors: BTreeMap<String, String> = settings.json(CONNECTORS, EXPECTED)?;
+    if connectors.is_empty() {
+        return Err(invalid(CONNECTORS, EXPECTED));
+    }
+    Ok(connectors)
 }
 
 /// The providers of `XOR_EGRESS_PROVIDERS`, none when it is not set or set to nothing.
@@ -113,21 +142,29 @@ mod tests {
     /// A file holding the service key, in a folder of this test process, one per call so tests
     /// that run at once never read a file another is writing.
     fn key_file() -> String {
+        file("vault-key", "egress-key\n")
+    }
+
+    /// A file named after `name` holding `text`, one per call.
+    fn file(name: &str, text: &str) -> String {
         static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let folder = std::env::temp_dir().join(format!("egress-config-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let count = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = folder.join(format!("vault-key-{count}"));
-        std::fs::write(&path, "egress-key\n").unwrap();
+        let path = folder.join(format!("{name}-{count}"));
+        std::fs::write(&path, text).unwrap();
         path.display().to_string()
     }
 
     fn complete() -> Vec<(&'static str, String)> {
         vec![
-            (CONDUCTOR_URL, "http://conductor:8081".to_owned()),
-            (VAULT_URL, "http://vault:8080".to_owned()),
+            (CONDUCTOR_URL, "https://conductor:8081".to_owned()),
+            (VAULT_URL, "https://vault:8080".to_owned()),
             (CONNECTORS, r#"{"notes": "http://notes:8080"}"#.to_owned()),
             (VAULT_KEY_FILE, key_file()),
+            (TLS_CERT_FILE, file("egress.pem", "a certificate")),
+            (TLS_KEY_FILE, file("egress.key", "a key")),
+            (CA_FILE, file("ca.pem", "the authority")),
         ]
     }
 
@@ -149,6 +186,36 @@ mod tests {
         assert_eq!(config.address.port(), 8080);
         assert_eq!(config.vault_key, "egress-key");
         assert_eq!(config.providers, Providers::default());
+        assert!(
+            config
+                .tls
+                .certificate
+                .display()
+                .to_string()
+                .contains("egress.pem")
+        );
+        assert!(config.tls.key.display().to_string().contains("egress.key"));
+        assert!(config.authority.display().to_string().contains("ca.pem"));
+    }
+
+    #[test]
+    fn conductor_and_vault_are_reached_over_https_unless_on_the_loopback() {
+        let local = read(with(CONDUCTOR_URL, "http://127.0.0.1:41234")).unwrap();
+        assert_eq!(local.conductor_url, "http://127.0.0.1:41234");
+        for (name, refused) in [
+            (CONDUCTOR_URL, "http://conductor:8081"),
+            (VAULT_URL, "http://vault:8080"),
+            (VAULT_URL, "vault:8080"),
+        ] {
+            assert_eq!(
+                read(with(name, refused)).err(),
+                Some(invalid(
+                    name,
+                    "an https URL, or an http one on the loopback"
+                )),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -232,5 +299,12 @@ mod tests {
         assert!(read(with(CONNECTORS, "{}")).is_err());
         assert!(read(with(ADDRESS, "nowhere")).is_err());
         assert!(read(with(VAULT_KEY_FILE, "/nowhere/vault-key")).is_err());
+        for name in [TLS_CERT_FILE, TLS_KEY_FILE, CA_FILE] {
+            assert_eq!(
+                read(with(name, "/nowhere/file")).err(),
+                Some(invalid(name, "the path of a file that exists")),
+                "{name}"
+            );
+        }
     }
 }

@@ -55,6 +55,7 @@ deny = [
   { crate = "isahc", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
   { crate = "surf", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
   { crate = "attohttpc", wrappers = ["egress", "link", "vault-key-provider", "opentelemetry-otlp"], reason = "HTTP leaves only through egress or a named adapter" },
+  { crate = "tokio-rustls", wrappers = ["link", "hyper-rustls", "reqwest"], reason = "a unit serves TLS only through link's one listener" },
   { crate = "opentelemetry", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry_sdk", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
   { crate = "opentelemetry_sdk", wrappers = ["telemetry", "tracing-opentelemetry", "opentelemetry-proto", "opentelemetry-otlp"], reason = "telemetry goes through the telemetry crate" },
   { crate = "opentelemetry-otlp", wrappers = ["telemetry"], reason = "telemetry goes through the telemetry crate" },

@@ -21,10 +21,11 @@
 #
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set. Each project
 # keeps its own files in target/local/<project>/, removed with it: the service keys, the key
-# conductor signs platform tokens with, the notes API key a project admin enters in console, Dex's
-# configuration with the client secrets and the test users' passwords, the notes app's project and
-# secret, and the three host ports a browser needs fixed, since Dex's configuration names them: the
-# platform listener's, Dex's and the notes app's.
+# conductor signs platform tokens with, the installation's authority with each server's certificate
+# and key and conductor's request keys in `keys/`, the notes API key a project admin enters in
+# console, Dex's configuration with the client secrets and the test users' passwords, the notes
+# app's project and secret, and the three host ports a browser needs fixed, since Dex's
+# configuration names them: the platform listener's, Dex's and the notes app's.
 # Those three are free loopback ports the operating system gives once per project, checked at every
 # start; Docker picks every other host port, so two worktrees never share a project or a port. The
 # images' cargo target cache is named after the worktree, whatever the project, so a worktree's
@@ -109,6 +110,19 @@ token_keys() {
     } | base64 >"$secrets/token-keys")
   fi
   chmod 0644 "$secrets/token-keys"
+}
+
+# The installation's authority, each server's certificate and key, and conductor's request keys,
+# made once per Compose project by `tools/keys`, in an image the Dockerfile builds as it builds the
+# test model provider, run as this machine's user so the files are this user's. The authority's
+# private key is never written, so once they are made it signs nothing else; removing the folder
+# makes a new set at the next start. The containers' users read them through Compose's secrets,
+# as they read the service keys.
+keys() {
+  mkdir -p "$secrets/keys"
+  if [ ! -s "$secrets/keys/ca.pem" ]; then
+    XOR_KEYS_USER="$(id -u):$(id -g)" COMPOSE_PROFILES=keys compose run --rm --build --no-deps keys
+  fi
 }
 
 # The notes API's key, made once per Compose project: only the notes API receives it, never vault's
@@ -327,6 +341,7 @@ case "${1:-}" in
   up)
     service_keys
     token_keys
+    keys
     entered_key
     model_key
     keep_port platform conductor 8080

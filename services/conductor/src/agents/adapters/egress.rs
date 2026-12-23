@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::http::HeaderValue;
 use axum::http::header::CONTENT_TYPE;
-use link::{ClientError, HeaderMap, Link, StreamLimits, StreamRequest, Streamed};
+use link::{HeaderMap, Link, StreamLimits, StreamRequest, Streamed};
 use protocol::{ModelCallRequest, ModelLine};
 
 use crate::record::{ModelCallTime, model_call_limit};
@@ -27,12 +27,12 @@ pub struct EgressModels {
 }
 
 impl EgressModels {
-    /// `egress`'s model calls at `base`, where it reads each answer for `time`.
-    pub fn new(base: &str, time: ModelCallTime) -> Result<Self, ClientError> {
-        Ok(Self {
-            link: Link::new(base)?.with_answer_limit(ANSWER_MAX_BYTES),
+    /// `egress`'s model calls through `client`, where it reads each answer for `time`.
+    pub fn new(client: Link, time: ModelCallTime) -> Self {
+        Self {
+            link: client.with_answer_limit(ANSWER_MAX_BYTES),
             time,
-        })
+        }
     }
 
     /// How long `egress` reads each answer, as its operator set it.

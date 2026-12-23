@@ -29,6 +29,22 @@ services:
       interval: 1s
       retries: 60
 
+  # Makes the installation's authority, each server's certificate and key, and conductor's request
+  # keys into the project's `keys` folder, once: `run.sh up` runs it as this machine's user before
+  # anything starts, and a folder that already holds an authority is left as it is. In a profile of
+  # its own, so nothing else starts it.
+  keys:
+    build:
+      context: .
+      target: keys
+      args:
+        XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
+    profiles: [keys]
+    user: ${XOR_KEYS_USER:-}
+    network_mode: none
+    volumes:
+      - ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys:/keys
+
   # The test model provider: Anthropic's Messages API and OpenAI's Responses API, as rig reads them,
   # answering what a test scripts, or from the last message; it accepts any key. Only its control
   # port is published, for a test to script, release and read what the model was asked.

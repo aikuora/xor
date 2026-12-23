@@ -3,7 +3,7 @@
 //! version sends its component, then its result naming the component's SHA-256, in two requests;
 //! when either fails the version still builds, and is handed out again.
 
-use link::{ClientError, Link};
+use link::Link;
 use protocol::{BuildResult, COMPONENT_MEDIA_TYPE};
 
 use super::super::domain::{Build, Outcome};
@@ -21,11 +21,12 @@ pub struct ConductorBuilds {
 }
 
 impl ConductorBuilds {
-    pub fn new(base: &str, project_id: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?.with_answer_limit(ANSWER_LIMIT_BYTES),
+    /// `conductor` through `client`, for the project `project_id`.
+    pub fn new(client: Link, project_id: &str) -> Self {
+        Self {
+            client: client.with_answer_limit(ANSWER_LIMIT_BYTES),
             project_id: project_id.to_owned(),
-        })
+        }
     }
 }
 

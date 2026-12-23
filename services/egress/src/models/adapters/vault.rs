@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use link::{ClientError, Link, Outgoing};
+use link::{Link, Outgoing};
 use protocol::{Credential, CredentialRequest, ModelProvider};
 
 use super::super::domain::Key;
@@ -19,16 +19,12 @@ pub struct VaultKeys {
 }
 
 impl VaultKeys {
-    /// `vault` at `base`, asked with egress's `service_key`.
-    ///
-    /// # Errors
-    ///
-    /// When `base` is not an http or https URL.
-    pub fn new(base: &str, service_key: &str) -> Result<Self, ClientError> {
-        Ok(Self {
-            client: Link::new(base)?,
+    /// `vault` through `client`, asked with egress's `service_key`.
+    pub fn new(client: Link, service_key: &str) -> Self {
+        Self {
+            client,
             service_key: Arc::from(service_key),
-        })
+        }
     }
 }
 

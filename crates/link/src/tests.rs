@@ -461,3 +461,25 @@ fn an_address_below_the_base_gives_its_path_and_query() {
         );
     }
 }
+
+#[test]
+fn only_localhost_and_loopback_addresses_are_on_the_loopback() {
+    for (address, loopback) in [
+        ("http://localhost:8080", true),
+        ("http://127.0.0.1:8080", true),
+        ("http://127.3.2.1", true),
+        ("http://[::1]:8080", true),
+        ("https://vault:8080", false),
+        ("http://10.0.0.7", false),
+        ("http://localhost.example", false),
+        ("http://[::2]", false),
+        ("postgres://xor@127.0.0.1:5432/x", true),
+        ("postgres://xor@postgres:5432/x", false),
+    ] {
+        assert_eq!(
+            on_loopback(&Url::parse(address).unwrap()),
+            loopback,
+            "{address}"
+        );
+    }
+}

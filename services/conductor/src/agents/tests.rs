@@ -258,7 +258,10 @@ pub async fn agents_platform() -> Agents {
         let mut streams = platform.streams.clone();
         streams.recheck = Duration::ZERO;
         let platform = Platform {
-            models: EgressModels::new(&base, ModelCallTime::default()).unwrap(),
+            models: EgressModels::new(
+                crate::platform::testing::local(&base),
+                ModelCallTime::default(),
+            ),
             streams,
             ..platform
         };

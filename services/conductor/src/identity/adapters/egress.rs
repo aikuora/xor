@@ -2,7 +2,7 @@
 //! key set, with its authorization endpoint when one may sign in through it, and the code exchange
 //! with the project's client secret, which `egress` opens and conductor never sees.
 
-use link::{ClientError, Link};
+use link::Link;
 use protocol::{OidcProvider, OidcProviderRequest, OidcToken, OidcTokenRequest};
 use serde_json::Value;
 
@@ -22,13 +22,9 @@ pub struct EgressApi {
 }
 
 impl EgressApi {
-    /// `egress` at `base`.
-    ///
-    /// # Errors
-    ///
-    /// When `base` is not an http or https URL.
-    pub fn new(base: &str) -> Result<Self, ClientError> {
-        Link::new(base).map(|client| Self { client })
+    /// `egress` through `client`.
+    pub fn new(client: Link) -> Self {
+        Self { client }
     }
 }
 

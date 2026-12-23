@@ -12,7 +12,8 @@ declared model provider's key for `conductor` the same way, and opens it only fo
 
 `vault migrate` runs its migrations as `xor_vault_migrator`, from
 `XOR_VAULT_MIGRATION_DATABASE_URL`. `vault serve`, the default, listens on `XOR_VAULT_ADDRESS`
-(`0.0.0.0:8080` by default) and connects to its own database as `xor_vault` from
+(`0.0.0.0:8080` by default), over TLS 1.3 with `link`'s listener, with the certificate and key in
+the files `XOR_VAULT_TLS_CERT_FILE` and `XOR_VAULT_TLS_KEY_FILE`, read once at start, and connects to its own database as `xor_vault` from
 `XOR_VAULT_DATABASE_URL`, a role that owns nothing and cannot bypass row-level security; every
 table is confined to the project in `xor.project_id`. It reaches OpenBao at
 `XOR_VAULT_OPENBAO_URL` with the token in the file `XOR_VAULT_OPENBAO_TOKEN_FILE`, and knows its

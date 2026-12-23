@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 
-use ::config::{SettingError, Settings, every_interface};
+use ::config::{ServerFiles, SettingError, Settings, every_interface};
 
 const ADDRESS: &str = "XOR_VAULT_ADDRESS";
 const DATABASE_URL: &str = "XOR_VAULT_DATABASE_URL";
@@ -12,11 +12,15 @@ const OPENBAO_URL: &str = "XOR_VAULT_OPENBAO_URL";
 const OPENBAO_TOKEN_FILE: &str = "XOR_VAULT_OPENBAO_TOKEN_FILE";
 const CONDUCTOR_KEY_FILE: &str = "XOR_VAULT_CONDUCTOR_KEY_FILE";
 const EGRESS_KEY_FILE: &str = "XOR_VAULT_EGRESS_KEY_FILE";
+const TLS_CERT_FILE: &str = "XOR_VAULT_TLS_CERT_FILE";
+const TLS_KEY_FILE: &str = "XOR_VAULT_TLS_KEY_FILE";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 
 /// What `vault serve` needs.
 pub struct ServeConfig {
     pub address: SocketAddr,
+    /// The certificate and key vault serves TLS with.
+    pub tls: ServerFiles,
     /// Connects as the application role, which owns nothing and cannot bypass row-level security.
     pub database_url: String,
     /// `OpenBao`, which holds the master key in its Transit engine.
@@ -34,6 +38,7 @@ impl ServeConfig {
     ) -> Result<Self, SettingError> {
         Ok(Self {
             address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
+            tls: settings.server_files(TLS_CERT_FILE, TLS_KEY_FILE)?,
             database_url: settings.postgres_url(DATABASE_URL)?,
             openbao_url: settings.required(OPENBAO_URL)?,
             openbao_token: settings.secret_file(OPENBAO_TOKEN_FILE)?,
@@ -72,6 +77,8 @@ mod tests {
             (OPENBAO_TOKEN_FILE, secret("token", "a-token")),
             (CONDUCTOR_KEY_FILE, secret("conductor", "conductor-key")),
             (EGRESS_KEY_FILE, secret("egress", "egress-key")),
+            (TLS_CERT_FILE, secret("vault.pem", "a certificate")),
+            (TLS_KEY_FILE, secret("vault.key", "a key")),
         ]
     }
 
@@ -98,6 +105,8 @@ mod tests {
         assert_eq!(config.openbao_token, "a-token");
         assert_eq!(config.conductor_key, "conductor-key");
         assert_eq!(config.egress_key, "egress-key");
+        assert!(config.tls.certificate.ends_with("vault.pem"));
+        assert!(config.tls.key.ends_with("vault.key"));
     }
 
     #[test]
@@ -107,7 +116,12 @@ mod tests {
             partial.remove(skipped);
             assert!(read(partial).is_err());
         }
-        for (name, value) in [(DATABASE_URL, "mysql://db"), (ADDRESS, "everywhere")] {
+        for (name, value) in [
+            (DATABASE_URL, "mysql://db"),
+            (ADDRESS, "everywhere"),
+            (TLS_CERT_FILE, "/nowhere/vault.pem"),
+            (TLS_KEY_FILE, "/nowhere/vault.key"),
+        ] {
             assert!(read(with(name, value)).is_err(), "{name}={value}");
         }
         assert_eq!(

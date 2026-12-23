@@ -5,7 +5,9 @@
 # published, on 127.0.0.1 only: Docker picks PostgreSQL's host port, and the platform listener's
 # too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. The service
 # keys and the keys of platform tokens come from files `deploy/local/run.sh` makes once per Compose
-# project, in XOR_SECRETS_DIR.
+# project, in XOR_SECRETS_DIR; so do, in its `keys` folder, the installation's authority and each
+# server's certificate and key, which `tools/keys` makes. The units reach each other only over TLS
+# 1.3, each trusting only that authority.
 
 # Every unit's image builds from the repository's Dockerfile, its cargo target cache named after the
 # worktree, which `deploy/local/run.sh` passes as XOR_CARGO_TARGET. The label marks the image as
@@ -57,16 +59,20 @@ services:
     command: ["serve"]
     environment:
       XOR_CONDUCTOR_DATABASE_URL: postgres://xor_conductor:xor_conductor@postgres:5432/postgres # betterleaks:allow -- the password of a throwaway local database
-      XOR_CONDUCTOR_VAULT_URL: http://vault:8080
+      XOR_CONDUCTOR_VAULT_URL: https://vault:8080
       XOR_CONDUCTOR_VAULT_KEY_FILE: /run/secrets/conductor-key
       # The only way to the OIDC providers console's people sign in through.
-      XOR_CONDUCTOR_EGRESS_URL: http://egress:8080
+      XOR_CONDUCTOR_EGRESS_URL: https://egress:8080
       # The platform's origin as a browser reaches it: https, or http on this machine.
       XOR_CONDUCTOR_PUBLIC_URL: ${XOR_CONDUCTOR_PUBLIC_URL:-http://localhost:8080}
       XOR_CONDUCTOR_TOKEN_KEYS_FILE: /run/secrets/token-keys
-    # Its key to vault, which stores each OIDC client secret it passes on sealed, and the keys it
-    # signs platform tokens with, which no other unit holds.
-    secrets: [conductor-key, token-keys]
+      # The internal listener serves TLS; vault and egress are trusted only for the authority's.
+      XOR_CONDUCTOR_TLS_CERT_FILE: /run/secrets/conductor-tls-cert
+      XOR_CONDUCTOR_TLS_KEY_FILE: /run/secrets/conductor-tls-key
+      XOR_CONDUCTOR_CA_FILE: /run/secrets/ca
+    # Its key to vault, which stores each OIDC client secret it passes on sealed, the keys it signs
+    # platform tokens with, which no other unit holds, and its internal listener's certificate.
+    secrets: [conductor-key, token-keys, ca, conductor-tls-cert, conductor-tls-key]
     depends_on:
       conductor-install: { condition: service_completed_successfully }
       vault: { condition: service_started }
@@ -122,8 +128,10 @@ services:
       XOR_VAULT_OPENBAO_TOKEN_FILE: /run/openbao/token
       XOR_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
       XOR_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
-    # Both callers' keys, to know each by its own.
-    secrets: [conductor-key, egress-key]
+      XOR_VAULT_TLS_CERT_FILE: /run/secrets/vault-tls-cert
+      XOR_VAULT_TLS_KEY_FILE: /run/secrets/vault-tls-key
+    # Both callers' keys, to know each by its own, and the certificate it serves TLS with.
+    secrets: [conductor-key, egress-key, vault-tls-cert, vault-tls-key]
     volumes:
       - openbao-token:/run/openbao:ro
     depends_on:
@@ -133,13 +141,16 @@ services:
   egress:
     build: { <<: *build, target: egress }
     environment:
-      XOR_EGRESS_CONDUCTOR_URL: http://conductor:8081
-      XOR_EGRESS_VAULT_URL: http://vault:8080
+      XOR_EGRESS_CONDUCTOR_URL: https://conductor:8081
+      XOR_EGRESS_VAULT_URL: https://vault:8080
       XOR_EGRESS_VAULT_KEY_FILE: /run/secrets/egress-key
+      XOR_EGRESS_TLS_CERT_FILE: /run/secrets/egress-tls-cert
+      XOR_EGRESS_TLS_KEY_FILE: /run/secrets/egress-tls-key
+      XOR_EGRESS_CA_FILE: /run/secrets/ca
       XOR_EGRESS_CONNECTORS: ${XOR_EGRESS_CONNECTORS:-}
       # Each trusted OIDC issuer and the base URL egress reaches it at; none by default.
       XOR_EGRESS_PROVIDERS: ${XOR_EGRESS_PROVIDERS:-}
-    secrets: [egress-key]
+    secrets: [egress-key, ca, egress-tls-cert, egress-tls-key]
     depends_on: [conductor, vault]
 
   sandbox:
@@ -147,11 +158,15 @@ services:
     # An init process reaps the processes a killed build leaves to PID 1.
     init: true
     environment:
-      XOR_SANDBOX_CONDUCTOR_URL: http://conductor:8081
-      XOR_SANDBOX_EGRESS_URL: http://egress:8080
+      XOR_SANDBOX_CONDUCTOR_URL: https://conductor:8081
+      XOR_SANDBOX_EGRESS_URL: https://egress:8080
+      XOR_SANDBOX_CA_FILE: /run/secrets/ca
+    # The authority alone: sandbox serves nothing.
+    secrets: [ca]
     depends_on: [conductor, egress]
 
-# Each caller's service key, which vault knows it by. Compose mounts them read-only at
+# Each caller's service key, which vault knows it by; the installation's authority; and each
+# server's certificate and key, made for its name alone. Compose mounts them read-only at
 # /run/secrets/ only in the services that name them.
 secrets:
   conductor-key:
@@ -160,6 +175,20 @@ secrets:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the service keys}/egress-key
   token-keys:
     file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the token keys}/token-keys
+  ca:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/ca.pem
+  conductor-tls-cert:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/conductor.pem
+  conductor-tls-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/conductor.key
+  egress-tls-cert:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/egress.pem
+  egress-tls-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/egress.key
+  vault-tls-cert:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/vault.pem
+  vault-tls-key:
+    file: ${XOR_SECRETS_DIR:?run deploy/local/run.sh, which makes the keys}/keys/vault.key
 
 volumes:
   openbao-data:

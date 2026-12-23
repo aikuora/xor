@@ -17,8 +17,9 @@ futures-util.workspace = true
 garde.workspace = true
 jsonwebtoken.workspace = true
 # The named adapters of `vault` and `egress`, each reached only at the base URL the operator
-# configures.
-link.workspace = true
+# configures over TLS 1.3, trusting only the installation's authority; and the internal
+# listener's TLS.
+link = { workspace = true, features = ["tls", "serve"] }
 openidconnect.workspace = true
 schemars.workspace = true
 serde.workspace = true

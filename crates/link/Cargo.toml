@@ -10,8 +10,13 @@ publish.workspace = true
 # HTTPS, for the command line that reaches platforms and GitHub, and for egress, which reaches each
 # model provider's official address; the other units reach each other without it.
 tls = ["reqwest/rustls-no-provider", "dep:rustls", "dep:rustls-platform-verifier"]
+# A TLS 1.3 listener for axum, which `conductor`'s internal listener, `egress` and `vault` serve
+# their APIs with.
+serve = ["dep:axum", "dep:rustls", "dep:tokio-rustls", "tokio/net"]
 
 [dependencies]
+# Only with `serve`: axum's `Listener`, which the TLS listener is.
+axum = { workspace = true, optional = true }
 # `form` sends an OAuth grant to a token endpoint, form-encoded.
 reqwest = { workspace = true, features = ["form"] }
 # Only with `tls`: rustls on the aws-lc-rs provider, with post-quantum key exchange, verified
@@ -21,11 +26,15 @@ rustls-platform-verifier = { version = "0.7.1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Only with `serve`: each connection's handshake on rustls.
+tokio-rustls = { workspace = true, optional = true }
 # A streamed answer's deadline and silence.
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 axum.workspace = true
+# Throwaway authorities and certificates for the TLS tests, made as an installation's are.
+keys = { path = "../../tools/keys" }
 tokio = { workspace = true, features = ["io-util", "net"] }
 
 [lints]
