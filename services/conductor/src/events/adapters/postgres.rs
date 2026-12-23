@@ -18,8 +18,9 @@ pub const FEED_CHANNEL: &str = "xor_feed";
 /// positions commit in the order they were given.
 pub const FEED_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('xor.feed'))";
 
-/// The operator's floor, its oldest event, and its events after `$1`, or after the floor, at most
-/// `$2`, by position.
+/// The engine's floor, its oldest event, and its events after `$1`, or after the floor, at most
+/// `$2`, by position. The floor is one number for every operator, since retention deletes by
+/// position across the engine.
 const ENGINE_PAGE: &str = "
     SELECT f.position AS floor, (SELECT min(position) FROM event) AS oldest, e.at, e.body
     FROM feed_floor f

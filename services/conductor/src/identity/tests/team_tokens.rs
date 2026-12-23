@@ -1,14 +1,15 @@
 //! The team issuer's ID tokens get every check another provider's do before their role claim is
 //! read: signature, algorithm, issuer, audience, expiry and key. And a person the team issuer no
 //! longer signs in gets no code and so performs no act, while a governance token they already hold
-//! only reads until it expires.
+//! reads and revokes a Grant, which only tightens, until it expires.
 
 use serde_json::{Value, json};
 
+use crate::database::testing::allowed;
 use crate::platform::testing::TEAM_ISSUER;
 
 use super::clients::{CLI, STATE, VERIFIER};
-use super::governed::{ACTS, PERFORM};
+use super::governed::{ACTS, PERFORM, REVOKE_GRANT};
 use super::team::{MEMBER, teamed};
 use super::tokens::{badly_signed, signed_with_public_key, unsigned};
 use super::vault::{key_id, sealed};
@@ -25,6 +26,52 @@ impl Platformed {
         assert_eq!(self.count("person").await, 0);
         assert_eq!(self.count("claimed_admin").await, 0);
         assert_eq!(self.count("console_session").await, 0);
+    }
+
+    /// The status of performing, with `token`, an act that waits for a sign-in the team issuer
+    /// never answers with a code.
+    async fn performed_without_code(&self, token: &str) -> u16 {
+        // An act asked with their token waits for a sign-in that never comes back with a code.
+        let entering = json!({"kind": "enter_credential", "connector": "notes"});
+        let asked = Call::new("POST", ACTS, &[&self.project])
+            .json(&entering)
+            .with_token(token);
+        let asked = self.send(asked).await;
+        assert_eq!(
+            asked.status,
+            201,
+            "{}",
+            String::from_utf8_lossy(&asked.body)
+        );
+        let act = asked.json()["id"].as_str().unwrap().to_owned();
+        let denied = self
+            .denied_by_the_issuer(&[("issuer", TEAM_ISSUER), ("act", &act)])
+            .await;
+        assert_eq!(query_value(&denied, "code"), None);
+        let ticket = asked.json()["ticket"].as_str().unwrap().to_owned();
+        let sealed = sealed(&key_id(&self.project), &ticket);
+        let payload = json!({"sealed": sealed, "code": "no-code-came", "code_verifier": VERIFIER});
+        let perform = Call::new("POST", PERFORM, &[&self.project, &act])
+            .json(&payload)
+            .with_token(token);
+        self.send(perform).await.status
+    }
+
+    /// The id of a Grant the project holds.
+    async fn seeded_grant(&self) -> String {
+        allowed(&self.database, &self.project).await;
+        sqlx::query_scalar("SELECT id::text FROM tool_grant")
+            .fetch_one(&self.database.admin)
+            .await
+            .unwrap()
+    }
+
+    /// The status of revoking the Grant `grant` with the governance token `token`.
+    async fn revokes(&self, token: &str, grant: &str) -> u16 {
+        let call = Call::new("POST", REVOKE_GRANT, &[&self.project, grant])
+            .json(&json!({}))
+            .with_token(token);
+        self.send(call).await.status
     }
 
     /// The team issuer's return to the callback for `CLI`'s sign-in `extra` starts, refusing it with
@@ -85,7 +132,7 @@ async fn a_team_token_from_another_issuer_for_another_audience_expired_or_signed
 }
 
 #[tokio::test]
-async fn a_person_the_team_issuer_no_longer_signs_in_performs_no_act_and_their_token_only_reads_until_it_expires_in_postgres()
+async fn a_person_the_team_issuer_no_longer_signs_in_performs_no_act_and_keeps_their_token_only_until_it_expires_in_postgres()
  {
     let (platform, _) = teamed().await;
     let token = platform.team_token(MEMBER).await;
@@ -110,31 +157,15 @@ async fn a_person_the_team_issuer_no_longer_signs_in_performs_no_act_and_their_t
         Some(STATE)
     );
     assert_eq!(query_value(refused.location(), "code"), None);
-    // An act asked with their token waits for a sign-in that never comes back with a code.
-    let entering = json!({"kind": "enter_credential", "connector": "notes"});
-    let asked = Call::new("POST", ACTS, &[&platform.project])
-        .json(&entering)
-        .with_token(&token);
-    let asked = platform.send(asked).await;
-    assert_eq!(
-        asked.status,
-        201,
-        "{}",
-        String::from_utf8_lossy(&asked.body)
-    );
-    let act = asked.json()["id"].as_str().unwrap().to_owned();
-    let denied = platform
-        .denied_by_the_issuer(&[("issuer", TEAM_ISSUER), ("act", &act)])
-        .await;
-    assert_eq!(query_value(&denied, "code"), None);
-    let ticket = asked.json()["ticket"].as_str().unwrap().to_owned();
-    let sealed = sealed(&key_id(&platform.project), &ticket);
-    let payload = json!({"sealed": sealed, "code": "no-code-came", "code_verifier": VERIFIER});
-    let perform = Call::new("POST", PERFORM, &[&platform.project, &act])
-        .json(&payload)
-        .with_token(&token);
-    assert_eq!(platform.send(perform).await.status, 403);
+    let perform = platform.performed_without_code(&token).await;
+    assert_eq!(perform, 403);
     assert_eq!(platform.governs(&token).await, 200, "it still reads");
+    let grant = platform.seeded_grant().await;
+    assert_eq!(
+        platform.revokes(&token, &grant).await,
+        200,
+        "and it revokes a Grant"
+    );
     sqlx::query(
         "UPDATE governance_token SET issued_at = issued_at - interval '1 hour', expires_at = now()",
     )
@@ -142,4 +173,5 @@ async fn a_person_the_team_issuer_no_longer_signs_in_performs_no_act_and_their_t
     .await
     .unwrap();
     assert_eq!(platform.governs(&token).await, 401);
+    assert_eq!(platform.revokes(&token, &grant).await, 401);
 }
