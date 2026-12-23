@@ -1,10 +1,12 @@
-// What the search after console's end-to-end flow looks for, and where it looks: each secret the
-// flow handled in every form an echo could carry it, the key conductor signs platform tokens with
-// as its file holds it and as its 32 bytes, and the header every platform token that key signs
-// begins with; every key the stack made, `conductor`'s request key, each service key, each
-// project's own key and each server's TLS private key, as its file holds it and in hex, base64
-// and base64url, with the units that mount each file; in every place the stack, the browsers and
-// the model keep text, each named by where it is.
+// What the search after an end-to-end flow looks for, and where it looks: each secret the flow
+// handled in every form an echo could carry it, the key conductor signs platform tokens with as
+// its file holds it and as its 32 bytes, and the header every platform token that key signs begins
+// with; every key the stack made, `conductor`'s request key, each service key, each project's own
+// key and each server's TLS private key, as its file holds it and in hex, base64 and base64url,
+// with the units that mount each file; every governance token, one-time code and PKCE verifier a
+// governance client's sign-ins made; the engine's own key, which signs its client assertions at the
+// team issuer, and the header every client assertion begins with; in every place the stack, the
+// browsers and the model keep text, each named by where it is.
 import { createHash, createHmac, createPrivateKey, createPublicKey } from "node:crypto";
 
 import { expect } from "vite-plus/test";
@@ -19,6 +21,9 @@ export interface Sought {
   name: string;
   forms: ReadonlyMap<string, string>;
 }
+
+/** A JSON Web Token, as Dex, the team issuer and the platform sign them. */
+export const TOKEN = /eyJ[\w-]+\.eyJ[\w-]+\./;
 
 /** An Ed25519 private key's PKCS#8 (RFC 8410): a fixed 16-byte prefix, then the key's 32 bytes. */
 const PKCS8_PREFIX_BYTES = 16;
@@ -215,4 +220,48 @@ export async function stackKeys(
     sought.push({ name: `${server}'s TLS private key`, forms });
   }
   return sought;
+}
+
+/** What a governance client's sign-ins made, each in every form an echo could carry it. */
+export interface Signed {
+  readonly tokens: string[];
+  readonly codes: string[];
+  readonly verifiers: string[];
+}
+
+/** Every governance token, one-time code, the providers' among them, and PKCE verifier `made`
+ * holds, each by its kind and its place among them. */
+export function governanceSought(made: Signed): Sought[] {
+  const each = (kind: string, texts: string[]): Sought[] =>
+    texts.map((text, index) => ({ name: `${kind} ${index + 1}`, forms: formsOf(text) }));
+  return [
+    ...each("governance token", made.tokens),
+    ...each("one-time code", made.codes),
+    ...each("PKCE verifier", made.verifiers),
+  ];
+}
+
+/** The header every client assertion the engine signs at the team issuer begins with, in
+ * base64url, as its signer writes it: the type JWT, EdDSA and the engine key's RFC 7638
+ * thumbprint. */
+export function assertionHeader(kid: string): string {
+  return Buffer.from(JSON.stringify({ typ: "JWT", alg: "EdDSA", kid })).toString("base64url");
+}
+
+/** The engine's own key, as its file holds it and as its 32 bytes, once that file is found
+ * mounted only in `conductor` and its thumbprint is `kid`, the one the operation API answers; and
+ * the header of every client assertion it signs. */
+export async function engineKeySought(
+  stack: Stack,
+  configurations: ReadonlyMap<string, string>,
+  kid: string,
+): Promise<Sought[]> {
+  const file = await stack.secret("keys/engine-key");
+  expect(mountingUnits(stack, configurations, "engine-key")).toEqual(["conductor"]);
+  expect(signingKeyId(file)).toBe(kid);
+  const header = new Map([["in base64url", assertionHeader(kid)]]);
+  return [
+    { name: "the engine's own key", forms: signingKeyForms(file) },
+    { name: "the client assertions' header", forms: header },
+  ];
 }

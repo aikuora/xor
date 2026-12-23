@@ -11,7 +11,10 @@
 //   alternate across its restarts, since its folder keeps only the file it kept last: a newer
 //   version whose tool's words differ, which the caller deploys, then, each after the process
 //   idled out, a read of the newer version and the replay of a write asked under the older one,
-//   twice.
+//   twice;
+// - the time from an approval's entry committed, taken as the moment its answer reaches the app,
+//   to its event's arrival on the operator's open stream, 50 approved at once, both on the host's
+//   clock.
 // Times from the host's clock are moved to the clock of Docker's machine, which the database and
 // the notes API share, by the offset that a read of the notes API with the shortest round trip
 // gives.
@@ -23,6 +26,7 @@ import { AGENT } from "./agents.ts";
 import type { Agents } from "./agents.ts";
 import type { TestApp } from "./app.ts";
 import { text } from "./calls.ts";
+import type { Follower } from "./feed.ts";
 import { spread } from "./latency.ts";
 import type { Spread } from "./latency.ts";
 import { Talk, ended } from "./talk.ts";
@@ -244,4 +248,30 @@ export async function recompiles(on: Agents, changed: () => Promise<void>): Prom
   expect(new Set(versions).size).toBe(2);
   expect(versions.filter((_, index) => index % 2 === 0)).toEqual([versions[0], versions[0]]);
   return spread(runs.map((run) => run.ms));
+}
+
+/** The time from each of 50 approvals answered at once to its `approval.approved` event's arrival
+ * on `follower`, in milliseconds. */
+export async function arrivals(on: Agents, follower: Follower): Promise<Spread> {
+  const asked = await Promise.all(
+    Array.from({ length: AT_ONCE }, (_, index) => on.api.addNote(`followed ${index + 1}`)),
+  );
+  const ids = asked.map((answer) => text(answer.body, "id"));
+  const approvals = await Promise.all(ids.map((id) => on.api.waiting(id)));
+  const answered = await Promise.all(
+    approvals.map(async (approval) => {
+      if (approval === undefined) throw new Error("a write never waited for its approval");
+      expect((await on.api.approve(approval)).status).toBe(200);
+      return { approval, at: Date.now() };
+    }),
+  );
+  const lags = await Promise.all(
+    answered.map(async ({ approval, at }) => {
+      const approved = ({ type, data }: { type: string; data: { approval?: string | null } }) =>
+        type === "xor.approval.approved" && data.approval === approval;
+      return (await follower.until(approved)).at - at;
+    }),
+  );
+  for (const id of ids) expect((await on.api.finished(id)).state).toBe("succeeded");
+  return spread(lags);
 }

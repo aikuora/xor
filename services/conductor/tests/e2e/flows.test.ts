@@ -1,17 +1,26 @@
 // Flows 2, 3 and 1 through the engine's APIs alone, end to end on one machine: the local stack
 // under a Compose project of the test's own, `xor-e2e-flows-<pid>`, with the governance client the
 // test drives registered and a short time for egress to read a model's answer, removed when it
-// ends. The operator creates a team project trusting Dex for its end users and makes two people
-// its project admins at the team issuer; both sign in as a governance client, with PKCE, the
-// redirect read and never followed (`governance.ts`, `providers.ts`); the review setting holds a
-// deploy naming its person and one naming no one; the first admin enters both keys sealed in the
-// test and adds the test app; its end user asks the agent for a write, which waits with its tree
-// and leaves once approved, recorded first, and nothing leaves when the record store refuses or the
-// end user rejects. Throughout, the operator follows the feed, its stream cut and resumed
-// (`feed.ts`). An invitation project is then governed through Dex's login form. Each step is a test
-// of its own, named for the user it acts as, going on from where the one before left the stack.
-// `moon run repo:e2e` runs it; it needs Docker.
+// ends. The operator creates a team project trusting Dex for its end users and makes two people its
+// project admins at the team issuer; both sign in as a governance client, with PKCE, the redirect
+// read and never followed (`governance.ts`, `providers.ts`); the review setting holds a deploy
+// naming its person and one naming no one; the first admin enters both keys sealed in the test and
+// adds the test app; its end user asks the agent for a write, which waits with its tree and leaves
+// once approved, recorded first, and nothing leaves when the record store refuses or the end user
+// rejects. Throughout, the operator follows the feed, its stream cut and resumed (`feed.ts`). An
+// invitation project is then governed through Dex's login form. Then come the walls (`walls.ts`), a
+// client reconnecting, `conductor` and `egress` lost mid-answer (`agents.ts`), the metering
+// (`usage.ts`) and both keys revoked. Two searches close it: for every secret, governance tokens,
+// codes, verifiers and the engine's client assertions among them, in every log, row, answer, prompt
+// and event (`search.ts`); and for any note text, issuer, subject or email in the feed's events and
+// the operation API's answers. Each step is a test of its own, named for the user it acts as, going
+// on from where the one before left the stack. With XOR_E2E_MEASURE=1 it also measures the time
+// added per tool call and the queue's wait (`latency.ts`), and an event's arrival on an open
+// stream, an exchange, 50 writes at once, a component compiled again and the stack's start
+// (`measure.ts`), written to target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
@@ -20,7 +29,7 @@ import type { Agents } from "./agents.ts";
 import { TestApp } from "./app.ts";
 import type { DexClient, DexUser } from "./app.ts";
 import type { Fixture } from "./bundle.ts";
-import { Platform, notesWith } from "./calls.ts";
+import { Platform, notesIn, notesWith } from "./calls.ts";
 import { Follower, paged } from "./feed.ts";
 import type { Operator } from "./feed.ts";
 import { notes } from "./fixtures/notes.ts";
@@ -34,19 +43,45 @@ import {
   listModelProviders,
   readGovernor,
   readReview,
+  readRevocation,
   readWaitingChanges,
 } from "./generated/governance.ts";
 import type { ActRequest } from "./generated/governance.ts";
-import { createDeployCredential, createProject } from "./generated/operation.ts";
+import {
+  createDeployCredential,
+  createProject,
+  listSessions,
+  readEngineKey,
+  readUsage,
+  traceSession,
+} from "./generated/operation.ts";
+import { readTokenKeys } from "./generated/platform.ts";
 import { CLIENT, CLIENTS, Governor, signedIn } from "./governance.ts";
 import type { At, Made } from "./governance.ts";
+import { measured } from "./latency.ts";
+import { arrivals, exchanges, recompiles, writes } from "./measure.ts";
 import { TestModel } from "./model.ts";
 import { waitsWithItsTree } from "./notes.ts";
 import { dex, teamIssuer } from "./providers.ts";
 import { sealed } from "./seal.ts";
+import {
+  TOKEN,
+  echoed,
+  engineKeySought,
+  formsOf,
+  found,
+  governanceSought,
+  mounting,
+  signingKeyForms,
+  signingKeyId,
+  stackKeys,
+} from "./search.ts";
+import type { Places, Sought } from "./search.ts";
 import { client } from "./sessions.ts";
-import { Stack } from "./stack.ts";
+import { ROOT, Stack } from "./stack.ts";
 import { Talk } from "./talk.ts";
+import * as usage from "./usage.ts";
+import { onlyTls, processesWalled, sandboxWalled } from "./walls.ts";
 
 /** How long egress reads a model's answer, and so how soon a call it lost is asked again: past any
  * answer the test holds. */
@@ -55,6 +90,14 @@ const MODEL_CALL_TIME = "45s";
 const PROVIDER = { name: "anthropic", kind: "anthropic" } as const;
 /** The connector's host in the version whose deploy named no one. */
 const MOVED_HOST = "notes.e2e.example";
+/** What the notes fixture's tools say when the notes API refuses, and what its copy whose words
+ * changed says instead. */
+const SAID = "the notes API answered";
+const SAID_NEWER = "the notes API refused the note, answering";
+/** How long `sandbox`'s process of the project may take to exit once its work ends: past its 30
+ * seconds idle with a poll to spare. */
+const IDLED_WITHIN = 90_000;
+const SCRATCH = join(ROOT, "target", "e2e", "flows");
 /** An app's secret as the platform makes it: a random UUID. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The kinds the operator reads in the team project's feed over flows 2, 3 and 1. */
@@ -121,6 +164,8 @@ interface Run {
   started: { at: Date; upMs: number };
   project?: string;
   admins?: Admins;
+  /** The deploy credential naming no one, which CI would use. */
+  unnamed?: string;
   app?: TestApp;
   /** The test app's secret, which the project admin was shown once. */
   appSecret?: string;
@@ -142,6 +187,14 @@ function teamAt(run: Run): At {
 function atHost(fixture: Fixture, host: string): Fixture {
   const connectors = fixture.manifest.connectors.map((connector) => ({ ...connector, host }));
   return { ...fixture, manifest: { ...fixture.manifest, connectors } };
+}
+
+/** The notes fixture of the version whose deploy named no one, with its tools' words changed and
+ * its declarations the same. */
+function reworded(): Fixture {
+  const moved = atHost(notes, MOVED_HOST);
+  expect(moved.tools).toContain(SAID);
+  return { ...moved, tools: moved.tools.replaceAll(SAID, SAID_NEWER) };
 }
 
 /** The approval of the changes now waiting in `project`, as `governor` reads them. */
@@ -169,6 +222,20 @@ async function credentialFor(
   const issued = await createDeployCredential(project, body, run.operator);
   if (issued.status !== 201) throw new Error(`createDeployCredential answered ${issued.status}`);
   return issued.data.credential;
+}
+
+/** Revokes as `governor` the credential `request` names, and waits until its revocation is
+ * confirmed: its id. */
+async function revokedBy(governor: Governor, request: ActRequest): Promise<string> {
+  const revoked = await governor.act(request);
+  if (revoked.status !== 200) throw new Error(`the revocation answered ${revoked.status}`);
+  const id = need(revoked.data.revocation_id ?? undefined, "revocation");
+  await expect
+    .poll(async () => (await readRevocation(governor.at.project, id, governor.as)).data, {
+      timeout: 30_000,
+    })
+    .toMatchObject({ state: "confirmed" });
+  return id;
 }
 
 /** Quality attribute 4: while the record store refuses every external call's entry, an approved
@@ -237,10 +304,135 @@ async function followed(run: Run, project: string): Promise<Event[]> {
   return pages.filter((event) => event.source.endsWith(source));
 }
 
+/** Every place the stack, the model and the test keep text, by its name: each container's log and
+ * OpenBao's audit log; each container's configuration but the notes API's, the external system
+ * that holds its own keys; both databases; every answer the test was given, but the one that
+ * showed the app's secret; every prompt; and every event of the feed. */
+async function placesOf(run: Run, events: Event[]): Promise<Map<string, string[]>> {
+  const { stack } = run;
+  const places = new Map<string, string[]>();
+  for (const [name, log] of await stack.logs()) places.set(`the log of ${name}`, [log]);
+  const configurations = await stack.configurations();
+  configurations.delete(`${stack.name}-notes-1`);
+  for (const [name, inspected] of configurations) {
+    places.set(`the configuration of ${name}`, [inspected]);
+  }
+  for (const database of ["postgres", "vault"]) {
+    places.set(`the database ${database}`, [await stack.dump(database)]);
+  }
+  const { agents: on, talk } = need(run.talking, "talk");
+  const secret = need(run.appSecret, "app secret");
+  const governed = run.governed.filter((answer) => !answer.includes(secret));
+  expect(run.governed.length - governed.length).toBe(1);
+  const answers = [...on.api.answers, ...governed, ...run.operator.kept, ...talk.given];
+  expect(answers.filter((answer) => TOKEN.test(answer))).toEqual([]);
+  places.set("an answer", answers);
+  places.set(
+    "a prompt",
+    (await run.model.requests()).map((request) => request.body),
+  );
+  places.set(
+    "an event",
+    events.map((event) => JSON.stringify(event)),
+  );
+  return places;
+}
+
+/** The header every platform token begins with, in base64url, as the end user's has it: EdDSA,
+ * `at+jwt` and the thumbprint of the key in conductor's file, which the platform publishes. */
+async function tokenHeader(run: Run, file: string): Promise<string> {
+  const [header = ""] = (await need(run.app, "test app").token()).split(".");
+  const kid = signingKeyId(file);
+  expect(JSON.parse(Buffer.from(header, "base64url").toString("utf8"))).toEqual({
+    alg: "EdDSA",
+    typ: "at+jwt",
+    kid,
+  });
+  const published = await readTokenKeys({ platform: run.platform });
+  expect(JSON.stringify(published.data)).toContain(`"kid":"${kid}"`);
+  return header;
+}
+
+/** Every secret the flow handled or the stack made, each in every form an echo could carry it. */
+async function secretsOf(run: Run): Promise<Sought[]> {
+  const { stack } = run;
+  const configurations = await stack.configurations();
+  expect(mounting(configurations, "/token-keys")).toEqual([`${stack.name}-conductor-1`]);
+  const listed = await stack.sql("postgres", "SELECT project_id FROM project");
+  const projects = listed.split("\n").filter((id) => id !== "");
+  const engine = await readEngineKey(run.operator);
+  if (engine.status !== 200) throw new Error(`readEngineKey answered ${engine.status}`);
+  const file = await stack.tokenKeys();
+  const header = await tokenHeader(run, file);
+  const { tokens, codes, verifiers } = run.made;
+  // Each sign-in made a verifier and a code at its provider, and each that was not refused a code
+  // of the platform's, of which only those not made for an act traded for a token.
+  expect(codes.length).toBeGreaterThan(verifiers.length);
+  expect(verifiers.length).toBeGreaterThan(tokens.length);
+  expect(tokens.length).toBeGreaterThan(0);
+  return [
+    ...(await stackKeys(stack, configurations, projects)),
+    ...(await engineKeySought(stack, configurations, engine.data.kid)),
+    ...governanceSought(run.made),
+    { name: "the notes API's key", forms: formsOf(run.notesKey) },
+    { name: "the model key", forms: formsOf(run.modelKey) },
+    { name: "the test app's secret", forms: formsOf(need(run.appSecret, "app secret")) },
+    { name: "the platform tokens' signing key", forms: signingKeyForms(file) },
+    { name: "the platform tokens' header", forms: new Map([["in base64url", header]]) },
+  ];
+}
+
+/** What the operation API answers of the team project's sessions, their traces and its usage,
+ * read now for the second search, beside every answer it gave over the flow. */
+async function operationAnswers(run: Run, project: string): Promise<string[]> {
+  const listed = await listSessions(project, {}, run.operator);
+  if (listed.status !== 200) throw new Error(`listSessions answered ${listed.status}`);
+  for (const session of listed.data.sessions) {
+    expect((await traceSession(project, session.id, run.operator)).status).toBe(200);
+  }
+  const period = { from: run.started.at.toISOString(), to: new Date().toISOString() };
+  expect((await readUsage(project, period, run.operator)).status).toBe(200);
+  return run.operator.kept;
+}
+
+/** Every note text the flow asked to write, kept or not, and every issuer, subject and email of
+ * its people, each in every form an echo could carry it. */
+async function personalOf(run: Run): Promise<Sought[]> {
+  const asked = await run.stack.sql(
+    "postgres",
+    "SELECT DISTINCT input->>'text' FROM run WHERE tool = 'add_note' AND input ? 'text'",
+  );
+  const texts = [
+    ...asked.split("\n"),
+    ...(await notesIn(run.notes, run.notesKey)).map((note) => note.text),
+  ];
+  expect(texts.length).toBeGreaterThan(0);
+  const people = await run.stack.sql("postgres", "SELECT DISTINCT subject FROM person");
+  const each = (kind: string, values: string[]): Sought[] =>
+    [...new Set(values.filter((one) => one !== ""))].map((one, index) => ({
+      name: `${kind} ${index + 1}`,
+      forms: formsOf(one),
+    }));
+  return [
+    ...each("note text", texts),
+    ...each("issuer", [run.dex.issuer, run.team.issuer]),
+    ...each("subject", [...people.split("\n"), ...run.subjects]),
+    ...each("email", [run.admin.email, run.visitor.email]),
+  ];
+}
+
+/** Writes `figures` as `name` beside the stack's other measurements, and prints them. */
+async function written(name: string, figures: unknown): Promise<void> {
+  const text = JSON.stringify(figures);
+  await mkdir(SCRATCH, { recursive: true });
+  await writeFile(join(SCRATCH, name), `${text}\n`);
+  console.log(text);
+}
+
 describe("flows", () => {
   const stack = new Stack(`xor-e2e-flows-${process.pid}`, "", MODEL_CALL_TIME, CLIENTS);
   let run: Run | undefined;
-  const { step } = flow(() => run);
+  const { step, measure } = flow(() => run);
 
   beforeAll(async () => {
     const at = new Date();
@@ -423,6 +615,7 @@ describe("flows", () => {
     async (on) => {
       const { first, second } = admins(on);
       const credential = await credentialFor(on, project(on));
+      on.unnamed = credential;
       const at = { platform: on.platform, project: project(on), credential };
       const version = await deployed(at, atHost(notes, MOVED_HOST));
       expect(version).toMatchObject({
@@ -626,6 +819,181 @@ describe("flows", () => {
         data: { kind: "approve_changes", state: "performed" },
       });
       expect(await waitingIn(id, admin)).toMatchObject({ changes: [] });
+    },
+  );
+
+  step("an attacker on each network meets only TLS 1.3 with the stack's authority", async (on) => {
+    await onlyTls(on.stack);
+  });
+
+  step("an attacker in sandbox's network reaches no store and not the internet", async (on) => {
+    await sandboxWalled(on.stack);
+  });
+
+  step(
+    "the end user's call runs in a process walled from another's and from sandbox's own",
+    async (on) => {
+      const { agents: run } = talking(on);
+      expect((await run.api.called(`walled in ${process.pid}`)).state).toBe("succeeded");
+      await processesWalled(on.stack, project(on));
+    },
+  );
+
+  step("the end user's model still makes a write a note told it to make wait", async (on) => {
+    await agents.aWriteStillWaits(talking(on).agents);
+  });
+
+  step(
+    "the end user's client reconnecting mid-answer gets every durable event once",
+    async (on) => {
+      await agents.reconnected(talking(on).agents, talking(on).talk);
+    },
+  );
+
+  step(
+    "the end user's turn reads the answer egress recorded once conductor comes back mid-answer",
+    async (on) => {
+      await agents.conductorStopped(talking(on).agents, talking(on).talk);
+    },
+  );
+
+  step(
+    "the end user's model call egress lost mid-answer is asked again, as a new attempt",
+    async (on) => {
+      await agents.egressStopped(talking(on).agents, talking(on).talk);
+    },
+  );
+
+  step(
+    "the operator's usage meters each answered model call once, as the model reported it",
+    async (on) => {
+      await agents.reconciled(talking(on).agents);
+    },
+  );
+
+  step("the operator's usage meters every call once, as the record says", async (on) => {
+    const metered = {
+      stack: on.stack,
+      platform: on.platform,
+      operator: on.operator.bearer,
+      project: project(on),
+    };
+    await usage.reconciled(metered, on.started.at);
+  });
+
+  measure(
+    "measures the time the platform adds per tool call and the queue's wait, 50 at once",
+    async (on) => {
+      // The first 50 meet `sandbox` starting the project's process again after it idled out, so it
+      // loads the project's kept compiled component; the next 50 follow at once.
+      const { agents: run } = talking(on);
+      await on.stack.idled(project(on), IDLED_WITHIN);
+      const cold = await measured(run);
+      const warm = await measured(run);
+      await written("latency.json", { cold, warm });
+    },
+  );
+
+  measure(
+    "measures an event's arrival on an open stream, an exchange, 50 writes at once, a component compiled again and a local start",
+    async (on) => {
+      const { agents: run } = talking(on);
+      const arrived = await arrivals(run, need(on.feed.second, "resumed stream"));
+      const exchange = await exchanges(need(on.app, "test app"));
+      const approved = await writes(run);
+      const credential = need(on.unnamed, "deploy credential naming no one");
+      const recompiled = await recompiles(run, async () => {
+        const at = { platform: on.platform, project: project(on), credential };
+        const newer = await deployed(at, reworded());
+        expect(newer).toMatchObject({ state: "active", changes: [] });
+      });
+      const { upMs } = on.started;
+      await written("measured.json", { arrived, exchange, writes: approved, recompiled, upMs });
+    },
+  );
+
+  step(
+    "the end user's every model call carries the key entered, and no prompt holds either key",
+    async (on) => {
+      const forms = new Map([...formsOf(on.notesKey), ...formsOf(on.modelKey)]);
+      await agents.keyOnlyInItsHeader(talking(on).agents, on.modelKey, (...texts) =>
+        echoed(forms, ...texts),
+      );
+    },
+  );
+
+  step(
+    "the first project admin revokes the model key, and the end user's next turn sends no model call",
+    async (on) => {
+      const { first } = admins(on);
+      await revokedBy(first, { kind: "revoke_credential", purpose: "model", provider: PROVIDER });
+      await agents.refusedOnceRevoked(talking(on).agents, talking(on).talk);
+    },
+  );
+
+  step(
+    "the first project admin revokes the notes key, and the end user's next call leaves nothing",
+    async (on) => {
+      const { first, firstId, secondId } = admins(on);
+      const { agents: run } = talking(on);
+      const id = project(on);
+      const revocation = await revokedBy(first, { kind: "revoke_credential", connector: "notes" });
+      const note = `after the revocation ${process.pid}`;
+      const done = await run.api.called(note);
+      expect(done.state).toBe("failed");
+      expect(await notesWith(on.notes, on.notesKey, note)).toEqual([]);
+      const refused = await on.stack.sql(
+        "postgres",
+        `SELECT count(*) FROM record_entry WHERE project_id = ${literal(id)}
+           AND run_id = ${literal(done.id)} AND kind = 'call.refused'
+           AND revocation_id = ${literal(revocation)}`,
+      );
+      expect(refused).toBe("1");
+      // The acts of a person no run or session holds, each with the project admin who acted.
+      const acted = await on.stack.sql(
+        "postgres",
+        `SELECT string_agg(kind || ' ' || person_id, ', ' ORDER BY id) FROM record_entry
+         WHERE project_id = ${literal(id)} AND person_id IS NOT NULL AND run_id IS NULL
+           AND session_id IS NULL`,
+      );
+      const by = (kind: string, person: string) => `${kind} ${person}`;
+      expect(acted.split(", ")).toEqual([
+        by("review.changed", firstId),
+        by("deploy_credential.issued", firstId),
+        by("version.deployed", firstId),
+        by("changes.refused", firstId),
+        by("changes.approved", secondId),
+        by("changes.reviewed", firstId),
+        by("changes.refused", firstId),
+        by("changes.approved", secondId),
+        by("credential.entered", firstId),
+        by("credential.entered", firstId),
+        by("app.added", firstId),
+        by("credential.revoked", firstId),
+        by("credential.revoked", firstId),
+      ]);
+    },
+  );
+
+  step(
+    "the searches find no secret in any log, row, answer, prompt or event, and no content or personal data in the feed or the operation API",
+    async (on) => {
+      const id = project(on);
+      const events = await followed(on, id);
+      const feed = [
+        ...(await paged(on.operator)),
+        ...on.feed.first.arrived.map(({ event }) => event),
+        ...need(on.feed.second, "resumed stream").arrived.map(({ event }) => event),
+      ];
+      expect(events.length).toBeGreaterThan(0);
+      const places = await placesOf(on, feed);
+      expect(found(places, await secretsOf(on))).toEqual([]);
+      const answers = await operationAnswers(on, id);
+      const apart: Places = new Map([
+        ["an event of the feed", feed.map((event) => JSON.stringify(event))],
+        ["an answer of the operation API", answers],
+      ]);
+      expect(found(apart, await personalOf(on))).toEqual([]);
     },
   );
 });

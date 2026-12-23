@@ -6,9 +6,10 @@
 // with the calls recorded in the order both happened, since every list is the same request.
 // Together they span the model step's outcome to the call reaching the external system, the
 // tool's own code up to its call included, which the platform does not add, so the sum is an upper
-// bound of what it adds. Run on demand with XOR_E2E_MEASURE=1, twice in a row: the first time once
-// `sandbox`'s process of the project idled out, so it starts again and loads the project's kept
-// compiled component, and the second at once after.
+// bound of what it adds. The queue's wait of each run is from the run made to its start recorded,
+// when a worker of `sandbox` took it. Run on demand with XOR_E2E_MEASURE=1, twice in a row: the
+// first time once `sandbox`'s process of the project idled out, so it starts again and loads the
+// project's kept compiled component, and the second at once after.
 import { expect } from "vite-plus/test";
 
 import { AGENT } from "./agents.ts";
@@ -55,12 +56,15 @@ export interface Latency {
    * its kept compiled component or compiling it, or taking it from its cache, and instantiating
    * it. */
   startup: Spread;
+  /** From the run made to its start recorded: the queue's wait. */
+  queued: Spread;
 }
 
 /** One call, in milliseconds since the epoch, and its tool's start in `sandbox`. */
 interface Timed {
   outcome: number;
   run: number;
+  started: number;
   recorded: number;
   startup: number;
 }
@@ -73,11 +77,14 @@ async function timed(run: Agents, talks: Talk[]): Promise<Timed[]> {
     `SELECT coalesce(json_agg(json_build_object(
          'outcome', extract(epoch FROM o.recorded_at) * 1000,
          'run', extract(epoch FROM r.created_at) * 1000,
+         'started', extract(epoch FROM s.recorded_at) * 1000,
          'recorded', extract(epoch FROM x.recorded_at) * 1000,
          'startup', r.startup_micros / 1000.0) ORDER BY x.recorded_at), '[]')
        FROM run r
        JOIN record_entry x ON x.project_id = r.project_id AND x.run_id = r.id
         AND x.kind = 'external_call'
+       JOIN record_entry s ON s.project_id = r.project_id AND s.run_id = r.id
+        AND s.kind = 'run.started'
        JOIN record_entry o ON o.project_id = r.project_id AND o.session_id = r.session_id
         AND o.kind = 'model_call.answered'
         AND o.session_step ~ ('^' || regexp_replace(r.session_step, '/c[0-9]+$', '') || '/[0-9]+$')
@@ -117,5 +124,6 @@ export async function measured(run: Agents): Promise<Latency> {
     toRecorded: spread(calls.map((call) => call.recorded - call.run)),
     toSent: spread(sent),
     startup: spread(calls.map((call) => call.startup)),
+    queued: spread(calls.map((call) => call.started - call.run)),
   };
 }
