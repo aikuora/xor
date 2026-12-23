@@ -123,8 +123,8 @@ async fn finish_handler(
     let Some((project, version)) = ids(&project, &version) else {
         return error(StatusCode::CONFLICT, NOT_BUILDING);
     };
-    let approvals = &platform.governance;
-    match finish_build(&platform.deploys, approvals, &project, &version, reported).await {
+    let stores = (&platform.deploys, &platform.governance, &platform.record);
+    match finish_build(stores, &project, &version, reported).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(FinishError::NotBuilding) => error(StatusCode::CONFLICT, NOT_BUILDING),
         Err(FinishError::OtherComponent) => error(

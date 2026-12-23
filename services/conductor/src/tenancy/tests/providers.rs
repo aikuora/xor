@@ -473,11 +473,9 @@ async fn made(store: &PgTenancy) -> crate::ids::ProjectId {
     let operator = store.operator(&operator).await.unwrap().unwrap();
     let providers = [(ISSUER.to_owned(), "xor-acme".to_owned())];
     let project = NewProject::parse("acme", &providers, Issuers::Https).unwrap();
-    store
-        .create_project(&operator, &project)
-        .await
-        .unwrap()
-        .project
+    let (work, created) = store.create_project(&operator, &project).await.unwrap();
+    work.commit().await.unwrap();
+    created.project
 }
 
 #[tokio::test]

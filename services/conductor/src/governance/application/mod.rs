@@ -1,6 +1,6 @@
-//! Governance's use cases: deciding a tool call from its Grant, approving a version's changes,
-//! revoking a Grant, and, in `approvals`, opening, showing, answering and expiring the approval of a
-//! step's exact effect.
+//! Governance's use cases: deciding a tool call from its Grant, recording an approval opened,
+//! approving a version's changes, revoking a Grant, and, in `approvals`, opening, showing,
+//! answering and expiring the approval of a step's exact effect.
 
 mod approvals;
 mod changes;
@@ -15,11 +15,11 @@ pub use changes::{
 };
 pub use revocations::{RevokeRefusal, revocation, revoke};
 
-use crate::database::StoreError;
-use crate::ids::ProjectId;
+use crate::database::{StoreError, Work};
+use crate::ids::{PersonId, ProjectId, RunId, StepId};
 
-use super::domain::{Decided, ToolName};
-use super::ports::{GovernanceStore, Versions};
+use super::domain::{ApprovalState, Decided, ToolName};
+use super::ports::{Answer, ApprovalRecorder, GovernanceStore, Versions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecideError {
@@ -70,4 +70,22 @@ pub async fn decide(
         grants,
         version: Some(newest.version),
     })
+}
+
+/// Records, as part of `work`, that the approval of `run`'s step `step` opened and waits for
+/// `person`, who asked: the last thing its transaction writes, once every row it moves is held.
+pub async fn record_opened(
+    recorder: &impl ApprovalRecorder,
+    work: &mut Work,
+    project: &ProjectId,
+    (run, step, person): (&RunId, &StepId, Option<&PersonId>),
+) -> Result<(), StoreError> {
+    let pending = Answer {
+        run,
+        step: Some(step),
+        state: ApprovalState::Pending,
+        asked: person,
+        answered: None,
+    };
+    recorder.record_answer(work, project, pending).await
 }

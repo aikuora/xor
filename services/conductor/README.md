@@ -78,7 +78,7 @@ flowchart LR
   runs -- "decide, open a step's approval, cancel those of the runs a revocation fails" --> governance
   runs -- "the SHA-256 of a version's component" --> deploys
   governance -- "let an approved step leave, queue its run, end one rejected or expired, fail the runs a revocation stops, whose run is it?" --> runs
-  governance -- "record answers, expiries, refusals and revocations, are its calls done with?" --> record
+  governance -- "record approvals opened, answers, expiries, refusals, revocations and approved changes, are its calls done with?" --> record
   governance -- "the newest version, its uses and a tool's description" --> deploys
   governance -- "show an approval in its tree, the tree it was shown in" --> trees
   trees["trees: interface trees"]
@@ -99,6 +99,8 @@ flowchart LR
   vault(["vault"])
   egress(["egress"])
   deploys -- "may this credential deploy? how many project admins?" --> tenancy
+  deploys -- "record a version deployed, built or refused" --> record
+  tenancy -- "record a project or a deploy credential made" --> record
   deploys -- "what was approved" --> governance
   deploys -- "is a model provider's key entered?" --> credentials
   tenancy -- "project key, sealed client secret" --> vault
@@ -151,9 +153,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   checks that token, holding its app and person, then holds the run's row and then the approval's,
   checks the person, the state, the expiry and the version, takes the
   node's action from conductor's own copy of the tree, marks the approval with who answered with
-  which node of which version, records the answer with the person who asked and the node, and lets
-  the step leave, queueing the run if its attempt already ended waiting, or ends the step and the
-  run as `rejected`, in one transaction; an answer to an approval answered, expired or cancelled,
+  which node of which version, lets the step leave, queueing the run if its attempt already ended
+  waiting, or ends the step and the run as `rejected`, and records the answer with the person who
+  asked and the node, in one transaction; an answer to an approval answered, expired or cancelled,
   naming another version, or a node that is no action of the tree is refused (`409`), so of
   concurrent answers exactly one counts. A read or an answer of an approval past its lifetime
   expires it first, and a sweep every minute expires the others, each in a transaction that holds
@@ -245,16 +247,32 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   not a JSON object without NUL characters, which answers `400` (`invalid`), and a read of a tool
   call that is not the token's person's, are recorded with that person, within the record's cap. A tool call's run is stored,
   and a tool call read, in a transaction that first checks the token still counts.
-- **record** owns `record_entry` and `record_content`: an entry per approval's answer
-  (`approval.approved` or `approval.rejected`) or expiry (`approval.expired`), per external call
+- **record** owns `record_entry`, `record_content` and `chain_head`: an entry per approval opened
+  (`approval.pending`), answered (`approval.approved` or `approval.rejected`) or expired
+  (`approval.expired`), per external call
   (its content, the call's body, kept apart) and per external call's answer (its content, the
   answer with the credential struck), per run's first start (`run.started`, once per run), per
   attempt of a run that ended waiting (`run.waiting`), per finished run, per redemption of an
   invitation,
-  per approval of a version's changes, per credential entered, per revocation, per app added or
-  removed, per call a revocation refused and per call marked uncertain. Entries are never updated or
-  deleted, except by the
-  retention role once a year old. An entry names the run it is about; for a refused sign-in to
+  per approval of a version's changes, naming the version, per credential entered, per revocation,
+  per app added or removed, per call a revocation refused and per call marked uncertain; per project
+  an operator made (`project.created`) and deploy credential it was issued
+  (`deploy_credential.issued`), each naming the operator, never a person; and per version uploaded
+  (`version.deployed`) and per build's end (`version.built`, or `version.refused` with the refusal's
+  code, `build` when the build refused the bundle and `manifest` when the manifest it read does not
+  follow the project format), each naming the version. Each of these is written in the transaction
+  of the change it records. Entries are never updated or deleted, except by the
+  retention role once a year old. Each project's entries are numbered (`seq`) in the order they
+  commit, with no gap: every append moves the project's chain head (`chain_head`), made by its
+  first append, and writes its number, and its transaction holds the head's row until it commits.
+  So a transaction takes every other lock it needs before its first append, and none after: a call
+  marks its step sent, and its outcome marks it answered, before their entries; a model call's
+  outcome holds its session's row before its entry; an answer lets its step leave or ends its run
+  before it records the answer; and an approval opened is recorded last, once its session's row is
+  held. An entry refused as one already recorded takes no number, since it is tried in a savepoint
+  rolled back with it. Each append also notifies `xor_record` with its project's id, delivered at
+  commit. Entries recorded before numbering keep no `seq`. An entry names the run it is about; for
+  a refused sign-in to
   `console`, the issuer and subject of the person refused; for what a project admin did, the person
   who acted; for a model call, the person of its session; and for a revocation and each refusal it
   caused, the revocation. An approval's answer names the person who asked, the person who answered,
@@ -288,7 +306,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   them alone, either ended before they are read or waits until the entry commits. A run's call
   carries the sequence its request names, unique per run, so two calls asked at once cannot both
   take one sequence, and a call recorded through a revocation is marked uncertain by its sequence. An entry about what a project
-  admin did is written in the transaction of what they did (`record_act`). A model call is recorded
+  admin did is written in the transaction of what they did (`record_act`), and so is a change of
+  state of tenancy, deploys or governance (`record_change`). A model call is recorded
   before it leaves, naming its agent session, session step (`t<turn>/a<answer>/<attempt>`), agent,
   provider by its declared name and kind, and model, with its prompt's fingerprint as its content,
   only as the current model step of a running turn of its session, for the agent that turn asks, on
@@ -317,7 +336,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   attempt's end in runs' transaction, `record_act`, `record_answer`, `record_refused`,
   `record_caller_refused`, `record_failed_runs`, `settled`, `model_calls_settled`, `record_refused_sign_in`,
   `refused_sign_ins`, `session_model_steps`, `lose_model_call`, `model_call_limit`, `ModelCallTime`,
-  `record_event_in`, an entry in another module's transaction, `step_answer`, `Turns`, and the
+  `record_event_in`, an entry in another module's transaction, `record_change`, a change of
+  state in the transaction of the module that made it, `step_answer`, `Turns`, and the
   record, model-call and outcome routes.
 - **metering** owns `usage`: one row per record entry, meter and kind, each with a quantity above
   zero and the person who asked, none for usage metered before people were known. Three meters:
@@ -343,7 +363,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   set `XOR_CONDUCTOR_LOCAL_ISSUERS`, and the platform's client id there (1 to 255 printable
   characters without whitespace), set only then, and the invitation of its first project admin,
   whose path is that admin's page of `console`, `/console/<project>/invitations/<token>`; a deploy credential lets a builder deploy one project for an hour, and another operator's
-  project is not found. Each provider's client secret is sealed by the operator's tool for the
+  project is not found; each project and deploy credential is recorded with the operator who made
+  it, in the transaction that makes it. Each provider's client secret is sealed by the operator's
+  tool for the
   project's key and stored once: the sealing route answers the project's key, which tenancy reads
   from `vault` through its `CredentialStore` port, with a fresh random ticket kept on the
   provider's row, replacing any earlier one; the client-secret route accepts a sealed secret only
@@ -381,7 +403,8 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   manifest names the component's SHA-256. The result makes the version active, in one transaction
   with the version's row held, only if the stored component has that SHA-256; otherwise it answers
   409 and the version still builds, so it is handed out again. The component of an active version
-  is answered to `sandbox` by its version, for that version's runs. The manifest it
+  is answered to `sandbox` by its version, for that version's runs. An upload is recorded as
+  deployed, and a build's end as built or refused, in the transaction that keeps it. The manifest it
   reports is read into the project format: a manifest over `sandbox`'s 262,144 bytes refuses the
   version naming that limit, even when every field is within its own, an unknown format or field
   refuses it, naming it, and so do names, hosts, paths or references outside the format's rules or
@@ -765,6 +788,8 @@ erDiagram
   RUN ||--o{ RECORD_ENTRY : "leaves"
   RECORD_ENTRY |o--o| RECORD_CONTENT : "points to"
   RECORD_ENTRY ||--o{ USAGE : "meters"
+  CHAIN_HEAD ||--o{ RECORD_ENTRY : "numbers, per project"
+  VERSION |o--o{ RECORD_ENTRY : "is recorded deployed, built, refused or approved as"
   SESSION ||--o{ SESSION_EVENT : "keeps"
   PERSON |o--o{ SESSION : "opens"
   PERSON |o--o{ RUN : "is acted for by"
@@ -805,9 +830,12 @@ erDiagram
   asked, and for an approval and the call it let out the person who approved, with the tree's
   version and node; and a model call's entries its agent session, session step,
   agent, provider, provider kind and model, a model call unique per session step and its outcome
-  (answered, failed or uncertain) too, an answer its finish. `xor_conductor` cannot
+  (answered, failed or uncertain) too, an answer its finish; its `seq`, unique per project; and the
+  operator who made it and the version it is about, when it has them. `xor_conductor` cannot
   change or delete either; it may only run `erase_record_content`, which deletes one entry's content
   for a privacy erasure, a function no code calls yet.
+- **chain_head:** each project's last `seq`, which only that project's appends move.
+  `xor_conductor` may read, add and update rows.
 - **usage:** what a record entry metered: its entry, meter, kind and quantity, above zero, unique
   per entry, meter and kind, each meter with its own kinds, when it was metered, and the person
   who asked (none for usage metered before usage kept people), kept apart from the record, whose

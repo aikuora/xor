@@ -10,7 +10,10 @@ use protocol::{ModelProvider, Usage};
 
 use crate::database::{StoreError, Work};
 use crate::governance::{Called, Endpoint, Standing, ToolName};
-use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RevocationId, RunId, StepId};
+use crate::ids::{
+    AgentSessionId, ApprovalId, OperatorId, PersonId, ProjectId, RevocationId, RunId, StepId,
+    VersionId,
+};
 use crate::metering::Execution;
 use crate::runs::{RunCall, Sent, Step, StepState};
 
@@ -31,6 +34,10 @@ pub struct NewEntry<'a> {
     pub person: Option<Vouched<'a>>,
     /// The person who acted, for what a project admin did.
     pub actor: Option<&'a PersonId>,
+    /// The operator who acted, for what an operator did; never a person.
+    pub operator: Option<&'a OperatorId>,
+    /// The version it is about.
+    pub version: Option<&'a VersionId>,
     /// The revocation it is about, or that caused a refusal.
     pub revocation: Option<&'a RevocationId>,
     pub kind: EntryKind,
@@ -346,6 +353,14 @@ pub trait Turns: Send + Sync {
         project: &'a ProjectId,
         session: &'a AgentSessionId,
     ) -> Pending<'a, Option<PersonId>>;
+
+    /// Holds `session`'s row as part of `work` until it ends, whatever its state.
+    fn hold<'a>(
+        &'a self,
+        work: &'a mut Work,
+        project: &'a ProjectId,
+        session: &'a AgentSessionId,
+    ) -> Pending<'a, ()>;
 
     /// Queues `session`'s turn again, as part of `work`, once a model call of it has its outcome.
     fn requeue<'a>(

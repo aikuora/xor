@@ -137,23 +137,27 @@ async fn newest(connection: &mut PgConnection) -> Result<Option<Kept>, StoreErro
 }
 
 impl DeploysStore for PgDeploys {
-    async fn add_version(&self, project: &ProjectId, bundle: &str) -> Result<u32, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
+    async fn add_version(
+        &self,
+        project: &ProjectId,
+        bundle: &str,
+    ) -> Result<(Work, (VersionId, u32)), StoreError> {
+        let mut work = Work::begin(&self.pool, project).await?;
         sqlx::query(NUMBERING_LOCK)
             .bind(project.as_str())
-            .execute(&mut *transaction)
+            .execute(work.connection())
             .await?;
-        let added: i32 = sqlx::query_scalar(
+        let (id, added): (String, i32) = sqlx::query_as(
             "INSERT INTO version (project_id, number, state, bundle)
              SELECT $1::uuid, coalesce(max(number), 0) + 1, 'building', $2 FROM version
-             RETURNING number",
+             RETURNING id::text, number",
         )
         .bind(project.as_str())
         .bind(bundle)
-        .fetch_one(&mut *transaction)
+        .fetch_one(work.connection())
         .await?;
-        transaction.commit().await?;
-        number(added)
+        let version = VersionId::parse(&id).map_err(|error| unknown(&error.0))?;
+        Ok((work, (version, number(added)?)))
     }
 
     async fn version(
@@ -236,7 +240,7 @@ impl DeploysStore for PgDeploys {
         project: &ProjectId,
         version: &VersionId,
         finished: &Finished,
-    ) -> Result<Finishing, StoreError> {
+    ) -> Result<(Work, Finishing), StoreError> {
         let (state, manifest, refusal, changes) = match finished {
             Finished::Active {
                 manifest, changes, ..
@@ -248,9 +252,9 @@ impl DeploysStore for PgDeploys {
             ),
             Finished::Refused(reason) => (VersionState::Refused, None, Some(reason.as_str()), None),
         };
-        let mut transaction = in_project(&self.pool, project).await?;
-        if let Some(refused) = unfinishable(&mut transaction, version, finished).await? {
-            return Ok(refused);
+        let mut work = Work::begin(&self.pool, project).await?;
+        if let Some(refused) = unfinishable(work.connection(), version, finished).await? {
+            return Ok((work, refused));
         }
         sqlx::query(
             "UPDATE version SET state = $2, manifest = $3::text, refusal = $4::text,
@@ -262,10 +266,9 @@ impl DeploysStore for PgDeploys {
         .bind(manifest)
         .bind(refusal)
         .bind(changes)
-        .execute(&mut *transaction)
+        .execute(work.connection())
         .await?;
-        transaction.commit().await?;
-        Ok(Finishing::Kept)
+        Ok((work, Finishing::Kept))
     }
 
     async fn keep_component(

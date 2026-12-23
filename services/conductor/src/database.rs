@@ -182,11 +182,9 @@ impl Work {
 }
 
 /// A new random secret, made by PostgreSQL.
-pub async fn random(
-    transaction: &mut Transaction<'static, Postgres>,
-) -> Result<String, StoreError> {
+pub async fn random(connection: &mut PgConnection) -> Result<String, StoreError> {
     Ok(sqlx::query_scalar("SELECT gen_random_uuid()::text")
-        .fetch_one(&mut **transaction)
+        .fetch_one(connection)
         .await?)
 }
 

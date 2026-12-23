@@ -50,13 +50,13 @@ pub async fn record_call_outcome(
         content: content.as_deref(),
         ..entry(kind)
     };
+    if !runs.mark(&mut work, &step, (StepState::Sent, to)).await? {
+        return Err(OutcomeError::Recorded);
+    }
     let id = store
         .append_once(&mut work, project, ended)
         .await?
         .ok_or(OutcomeError::Recorded)?;
-    if !runs.mark(&mut work, &step, (StepState::Sent, to)).await? {
-        return Err(OutcomeError::Recorded);
-    }
     work.commit().await?;
     Ok(id)
 }

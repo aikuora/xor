@@ -102,12 +102,13 @@ impl TenancyStore for PgTenancy {
         &self,
         operator: &OperatorId,
         project: &NewProject,
-    ) -> Result<Created, StoreError> {
+    ) -> Result<(Work, Created), StoreError> {
         let id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&self.pool)
             .await?;
         let id = ProjectId::parse(&id).map_err(|error| unknown(&error.0))?;
-        let mut transaction = in_project(&self.pool, &id).await?;
+        let mut work = Work::begin(&self.pool, &id).await?;
+        let transaction = work.connection();
         sqlx::query(
             "INSERT INTO project (project_id, operator_id, name) VALUES ($1::uuid, $2::uuid, $3)",
         )
@@ -131,7 +132,7 @@ impl TenancyStore for PgTenancy {
         .bind(&client_ids)
         .execute(&mut *transaction)
         .await?;
-        let token = secret(&mut transaction).await?;
+        let token = secret(transaction).await?;
         sqlx::query(
             "INSERT INTO invitation (project_id, token_hash, role)
              VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), $3)",
@@ -141,11 +142,11 @@ impl TenancyStore for PgTenancy {
         .bind(INVITED_ROLE)
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
-        Ok(Created {
+        let created = Created {
             project: id,
             invitation_token: token,
-        })
+        };
+        Ok((work, created))
     }
 
     async fn made_by(
@@ -168,9 +169,9 @@ impl TenancyStore for PgTenancy {
         &self,
         project: &ProjectId,
         seconds: i32,
-    ) -> Result<DeployCredential, StoreError> {
-        let mut transaction = in_project(&self.pool, project).await?;
-        let secret = secret(&mut transaction).await?;
+    ) -> Result<(Work, DeployCredential), StoreError> {
+        let mut work = Work::begin(&self.pool, project).await?;
+        let secret = secret(work.connection()).await?;
         let expires_at: String = sqlx::query_scalar(
             "INSERT INTO deploy_credential (project_id, secret_hash, expires_at)
              VALUES ($1::uuid, sha256(convert_to($2, 'UTF8')), now() + make_interval(secs => $3))
@@ -179,10 +180,9 @@ impl TenancyStore for PgTenancy {
         .bind(project.as_str())
         .bind(&secret)
         .bind(f64::from(seconds))
-        .fetch_one(&mut *transaction)
+        .fetch_one(work.connection())
         .await?;
-        transaction.commit().await?;
-        Ok(DeployCredential { secret, expires_at })
+        Ok((work, DeployCredential { secret, expires_at }))
     }
 
     async fn deploy_credential_valid(

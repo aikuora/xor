@@ -20,6 +20,7 @@ use crate::runs::Refusal;
 use super::application::{Asked, RecordError, Sent, record_call};
 use super::ports::Allowance;
 
+mod chain;
 mod model_calls;
 
 const OTHER_PROJECT: &str = "7a1c3e5f-0000-4000-8000-000000000002";

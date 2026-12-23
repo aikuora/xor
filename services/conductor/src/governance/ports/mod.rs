@@ -10,6 +10,7 @@ use crate::database::{StoreError, Work};
 use crate::identity::{ActingError, Caller};
 use crate::ids::{
     AgentSessionId, ApprovalId, GrantId, PersonId, ProjectId, RevocationId, RunId, StepId,
+    VersionId,
 };
 use crate::trees::{InterfaceTree, Shown};
 
@@ -227,9 +228,9 @@ pub trait RunQueue: Sync {
 
 /// The record of what governance does, and of the calls a revocation waits on.
 pub trait ApprovalRecorder: Sync {
-    /// Records, as part of `work`, how an approval of a run's step was answered, or that it
-    /// expired: the person who asked, and who answered with which node of which tree's version. An
-    /// approval still pending or cancelled records nothing here.
+    /// Records, as part of `work`, that an approval of a run's step opened, how it was answered, or
+    /// that it expired: the person who asked, and who answered with which node of which tree's
+    /// version. An approval cancelled records nothing here.
     fn record_answer(
         &self,
         work: &mut Work,
@@ -246,11 +247,12 @@ pub trait ApprovalRecorder: Sync {
         reason: &str,
     ) -> impl Future<Output = Result<(), ActingError>> + Send;
 
-    /// Records, as part of `work`, that `person` approved a version's changes.
+    /// Records, as part of `work`, that `person` approved the changes of `version`.
     fn record_changes(
         &self,
         work: &mut Work,
         acting: (&ProjectId, &PersonId),
+        version: &VersionId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Records, as part of `work`, that `person` revoked a Grant, naming the revocation.

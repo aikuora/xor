@@ -9,6 +9,7 @@ use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, kept_component};
 use crate::governance::{
     DecideError, Decided, Opened, Opening, ToolName, cancel_approvals, decide, open_approval,
+    record_opened,
 };
 use crate::identity::{ActingError, Caller};
 use crate::ids::{PersonId, ProjectId, RunId, StepId, VersionId};
@@ -34,6 +35,15 @@ impl Governor for Platform {
     ) -> Result<Opened, StoreError> {
         let stores = (&self.governance, &self.deploys, &self.trees);
         open_approval(stores, work, project, (opening, self.approvals)).await
+    }
+
+    async fn record_opened(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        opened: (&RunId, &StepId, Option<&PersonId>),
+    ) -> Result<(), StoreError> {
+        record_opened(self, work, project, opened).await
     }
 
     async fn cancel_approvals(&self, work: &mut Work, runs: &[RunId]) -> Result<(), StoreError> {

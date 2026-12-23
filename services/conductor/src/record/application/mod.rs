@@ -10,8 +10,8 @@ mod models;
 mod outcomes;
 
 pub use acts::{
-    Answered, Refused, record_act, record_answer, record_call_refused, record_caller_refused,
-    record_failed_runs, record_refused, settled,
+    Answered, Change, Refused, record_act, record_answer, record_call_refused,
+    record_caller_refused, record_change, record_failed_runs, record_refused, settled,
 };
 pub use attempts::{record_attempt, record_started};
 pub use models::{
@@ -68,6 +68,8 @@ fn entry(kind: EntryKind) -> NewEntry<'static> {
         run: None,
         person: None,
         actor: None,
+        operator: None,
+        version: None,
         revocation: None,
         kind,
         endpoint: None,
@@ -182,8 +184,8 @@ pub async fn record_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
 }
 
 /// Records the call as `record_call` does, short of keeping a refusal with its person. What
-/// decides it is read, the entry written, the call metered once as an execution for the
-/// person its run acts for, and the step marked sent in one transaction, which holds the
+/// decides it is read, the step marked sent, the entry written and the call metered once as an
+/// execution for the person its run acts for in one transaction, which holds the
 /// connector's calls from before they are read until it commits: a revocation holds them alone,
 /// so it either ended before they are read, and the call is refused, or waits until the call is
 /// recorded, and counts it. A step is marked sent once, so a resumed, retried or concurrent run
@@ -214,11 +216,11 @@ async fn checked_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     Ok(sent)
 }
 
-/// Appends, as part of `work`, the entry of `run`'s call `asked`, naming its step, the person who
-/// asked and, for an approved write, who approved it with which node of which tree's version,
-/// marks the step sent and meters the call as one execution for the person the run acts for,
-/// once, when it is the step the call route let out with these `facts`: the entry's id and the
-/// call's facts.
+/// Marks the step sent and appends, as part of `work`, the entry of `run`'s call `asked`, naming
+/// its step, the person who asked and, for an approved write, who approved it with which node of
+/// which tree's version, the step's row held before the record's head is, and meters the call as
+/// one execution for the person the run acts for, once, when it is the step the call route let
+/// out with these `facts`: the entry's id and the call's facts.
 async fn append_sent<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     (store, runs, allowance, meter): CallPorts<'_, S, R, A, M>,
     work: &mut Work,
@@ -242,12 +244,12 @@ async fn append_sent<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
             .map(|(_, version, node)| (*version, node.as_str())),
         ..entry(EntryKind::ExternalCall)
     };
-    let appended = store.append_once(work, project, entry).await?;
-    let id = appended.ok_or(RecordError::Recorded)?;
     let sent = (StepState::Allowed, StepState::Sent);
     if !runs.mark(work, asked.step, sent).await? {
         return Err(RecordError::Recorded);
     }
+    let appended = store.append_once(work, project, entry).await?;
+    let id = appended.ok_or(RecordError::Recorded)?;
     let metered = (id, person.as_ref());
     meter
         .execution(work, project, metered, Execution::ExternalCall)

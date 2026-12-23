@@ -14,7 +14,7 @@ use crate::database::StoreError;
 use crate::ids::{OperatorId, ProjectId};
 
 use super::domain::{DEPLOY_CREDENTIAL_SECONDS, Issuers, NewProject};
-use super::ports::{Created, DeployCredential, TenancyStore, VaultError};
+use super::ports::{Created, DeployCredential, Made, Recorder, TenancyStore, VaultError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TenancyError {
@@ -48,16 +48,16 @@ async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId,
         .ok_or(TenancyError::Unauthorized)
 }
 
-/// That the operator whose credential `secret` is made `project`; another operator's project is not
-/// found.
+/// The operator whose credential `secret` is, once it made `project`; another operator's project is
+/// not found.
 async fn owned(
     store: &impl TenancyStore,
     secret: &str,
     project: &ProjectId,
-) -> Result<(), TenancyError> {
+) -> Result<OperatorId, TenancyError> {
     let operator = operator(store, secret).await?;
     if store.made_by(project, &operator).await? {
-        Ok(())
+        Ok(operator)
     } else {
         Err(TenancyError::NotFound)
     }
@@ -70,13 +70,14 @@ pub async fn operated(
     secret: &str,
     project: &ProjectId,
 ) -> Result<(), TenancyError> {
-    owned(store, secret, project).await
+    owned(store, secret, project).await.map(drop)
 }
 
 /// Makes a project for the operator whose credential `secret` is, trusting each provider, an
-/// issuer `allowed` lets it trust and the platform's client id there.
+/// issuer `allowed` lets it trust and the platform's client id there, recorded with the operator
+/// in the project's own transaction.
 pub async fn create_project(
-    store: &impl TenancyStore,
+    (store, recorder): (&impl TenancyStore, &impl Recorder),
     secret: &str,
     name: &str,
     providers: &[(String, String)],
@@ -84,20 +85,30 @@ pub async fn create_project(
 ) -> Result<Created, TenancyError> {
     let operator = operator(store, secret).await?;
     let project = NewProject::parse(name, providers, allowed).map_err(TenancyError::Invalid)?;
-    Ok(store.create_project(&operator, &project).await?)
+    let (mut work, created) = store.create_project(&operator, &project).await?;
+    let made = (Made::Project, &operator);
+    recorder
+        .record_made(&mut work, &created.project, made)
+        .await?;
+    work.commit().await?;
+    Ok(created)
 }
 
-/// A deploy credential of `project`, for the operator who made it; another operator's project is
-/// not found.
+/// A deploy credential of `project`, for the operator who made it, recorded with the operator in
+/// the transaction that makes it; another operator's project is not found.
 pub async fn issue_deploy_credential(
-    store: &impl TenancyStore,
+    (store, recorder): (&impl TenancyStore, &impl Recorder),
     secret: &str,
     project: &ProjectId,
 ) -> Result<DeployCredential, TenancyError> {
-    owned(store, secret, project).await?;
-    Ok(store
+    let operator = owned(store, secret, project).await?;
+    let (mut work, credential) = store
         .make_deploy_credential(project, DEPLOY_CREDENTIAL_SECONDS)
-        .await?)
+        .await?;
+    let made = (Made::DeployCredential, &operator);
+    recorder.record_made(&mut work, project, made).await?;
+    work.commit().await?;
+    Ok(credential)
 }
 
 /// Whether `secret` lets its bearer deploy `project` now.

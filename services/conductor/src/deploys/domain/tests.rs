@@ -156,6 +156,12 @@ fn a_version_state_reads_back() {
     assert_eq!(VersionState::parse("running"), None);
 }
 
+#[test]
+fn a_refused_build_is_recorded_by_what_refused_it() {
+    assert_eq!(BuildRefusal::Build.as_str(), "build");
+    assert_eq!(BuildRefusal::Manifest.as_str(), "manifest");
+}
+
 /// The notes project with an agent that offers `add_note`, on a model of one provider.
 fn agent() -> Value {
     let mut manifest = notes();

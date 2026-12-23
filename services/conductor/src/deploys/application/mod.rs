@@ -7,12 +7,13 @@ use crate::governance::Newest;
 use crate::ids::{ProjectId, VersionId};
 
 use super::domain::{
-    Agent, BUNDLE_MAX_BYTES, Change, KeyState, Manifest, Model, ModelProvider, Provider, Tool,
-    VersionState, parse, running, uses, waiting,
+    Agent, BUNDLE_MAX_BYTES, BuildRefusal, Change, KeyState, Manifest, Model, ModelProvider,
+    Provider, Tool, VersionState, parse, running, uses, waiting,
 };
 pub use super::ports::Listed;
 use super::ports::{
-    Approvals, Build, DeployAccess, DeploysStore, Finished, Finishing, Kept, ModelKeys,
+    Approvals, Build, DeployAccess, DeploysStore, Finished, Finishing, Happened, Kept, ModelKeys,
+    Recorder,
 };
 
 /// How many versions the console's list of versions holds at most: the newest ones.
@@ -72,10 +73,9 @@ async fn allowed(
 }
 
 /// Adds a version of `project` from its bundle, for the bearer of a deploy credential of that
-/// project; its number.
+/// project, recorded deployed in the transaction that adds it; its number.
 pub async fn upload(
-    store: &impl DeploysStore,
-    access: &impl DeployAccess,
+    (store, access, recorder): (&impl DeploysStore, &impl DeployAccess, &impl Recorder),
     project: &ProjectId,
     secret: &str,
     bundle: &str,
@@ -84,7 +84,13 @@ pub async fn upload(
     if bundle.len() > BUNDLE_MAX_BYTES {
         return Err(DeployError::TooLarge);
     }
-    Ok(store.add_version(project, bundle).await?)
+    let (mut work, (version, number)) = store.add_version(project, bundle).await?;
+    let deployed = (Happened::Deployed, &version);
+    recorder
+        .record_version(&mut work, project, deployed)
+        .await?;
+    work.commit().await?;
+    Ok(number)
 }
 
 /// Version `number` of `project`, with how many project admins the project has and each model
@@ -140,10 +146,9 @@ pub async fn next_build(
 /// follows the project format, or why the build refused it. A kept manifest is measured against
 /// what the project's admins approved for the changes that wait, and makes the version active only
 /// if the component kept for it has the SHA-256 the build reported; otherwise the version still
-/// builds, so it is handed out again.
+/// builds, so it is handed out again. How it ended is recorded in the transaction that keeps it.
 pub async fn finish_build(
-    store: &impl DeploysStore,
-    approvals: &impl Approvals,
+    (store, approvals, recorder): (&impl DeploysStore, &impl Approvals, &impl Recorder),
     project: &ProjectId,
     version: &VersionId,
     reported: Result<Built, String>,
@@ -151,20 +156,43 @@ pub async fn finish_build(
     if !store.building(project, version).await? {
         return Err(FinishError::NotBuilding);
     }
-    let read = reported.and_then(|built| parse(&built.manifest).map(|manifest| (built, manifest)));
-    let finished = match read {
-        Err(reason) => Finished::Refused(reason),
-        Ok((built, manifest)) => Finished::Active {
-            changes: waiting(&approvals.approved(project).await?, &manifest),
-            manifest: built.manifest,
-            component_sha256: built.component_sha256,
-        },
-    };
+    let (finished, happened) = finished(approvals, project, reported).await?;
     match store.finish(project, version, &finished).await? {
-        Finishing::Kept => Ok(()),
-        Finishing::NotBuilding => Err(FinishError::NotBuilding),
-        Finishing::OtherComponent => Err(FinishError::OtherComponent),
+        (mut work, Finishing::Kept) => {
+            let ended = (happened, version);
+            recorder.record_version(&mut work, project, ended).await?;
+            work.commit().await?;
+            Ok(())
+        }
+        (_, Finishing::NotBuilding) => Err(FinishError::NotBuilding),
+        (_, Finishing::OtherComponent) => Err(FinishError::OtherComponent),
     }
+}
+
+/// How the build `reported` ended, as it is kept and as the record keeps it: refused by the build,
+/// or for a manifest that does not follow the project format, or active with the changes that wait.
+async fn finished(
+    approvals: &impl Approvals,
+    project: &ProjectId,
+    reported: Result<Built, String>,
+) -> Result<(Finished, Happened), StoreError> {
+    let read = reported
+        .map_err(|reason| (BuildRefusal::Build, reason))
+        .and_then(|built| match parse(&built.manifest) {
+            Ok(manifest) => Ok((built, manifest)),
+            Err(reason) => Err((BuildRefusal::Manifest, reason)),
+        });
+    Ok(match read {
+        Err((code, reason)) => (Finished::Refused(reason), Happened::Refused(code)),
+        Ok((built, manifest)) => (
+            Finished::Active {
+                changes: waiting(&approvals.approved(project).await?, &manifest),
+                manifest: built.manifest,
+                component_sha256: built.component_sha256,
+            },
+            Happened::Built,
+        ),
+    })
 }
 
 /// Stores `component`, the one `version`'s build compiled, replacing any it sent before, only

@@ -12,6 +12,7 @@ use crate::identity::tests::modelled::{
     CLAUDE, GPT, SESSION, STEP, agents, answered, call, modelled,
 };
 use crate::ids::PersonId;
+use crate::record::testing::appended;
 
 /// Each refused model call's entry, as its session, step and why, in order.
 fn refusals(steps: &[(&str, &str)]) -> Vec<(Option<String>, Option<String>, Option<String>)> {
@@ -258,18 +259,11 @@ async fn an_uncertain_model_call_is_metered_with_no_tokens_and_a_late_outcome_is
     let project = platform.project.clone();
     // A model call recorded an hour ago, longer than `egress` may still take on it, that never had
     // its outcome.
-    let lingering: i64 = sqlx::query_scalar(
-        "INSERT INTO record_entry (project_id, kind, session_id, session_step, agent, provider,
-                                   provider_kind, model, recorded_at)
-         VALUES ($1::uuid, 'model_call', $2::uuid, 't0/a1/1', 'assistant', 'anthropic',
-                 'anthropic', 'claude-sonnet-4-5', clock_timestamp() - interval '1 hour')
-         RETURNING id",
-    )
-    .bind(&project)
-    .bind(SESSION)
-    .fetch_one(&platform.database.admin)
-    .await
-    .unwrap();
+    let columns =
+        "kind, session_id, session_step, agent, provider, provider_kind, model, recorded_at";
+    let values = "'model_call', $2::uuid, 't0/a1/1', 'assistant', 'anthropic', 'anthropic',
+                  'claude-sonnet-4-5', clock_timestamp() - interval '1 hour'";
+    let lingering = appended(&platform.database, (columns, values), &[&project, SESSION]).await;
     let revoked = platform
         .revoke_model(&session, "anthropic", "anthropic")
         .await;

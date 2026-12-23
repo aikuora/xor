@@ -61,11 +61,13 @@ const COMPONENT: Operation = Operation {
     path: "/internal/v1/projects/{project_id}/versions/{version_id}/component",
 };
 
-/// A project made through the operation API, and a deploy credential of it.
+/// A project made through the operation API, the credential of the operator who made it, and a
+/// deploy credential of it.
 struct Deployer {
     platform: Served,
     internal: Served,
     project: String,
+    operator: String,
     credential: String,
     /// The superuser's pool, which only computes SHA-256s.
     admin: PgPool,
@@ -116,6 +118,7 @@ async fn deployer(database: &Database) -> Deployer {
         platform,
         internal,
         project,
+        operator,
         credential,
         admin: database.admin.clone(),
     }
@@ -512,4 +515,163 @@ async fn the_newest_version_answers_an_agent_with_its_model_and_provider_in_post
         None,
         "a newer version that no longer declares it"
     );
+}
+
+/// An entry as the superuser reads it: its kind, its person, its operator, its version and its
+/// outcome.
+type Entry = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Each entry of the deployer's project, in its order: its kind, its person, its operator, its
+/// version and its outcome.
+async fn recorded(database: &Database) -> Vec<[Option<String>; 5]> {
+    let rows: Vec<Entry> = sqlx::query_as(
+        "SELECT kind, person_id::text, operator_id::text, version_id::text, outcome
+         FROM record_entry ORDER BY seq",
+    )
+    .fetch_all(&database.admin)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(kind, person, operator, version, outcome)| {
+            [Some(kind), person, operator, version, outcome]
+        })
+        .collect()
+}
+
+/// A text of the superuser's reading of `query`, one per row.
+async fn read(database: &Database, query: &'static str) -> Vec<String> {
+    sqlx::query_scalar(query)
+        .fetch_all(&database.admin)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_project_its_deploy_credential_and_each_version_are_recorded_with_who_made_it_in_postgres()
+ {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    deployer.deploy(&notes("api.notes.example")).await;
+    deployer.upload("export {};", &deployer.credential).await;
+    assert_eq!(deployer.build(&json!({"refusal": "no"})).await, 204);
+    let unknown = deployer.deploy("{\"format\": 7}").await;
+    assert_eq!(unknown["state"], "refused");
+    let operator = read(&database, "SELECT operator_id::text FROM project").await;
+    let versions = read(&database, "SELECT id::text FROM version ORDER BY number").await;
+    let made = |kind: &str| {
+        [
+            Some(kind.to_owned()),
+            None,
+            operator.first().cloned(),
+            None,
+            None,
+        ]
+    };
+    let about = |kind: &str, version: usize, outcome: Option<&str>| {
+        let version = versions.get(version).cloned();
+        [
+            Some(kind.to_owned()),
+            None,
+            None,
+            version,
+            outcome.map(str::to_owned),
+        ]
+    };
+    assert_eq!(
+        recorded(&database).await,
+        [
+            made("project.created"),
+            made("deploy_credential.issued"),
+            about("version.deployed", 0, None),
+            about("version.built", 0, None),
+            about("version.deployed", 1, None),
+            about("version.refused", 1, Some("build")),
+            about("version.deployed", 2, None),
+            about("version.refused", 2, Some("manifest")),
+        ]
+    );
+}
+
+/// Makes every entry fail, as a record that cannot be written would.
+async fn entries_fail(database: &Database) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION entry_fails() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'the record cannot be written'; END $$;
+         CREATE TRIGGER entry_fails BEFORE INSERT ON record_entry FOR EACH ROW
+             EXECUTE FUNCTION entry_fails();",
+    )
+    .execute(&database.admin)
+    .await
+    .unwrap();
+}
+
+/// That `answer` was an internal error, which no contract declares, as a record that cannot be
+/// written gives.
+fn failed<T>(answer: Result<T, String>) {
+    let error = answer.err().unwrap_or_default();
+    assert!(error.contains("does not declare 500"), "{error}");
+}
+
+#[tokio::test]
+async fn a_project_a_deploy_credential_or_a_version_whose_entry_fails_is_not_kept_in_postgres() {
+    let database = database().await;
+    let deployer = deployer(&database).await;
+    deployer.upload("export {};", &deployer.credential).await;
+    let building = deployer.next().await;
+    entries_fail(&database).await;
+    let operator = Some(deployer.operator.as_str());
+    let new = json!({"name": "acme-other", "oidc": [
+        {"issuer": "https://accounts.acme.example", "client_id": "xor-acme"}
+    ]});
+    let create = Operation {
+        contract: "external/operation.openapi.json",
+        method: "POST",
+        path: "/v1/projects",
+    };
+    failed(
+        deployer
+            .platform
+            .call_as(&create, &[], operator, Some(&new))
+            .await,
+    );
+    let issue = Operation {
+        path: "/v1/projects/{project}/deploy-credentials",
+        ..create
+    };
+    let project = [deployer.project.as_str()];
+    failed(
+        deployer
+            .platform
+            .call_as(&issue, &project, operator, None)
+            .await,
+    );
+    let bundle = json!({"bundle": "export {};"});
+    let credential = Some(deployer.credential.as_str());
+    failed(
+        deployer
+            .platform
+            .call_as(&UPLOAD, &project, credential, Some(&bundle))
+            .await,
+    );
+    let refusal = json!({"refusal": "no"});
+    let values = [deployer.project.as_str(), building.as_str()];
+    failed(
+        deployer
+            .internal
+            .call(&FINISH, &values, Some(&refusal))
+            .await,
+    );
+    for (query, kept) in [
+        ("SELECT count(*)::text FROM project", "1"),
+        ("SELECT count(*)::text FROM deploy_credential", "1"),
+        ("SELECT string_agg(state, ' ') FROM version", "building"),
+    ] {
+        assert_eq!(read(&database, query).await, [kept], "{query}");
+    }
 }

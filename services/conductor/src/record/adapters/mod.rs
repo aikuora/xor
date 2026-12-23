@@ -1,3 +1,4 @@
+mod chain;
 pub mod http;
 mod model_calls;
 mod modules;

@@ -70,7 +70,7 @@ pub async fn approve_changes(
         .approve(&mut work, (project, person), approved, &newest.uses)
         .await?;
     recorder
-        .record_changes(&mut work, (project, person))
+        .record_changes(&mut work, (project, person), &approved.version)
         .await?;
     work.commit().await?;
     Ok(())
