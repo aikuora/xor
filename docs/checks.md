@@ -77,12 +77,13 @@ the review setting on; a deploy naming the first admin, which only the second ma
 naming no one, which needs both; the first enters both keys, sealed in the test with HPKE, and adds
 the test app, whose end user asks the agent for a write that waits with its tree and leaves once
 approved, recorded first, and leaves nothing when the record store refuses or the end user rejects;
-the operator follows the feed in `seq` order, its stream cut and resumed after `Last-Event-ID`; an
-invitation project is governed through Dex's login form, posted over HTTP; the walls, a client
-reconnecting, `conductor` and `egress` lost mid-answer, the metering and both keys revoked follow;
-and two searches end it, one for every secret, governance tokens, codes, PKCE verifiers and the
-engine's client assertions among them, in every log, row, answer, prompt and event, and one for any
-note text, issuer, subject or email in the feed's events and the operation API's answers. With
-`XOR_E2E_MEASURE=1` it writes its measurements to `target/e2e/flows/`. The files run one after
-another. Alone, against stacks they start themselves, they run with `pnpm --filter e2e run e2e`
-after `moon run repo:e2e-generate`, or one of them with its file's name after it.
+a tool a later deploy adds is refused to that end user with 404, recorded with their person, until
+both admins approve it; the operator follows the feed in `seq` order, its stream cut and resumed
+after `Last-Event-ID`; an invitation project is governed through Dex's login form, posted over HTTP;
+the walls, a client reconnecting, `conductor` and `egress` lost mid-answer, the metering and both
+keys revoked follow; and two searches end it, one for every secret, governance tokens, codes, PKCE
+verifiers and the engine's client assertions among them, in every log, row, answer, prompt and
+event, and one for any note text, issuer, subject or email in the feed's events and the operation
+API's answers. With `XOR_E2E_MEASURE=1` it writes its measurements to `target/e2e/flows/`. The files
+run one after another. Alone, against stacks they start themselves, they run with `pnpm --filter e2e
+run e2e` after `moon run repo:e2e-generate`, or one of them with its file's name after it.

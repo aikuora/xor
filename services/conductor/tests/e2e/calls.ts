@@ -87,11 +87,16 @@ export class Platform {
     return answer;
   }
 
-  /** Asks for a call of `add_note` with `note` as its text. */
-  async addNote(note: string): Promise<Answer> {
-    const body = JSON.stringify({ tool: "add_note", input: { text: note } });
+  /** Asks for a call of `tool` with `input`. */
+  async call(tool: string, input: Record<string, unknown>): Promise<Answer> {
+    const body = JSON.stringify({ tool, input });
     const headers = { "content-type": "application/json" };
     return this.ask("/tool-calls", { method: "POST", headers, body });
+  }
+
+  /** Asks for a call of `add_note` with `note` as its text. */
+  async addNote(note: string): Promise<Answer> {
+    return this.call("add_note", { text: note });
   }
 
   /** Approves `approval` with the approve node of the tree the end user reads it in, naming that
