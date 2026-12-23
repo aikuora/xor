@@ -250,10 +250,11 @@ tasks:
       runInCI: false
 
   # Vulnerabilities in every lockfile. The license list binds what ships, which cargo-deny judges;
-  # the only other lockfile holds devtools, which the list does not bind.
+  # the pnpm lockfile at the root holds devtools, which the list does not bind, and the one under
+  # `services/sandbox/compiler` holds ComponentizeJS and jco, which ship in `sandbox`'s image.
   osv:
     command: 'osv-scanner scan source --recursive .'
-    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'osv-scanner.toml']
+    inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'services/sandbox/compiler/pnpm-lock.yaml', 'osv-scanner.toml']
 
   # The whole history, with any secret redacted from the output, by `betterleaks.toml`'s rules.
   secrets:
