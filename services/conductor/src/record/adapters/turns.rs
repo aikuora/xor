@@ -1,11 +1,12 @@
 //! Sessions' turns a test sets: the model step under way in each session, and each session queued
-//! again.
+//! again; and entries a test appends as the superuser.
 
 use std::collections::HashMap;
 use std::future::ready;
 use std::sync::Mutex;
 
 use crate::database::Work;
+use crate::database::testing::Database;
 use crate::ids::{AgentSessionId, PersonId, ProjectId};
 
 use super::super::domain::SessionStep;
@@ -66,6 +67,15 @@ impl Turns for FakeTurns {
         Box::pin(ready(Ok(person)))
     }
 
+    fn hold<'a>(
+        &'a self,
+        _work: &'a mut Work,
+        _project: &'a ProjectId,
+        _session: &'a AgentSessionId,
+    ) -> Pending<'a, ()> {
+        Box::pin(ready(Ok(())))
+    }
+
     fn requeue<'a>(
         &'a self,
         _work: &'a mut Work,
@@ -75,4 +85,22 @@ impl Turns for FakeTurns {
         self.requeued.lock().unwrap().push(session.to_string());
         Box::pin(ready(Ok(())))
     }
+}
+
+/// Appends, as the superuser, an entry of the project `binds[0]` with `columns` set to `values`,
+/// SQL over the text `binds` as `$1`, `$2` and on, taking its `seq` from the project's head as
+/// every append does: the entry's id.
+pub async fn appended(database: &Database, (columns, values): (&str, &str), binds: &[&str]) -> i64 {
+    let statement = format!(
+        "WITH head AS (
+             INSERT INTO chain_head (project_id, seq) VALUES ($1::uuid, 1)
+             ON CONFLICT (project_id) DO UPDATE SET seq = chain_head.seq + 1 RETURNING seq)
+         INSERT INTO record_entry (project_id, seq, {columns})
+         SELECT $1::uuid, head.seq, {values} FROM head RETURNING id"
+    );
+    let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(statement));
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query.fetch_one(&database.admin).await.unwrap()
 }

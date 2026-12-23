@@ -1,4 +1,5 @@
-//! What a project admin does, recorded with the person who did it; how the person who asked
+//! What a project admin or an operator does, recorded with the person or operator who did it, and
+//! each version's deploy and build; how the person who asked
 //! answered an approval, or that it expired; each refusal of a known person, up to a cap per
 //! person; and what a revocation waits on: every call recorded through what it revoked before it,
 //! until its run ended or the call outlived the time it may still take to arrive, when it is
@@ -7,7 +8,7 @@
 use crate::database::{StoreError, Work};
 use crate::governance::Scope;
 use crate::identity::{ActingError, Caller};
-use crate::ids::{PersonId, ProjectId, RevocationId, RunId, StepId};
+use crate::ids::{OperatorId, PersonId, ProjectId, RevocationId, RunId, StepId, VersionId};
 
 use super::super::domain::{EntryKind, REFUSAL_PERIOD_SECONDS, REFUSALS_MAX};
 use super::super::ports::{NewEntry, RecordStore, RunCheck};
@@ -149,6 +150,33 @@ pub async fn record_act(
     let entry = NewEntry {
         actor: Some(person),
         revocation,
+        ..entry(kind)
+    };
+    store.append_in(work, project, entry).await.map(drop)
+}
+
+/// A change of state the record keeps: its kind, the person or the operator who made it, the
+/// version it is about, and its outcome's code.
+#[derive(Default)]
+pub struct Change<'a> {
+    pub person: Option<&'a PersonId>,
+    pub operator: Option<&'a OperatorId>,
+    pub version: Option<&'a VersionId>,
+    pub outcome: Option<&'a str>,
+}
+
+/// Records, as part of `work`, the change `kind` names, so the entry commits with it.
+pub async fn record_change(
+    store: &impl RecordStore,
+    work: &mut Work,
+    project: &ProjectId,
+    (kind, change): (EntryKind, Change<'_>),
+) -> Result<(), StoreError> {
+    let entry = NewEntry {
+        actor: change.person,
+        operator: change.operator,
+        version: change.version,
+        outcome: change.outcome,
         ..entry(kind)
     };
     store.append_in(work, project, entry).await.map(drop)

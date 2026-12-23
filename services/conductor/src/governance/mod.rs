@@ -16,7 +16,7 @@ pub use adapters::postgres::{PgGovernance, endpoint_of};
 pub use adapters::sweep::serve_expiry;
 pub use application::{
     Called, ChangesRefusal, DecideError, Opened, Opening, approval_answer, approve_changes,
-    approved, called, cancel_approvals, decide, open_approval, tools_through,
+    approved, called, cancel_approvals, decide, open_approval, record_opened, tools_through,
 };
 pub use domain::{
     ApprovalLifetime, ApprovalState, Approved, Decided, Effect, Endpoint, Method, Newest, Scope,

@@ -6,11 +6,13 @@
 use crate::database::{StoreError, Work};
 use crate::deploys::{PgDeploys, newest_description_in, newest_uses, newest_uses_in};
 use crate::identity::{ActingError, Caller};
-use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId, RevocationId, RunId, StepId};
+use crate::ids::{
+    AgentSessionId, ApprovalId, PersonId, ProjectId, RevocationId, RunId, StepId, VersionId,
+};
 use crate::platform::Platform;
 use crate::record::{
-    Answered, EntryKind, record_act, record_answer, record_caller_refused, record_event_in,
-    record_failed_runs, settled,
+    Answered, Change, EntryKind, record_act, record_answer, record_caller_refused, record_change,
+    record_event_in, record_failed_runs, settled,
 };
 use crate::runs::{RunState, allow_step, end_step, fail, hold_person};
 use crate::trees::{InterfaceTree, PgTrees, Shown, newest_tree, show_tree};
@@ -131,9 +133,15 @@ impl ApprovalRecorder for Platform {
         &self,
         work: &mut Work,
         (project, person): (&ProjectId, &PersonId),
+        version: &VersionId,
     ) -> Result<(), StoreError> {
-        let act = (EntryKind::ChangesApproved, person);
-        record_act(&self.record, work, project, act, None).await
+        let approved = Change {
+            person: Some(person),
+            version: Some(version),
+            ..Change::default()
+        };
+        let change = (EntryKind::ChangesApproved, approved);
+        record_change(&self.record, work, project, change).await
     }
 
     async fn record_revocation(
@@ -165,14 +173,15 @@ impl ApprovalRecorder for Platform {
     }
 }
 
-/// The kind of entry an approval left in `state` is recorded as: none for one still pending, which
-/// has no answer, nor for one cancelled, whose run the revocation that cancelled it records failed.
+/// The kind of entry an approval left in `state` is recorded as: none for one cancelled, whose run
+/// the revocation that cancelled it records failed.
 fn answer_kind(state: ApprovalState) -> Option<EntryKind> {
     match state {
+        ApprovalState::Pending => Some(EntryKind::ApprovalPending),
         ApprovalState::Approved => Some(EntryKind::ApprovalApproved),
         ApprovalState::Rejected => Some(EntryKind::ApprovalRejected),
         ApprovalState::Expired => Some(EntryKind::ApprovalExpired),
-        ApprovalState::Pending | ApprovalState::Cancelled => None,
+        ApprovalState::Cancelled => None,
     }
 }
 
@@ -181,13 +190,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_approval_is_recorded_as_approved_rejected_or_expired_and_never_as_expired_when_pending_or_cancelled()
-     {
+    fn an_approval_is_recorded_as_pending_approved_rejected_or_expired_and_never_when_cancelled() {
         let kinds: Vec<_> = ApprovalState::ALL.into_iter().map(answer_kind).collect();
         assert_eq!(
             kinds,
             [
-                None,
+                Some(EntryKind::ApprovalPending),
                 Some(EntryKind::ApprovalApproved),
                 Some(EntryKind::ApprovalRejected),
                 Some(EntryKind::ApprovalExpired),

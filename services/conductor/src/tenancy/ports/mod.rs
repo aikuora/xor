@@ -1,5 +1,6 @@
-//! What tenancy needs from outside: where operators, projects and credentials are kept, and
-//! `vault`, which keeps each project's key and every client secret sealed for it.
+//! What tenancy needs from outside: where operators, projects and credentials are kept, the record
+//! of what an operator makes, and `vault`, which keeps each project's key and every client secret
+//! sealed for it.
 
 use std::future::Future;
 
@@ -23,6 +24,25 @@ pub struct Created {
 pub struct DeployCredential {
     pub secret: String,
     pub expires_at: String,
+}
+
+/// What an operator made, as the record keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Project,
+    DeployCredential,
+}
+
+/// The record of what an operator makes.
+pub trait Recorder: Sync {
+    /// Records, as part of `work`, that `operator` made what `made` names in `project`, so the
+    /// entry commits with it.
+    fn record_made(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        made: (Made, &OperatorId),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// A trusted provider's row, held by the claim alone until it issues a ticket or settles, so two
@@ -50,12 +70,12 @@ pub trait TenancyStore: Sync {
     ) -> impl Future<Output = Result<Option<OperatorId>, StoreError>> + Send;
 
     /// Makes `project` for `operator`, with its trusted identity providers and the invitation of its
-    /// first project admin.
+    /// first project admin, as part of a work in the new project, which its caller commits.
     fn create_project(
         &self,
         operator: &OperatorId,
         project: &NewProject,
-    ) -> impl Future<Output = Result<Created, StoreError>> + Send;
+    ) -> impl Future<Output = Result<(Work, Created), StoreError>> + Send;
 
     /// Whether `project` exists and `operator` made it.
     fn made_by(
@@ -64,12 +84,13 @@ pub trait TenancyStore: Sync {
         operator: &OperatorId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
-    /// Makes a credential that lets a builder deploy `project` for `seconds`.
+    /// Makes a credential that lets a builder deploy `project` for `seconds`, as part of a work in
+    /// the project, which its caller commits.
     fn make_deploy_credential(
         &self,
         project: &ProjectId,
         seconds: i32,
-    ) -> impl Future<Output = Result<DeployCredential, StoreError>> + Send;
+    ) -> impl Future<Output = Result<(Work, DeployCredential), StoreError>> + Send;
 
     /// Whether `secret` is a deploy credential of `project` that has not expired; one of another
     /// project is not found, since the query runs inside `project`.

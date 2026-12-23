@@ -1,6 +1,7 @@
 //! What deploys needs from outside: where versions and the components their builds kept are kept,
-//! tenancy's answer on who may deploy a project, governance's answer on what its project admins
-//! approved, and credentials' answer on which model providers' keys are entered.
+//! the record of each version's deploy and build, tenancy's answer on who may deploy a project,
+//! governance's answer on what its project admins approved, and credentials' answer on which model
+//! providers' keys are entered.
 
 use std::future::Future;
 
@@ -8,7 +9,7 @@ use crate::database::{StoreError, Work};
 use crate::governance::Use;
 use crate::ids::{ProjectId, VersionId};
 
-use super::domain::{Change, ProviderKind, VersionState};
+use super::domain::{BuildRefusal, Change, ProviderKind, VersionState};
 
 /// A version as it is kept, with its manifest once it is active.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,28 @@ pub enum Finished {
         component_sha256: String,
     },
     Refused(String),
+}
+
+/// What happened to a version, as the record keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Happened {
+    /// It was uploaded, and starts building.
+    Deployed,
+    /// Its build ended, and it is active.
+    Built,
+    /// Its build ended, and it was refused.
+    Refused(BuildRefusal),
+}
+
+/// The record of each version's deploy and build.
+pub trait Recorder: Sync {
+    /// Records, as part of `work`, what `happened` to `version`, so the entry commits with it.
+    fn record_version(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        happened: (Happened, &VersionId),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
 /// What keeping how a build ended did.
@@ -73,12 +96,13 @@ pub struct Listed {
 }
 
 pub trait DeploysStore: Sync {
-    /// Adds a version of `project` that starts building; its number, one past the last.
+    /// Adds a version of `project` that starts building, as part of a work in the project, which
+    /// its caller commits: the version, and its number, one past the last.
     fn add_version(
         &self,
         project: &ProjectId,
         bundle: &str,
-    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
+    ) -> impl Future<Output = Result<(Work, (VersionId, u32)), StoreError>> + Send;
 
     fn version(
         &self,
@@ -118,14 +142,15 @@ pub trait DeploysStore: Sync {
         work: &mut Work,
     ) -> impl Future<Output = Result<Option<Kept>, StoreError>> + Send;
 
-    /// Ends a building version's build: an active one only if the component kept for it has the
-    /// SHA-256 the build reported.
+    /// Ends a building version's build, as part of a work in the project, which its caller commits
+    /// once it is kept: an active one only if the component kept for it has the SHA-256 the build
+    /// reported.
     fn finish(
         &self,
         project: &ProjectId,
         version: &VersionId,
         finished: &Finished,
-    ) -> impl Future<Output = Result<Finishing, StoreError>> + Send;
+    ) -> impl Future<Output = Result<(Work, Finishing), StoreError>> + Send;
 
     /// Stores or replaces the component of a building version; false when it was not building.
     fn keep_component(

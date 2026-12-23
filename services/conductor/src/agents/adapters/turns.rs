@@ -1,8 +1,8 @@
 //! What the record and runs ask of sessions, as part of their own work: the record reads the model
-//! step a turn asks, holding the session's row, and the person the session belongs to, and queues
-//! the turn once its model call has an outcome; runs tell the session that a call of a run of its
-//! waits for an approval, which its client is shown, and that the run ended, which queues a turn
-//! waiting for it.
+//! step a turn asks, holding the session's row, and the person the session belongs to, holds the
+//! row before it records a model call's outcome, and queues the turn once that call has it; runs
+//! tell the session that a call of a run of its waits for an approval, which its client is shown,
+//! and that the run ended, which queues a turn waiting for it.
 
 use crate::database::{StoreError, Work, unknown};
 use crate::ids::{AgentSessionId, ApprovalId, PersonId, ProjectId};
@@ -45,6 +45,15 @@ async fn person(work: &mut Work, session: &AgentSessionId) -> Result<Option<Pers
         .flatten()
         .map(|person| PersonId::parse(&person).map_err(|error| unknown(&error.0)))
         .transpose()
+}
+
+/// Holds `session`'s row, whatever its state, until the work ends.
+async fn hold(work: &mut Work, session: &AgentSessionId) -> Result<(), StoreError> {
+    sqlx::query("SELECT 1 FROM session WHERE id = $1::uuid FOR UPDATE")
+        .bind(session.as_str())
+        .execute(work.connection())
+        .await?;
+    Ok(())
 }
 
 /// A turn not held, let go until its model call's outcome came, queued again at once. Its row is
@@ -164,6 +173,15 @@ impl Turns for SessionTurns {
         session: &'a AgentSessionId,
     ) -> RecordPending<'a, Option<PersonId>> {
         Box::pin(person(work, session))
+    }
+
+    fn hold<'a>(
+        &'a self,
+        work: &'a mut Work,
+        _project: &'a ProjectId,
+        session: &'a AgentSessionId,
+    ) -> RecordPending<'a, ()> {
+        Box::pin(hold(work, session))
     }
 
     fn requeue<'a>(

@@ -193,7 +193,7 @@ impl Platformed {
 
     /// A run of `add_note` whose write waited, was approved, was sent once and answered, and whose
     /// tool then returned: the run.
-    async fn ran_to_its_end(&self) -> String {
+    pub async fn ran_to_its_end(&self) -> String {
         let (run, approval) = self.waiting_run().await;
         assert_eq!(self.approve_run(&approval).await.status, 200);
         self.sends_its_write(&run).await;
@@ -478,5 +478,114 @@ async fn a_period_holds_only_the_usage_metered_in_it_in_postgres() {
     ] {
         let answer = platform.usage_of(Some(&operator), &project, query).await;
         assert_eq!(answer.status, 400, "{query}");
+    }
+}
+
+impl Platformed {
+    /// Has the database refuse every usage row while `refusing` holds, as a meter that cannot be
+    /// written would.
+    async fn usage_fails(&self, refusing: bool) {
+        let statement = if refusing {
+            "CREATE FUNCTION usage_fails() RETURNS trigger LANGUAGE plpgsql AS
+                 $$ BEGIN RAISE EXCEPTION 'the usage cannot be written'; END $$;
+             CREATE TRIGGER usage_fails BEFORE INSERT ON usage FOR EACH ROW
+                 EXECUTE FUNCTION usage_fails();"
+        } else {
+            "DROP TRIGGER usage_fails ON usage; DROP FUNCTION usage_fails();"
+        };
+        sqlx::raw_sql(statement)
+            .execute(&self.database.admin)
+            .await
+            .unwrap();
+    }
+
+    /// Checks that the internal APIs answer `POST path` with `body` with an internal error while
+    /// usage fails, read without the contract, which declares no store's failure.
+    async fn fails_while_usage_does(&self, path: &str, body: &Value) {
+        self.usage_fails(true).await;
+        let request = axum::http::Request::post(path)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let answer = tower::ServiceExt::oneshot(self.internal.clone(), request)
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), 500, "{path}");
+        self.usage_fails(false).await;
+    }
+
+    /// How many entries of `kind` the record keeps, and how many of them are metered.
+    async fn metering(&self, kind: &str) -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE EXISTS (
+                 SELECT 1 FROM usage u WHERE u.project_id = e.project_id AND u.entry_id = e.id))
+             FROM record_entry e WHERE e.kind = $1",
+        )
+        .bind(kind)
+        .fetch_one(&self.database.admin)
+        .await
+        .unwrap()
+    }
+
+    /// Has `run`'s start, its attempt's end at its wait, and its call's record each fail once while
+    /// usage does, and then be kept, with its write approved in between.
+    async fn metered_once_usage_is_written(&self, run: &str) {
+        let project = self.project.clone();
+        let work = format!("/internal/v1/projects/{project}/work");
+        self.fails_while_usage_does(&work, &json!({})).await;
+        assert_eq!(self.metering("run.started").await, (0, 0));
+        let approval = self.until_it_waits_failing_once(run).await;
+        assert_eq!(self.approve_run(&approval).await.status, 200);
+        let request = self.may_send(run).await;
+        let body = json!({"request": request, "body": BODY});
+        self.fails_while_usage_does("/internal/v1/records", &body)
+            .await;
+        assert_eq!(self.metering("external_call").await, (0, 0));
+        self.recorded_and_answered(run, &request).await;
+    }
+
+    /// Has `sandbox` take `run`, ask for its write, which waits, and report its attempt's end at
+    /// it, which fails once while usage does: the approval the write waits for.
+    async fn until_it_waits_failing_once(&self, run: &str) -> String {
+        assert_eq!(self.hand_out().await.unwrap()["run_id"], run);
+        let decided = self.ask_call(run, 1, "notes.create").await;
+        assert_eq!(decided.json(), json!({"decision": "wait"}));
+        let result = format!("/internal/v1/projects/{}/runs/{run}/result", self.project);
+        let ended = json!({"outcome": "waiting", "output": "", "startup_micros": 1,
+                           "run_micros": 2400});
+        self.fails_while_usage_does(&result, &ended).await;
+        assert_eq!(self.metering("run.waiting").await, (0, 0));
+        assert_eq!(self.finish(run, "waiting").await.status, 204);
+        self.read_tool_call(run).await["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+/// While the database refuses every usage row, no entry that meters is kept, since each meter
+/// writes its usage in the transaction of the entry it names; once it takes them again, each such
+/// entry is kept with its usage.
+#[tokio::test]
+async fn every_usage_row_is_written_in_the_transaction_of_its_entry_in_postgres() {
+    let (platform, session, _) = modelled().await;
+    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    let accepted = platform.tool_call("add_note").await.json();
+    let run = accepted["id"].as_str().unwrap().to_owned();
+    platform.metered_once_usage_is_written(&run).await;
+    let entry = platform.recorded_model_call().await;
+    let usage = json!({"input_tokens": 120, "output_tokens": 30});
+    let answer = answered(&platform.project, &usage);
+    let outcome = format!("/internal/v1/records/{entry}/outcome");
+    platform.fails_while_usage_does(&outcome, &answer).await;
+    assert_eq!(platform.metering("model_call.answered").await, (0, 0));
+    assert_eq!(platform.outcome(entry, &answer).await.status, 201);
+    for kind in [
+        "run.started",
+        "run.waiting",
+        "external_call",
+        "model_call.answered",
+    ] {
+        assert_eq!(platform.metering(kind).await, (1, 1), "{kind}");
     }
 }

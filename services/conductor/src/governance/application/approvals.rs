@@ -227,10 +227,11 @@ pub async fn show_approval(
 /// Answers `approval` as `caller`'s person with the node `node` of the version `version` of its
 /// tree, in one transaction: it checks first that their platform token still counts, holding their
 /// person and its app, then holds the approval, checks the person, the state, the expiry and the
-/// version, takes the node's action from the tree conductor keeps, marks the approval, records the
-/// answer with the person and the node, and lets the step leave, queueing the run if its attempt
-/// reported that it waits, or ends the run as rejected. An approval past its lifetime expires
-/// instead, and the answer is refused. To anyone but the person who asked there is no such approval.
+/// version, takes the node's action from the tree conductor keeps, marks the approval, lets the
+/// step leave, queueing the run if its attempt reported that it waits, or ends the run as
+/// rejected, and records the answer with the person and the node. An approval past its lifetime
+/// expires instead, and the answer is refused. To anyone but the person who asked there is no such
+/// approval.
 pub async fn answer(
     ports: Answering<'_, impl GovernanceStore, impl Trees, impl RunQueue, impl ApprovalRecorder>,
     caller: &impl Caller,
@@ -279,9 +280,10 @@ async fn judged(
     }))
 }
 
-/// Marks, as part of `work`, the held `approval` with `person`'s answer, records the answer with
-/// the person and the node, and lets the step leave or ends its run as rejected: the state the
-/// approval was left in. An approval another answer marked first refuses this one.
+/// Marks, as part of `work`, the held `approval` with `person`'s answer, lets the step leave or
+/// ends its run as rejected, and then records the answer with the person and the node, as an
+/// expiry does, every row it moves held before the record's head: the state the approval was left
+/// in. An approval another answer marked first refuses this one.
 async fn settle(
     (store, queue, recorder): Moving<
         '_,
@@ -298,14 +300,6 @@ async fn settle(
     if !store.mark(work, approval, (state, Some(answered))).await? {
         return Err(AnswerError::Conflict(Conflict::Answered));
     }
-    let entry = Answer {
-        run: &held.run,
-        step: held.step.as_ref(),
-        state,
-        asked: Some(answered.0),
-        answered: Some(answered),
-    };
-    recorder.record_answer(work, project, entry).await?;
     let unapproved = (&held.run, held.step.as_ref());
     match action {
         Action::Approve => queue.allow(work, unapproved).await?,
@@ -315,6 +309,14 @@ async fn settle(
                 .await?;
         }
     }
+    let entry = Answer {
+        run: &held.run,
+        step: held.step.as_ref(),
+        state,
+        asked: Some(answered.0),
+        answered: Some(answered),
+    };
+    recorder.record_answer(work, project, entry).await?;
     Ok(state)
 }
 

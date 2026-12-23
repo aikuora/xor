@@ -13,6 +13,7 @@ use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::{ADMIN, governed, notes};
 use crate::identity::tests::{Call, Platformed, platformed_with};
 use crate::platform::Platform;
+use crate::record::testing::appended;
 
 use super::super::adapters::sweep::sweep_approvals;
 
@@ -624,22 +625,18 @@ async fn a_refusal_older_than_an_hour_no_longer_counts_against_the_cap_in_postgr
     let (platform, _) = governed().await;
     let token = platform.end_user(END_USER).await;
     let me = platform.person_id(END_USER).await;
-    let earlier = |ago: &'static str| {
-        sqlx::query(
-            "INSERT INTO record_entry (project_id, kind, person_id, outcome, recorded_at)
-             SELECT $1::uuid, 'approval.refused', $2::uuid, 'not_found',
-                    clock_timestamp() - $3::interval
-             FROM generate_series(1, 5)",
-        )
-        .bind(&platform.project)
-        .bind(&me)
-        .bind(ago)
-        .execute(&platform.database.admin)
+    let earlier = async |ago: &str| {
+        let columns = "kind, person_id, outcome, recorded_at";
+        let values = "'approval.refused', $2::uuid, 'not_found', clock_timestamp() - $3::interval";
+        for _ in 0..5 {
+            let binds = [platform.project.as_str(), me.as_str(), ago];
+            appended(&platform.database, (columns, values), &binds).await;
+        }
     };
-    earlier("61 minutes").await.unwrap();
+    earlier("61 minutes").await;
     assert_eq!(platform.read_approval_as(&token, NOTHING).await.status, 404);
     assert_eq!(platform.refusals().await.len(), 6);
-    earlier("59 minutes").await.unwrap();
+    earlier("59 minutes").await;
     assert_eq!(platform.read_approval_as(&token, NOTHING).await.status, 404);
     assert_eq!(platform.refusals().await.len(), 11);
 }

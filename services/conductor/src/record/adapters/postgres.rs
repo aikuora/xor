@@ -1,7 +1,7 @@
 //! The record in conductor's PostgreSQL: entries and their content, appended only.
 
 use protocol::{ModelProvider, ProviderKind};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 
 use crate::database::{Hold, StoreError, Work, in_project, unknown};
 use crate::ids::{AgentSessionId, PersonId, ProjectId, RevocationId, RunId, StepId};
@@ -9,24 +9,7 @@ use crate::runs::Sent;
 
 use super::super::domain::{EntryKind, ModelCall, SessionStep};
 use super::super::ports::{NewEntry, RecordStore, RecordedCall, Vouched};
-
-/// Appends an entry, then, as `ON CONFLICT` says, whatever it does when one it would repeat exists.
-macro_rules! insert_entry {
-    ($conflict:literal) => {
-        concat!(
-            "INSERT INTO record_entry
-                 (project_id, run_id, kind, connector, method, path, outcome, content_id, issuer,
-                  subject, person_id, revocation_id, sequence, session_id, session_step, agent,
-                  provider, provider_kind, model, finish, step_id, asked_by, approved_by,
-                  tree_version, node)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid, $12::uuid,
-                     $13, $14::uuid, $15, $16, $17, $18, $19, $20, $21::uuid, $22::uuid,
-                     $23::uuid, $24, $25) ",
-            $conflict,
-            " RETURNING id"
-        )
-    };
-}
+use super::chain::{Appending, UNCERTAIN, append};
 
 /// A model call's columns, as the entry `c` keeps them.
 macro_rules! model_call_columns {
@@ -51,62 +34,6 @@ impl PgRecord {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
-}
-
-/// Appends `entry` and its content on `connection`, the transaction of whoever commits it, with
-/// `insert`, and returns the entry's id; `None` when `insert` did nothing. Content kept for an
-/// entry not appended goes with the transaction its caller then drops.
-async fn append(
-    connection: &mut PgConnection,
-    project: &ProjectId,
-    (entry, insert): (NewEntry<'_>, &'static str),
-) -> Result<Option<i64>, StoreError> {
-    let content: Option<i64> = match entry.content {
-        Some(body) => Some(
-            sqlx::query_scalar(
-                "INSERT INTO record_content (project_id, body) VALUES ($1::uuid, $2)
-                 RETURNING id",
-            )
-            .bind(project.as_str())
-            .bind(body)
-            .fetch_one(&mut *connection)
-            .await?,
-        ),
-        None => None,
-    };
-    let model = entry.model;
-    Ok(sqlx::query_scalar(insert)
-        .bind(project.as_str())
-        .bind(entry.run.map(RunId::as_str))
-        .bind(entry.kind.as_str())
-        .bind(entry.endpoint.map(|endpoint| endpoint.connector.as_str()))
-        .bind(entry.endpoint.map(|endpoint| endpoint.method.as_str()))
-        .bind(entry.endpoint.map(|endpoint| endpoint.path.as_str()))
-        .bind(entry.outcome)
-        .bind(content)
-        .bind(entry.person.map(|person| person.issuer))
-        .bind(entry.person.map(|person| person.subject))
-        .bind(entry.actor.map(PersonId::as_str))
-        .bind(entry.revocation.map(RevocationId::as_str))
-        .bind(entry.sequence)
-        .bind(model.map(|call| call.session.as_str()))
-        .bind(model.map(|call| call.step.as_str()))
-        .bind(model.map(|call| call.agent.as_str()))
-        .bind(model.map(|call| call.provider.name.as_str()))
-        .bind(model.map(|call| call.provider.kind.as_str()))
-        .bind(model.map(|call| call.model.as_str()))
-        .bind(entry.finish)
-        .bind(entry.step.map(StepId::as_str))
-        .bind(entry.asked.map(PersonId::as_str))
-        .bind(entry.approved_by.map(PersonId::as_str))
-        .bind(
-            entry
-                .tree
-                .map(|(version, _)| i32::try_from(version).unwrap_or(i32::MAX)),
-        )
-        .bind(entry.tree.map(|(_, node)| node))
-        .fetch_optional(&mut *connection)
-        .await?)
 }
 
 /// A model call as its entry keeps it.
@@ -145,8 +72,7 @@ impl RecordStore for PgRecord {
         project: &ProjectId,
         entry: NewEntry<'_>,
     ) -> Result<i64, StoreError> {
-        let insert = insert_entry!("");
-        append(work.connection(), project, (entry, insert))
+        append(work.connection(), project, (entry, Appending::Always))
             .await?
             .ok_or_else(|| unknown("an entry appended without its id"))
     }
@@ -167,8 +93,7 @@ impl RecordStore for PgRecord {
         project: &ProjectId,
         entry: NewEntry<'_>,
     ) -> Result<Option<i64>, StoreError> {
-        let insert = insert_entry!("ON CONFLICT DO NOTHING");
-        append(work.connection(), project, (entry, insert)).await
+        append(work.connection(), project, (entry, Appending::Once)).await
     }
 
     async fn external_call(
@@ -209,20 +134,21 @@ impl RecordStore for PgRecord {
         .await?)
     }
 
+    /// Its transaction commits only once it appended the entry, so a call already ended moves no
+    /// head.
     async fn append_uncertain(&self, project: &ProjectId, call: i64) -> Result<(), StoreError> {
         let mut transaction = in_project(&self.pool, project).await?;
-        sqlx::query(
-            "INSERT INTO record_entry
-                 (project_id, run_id, kind, connector, method, path, sequence, step_id)
-             SELECT project_id, run_id, 'external_call.uncertain', connector, method, path,
-                    sequence, step_id
-             FROM record_entry WHERE id = $1 AND kind = 'external_call'
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(call)
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
+        let appended = sqlx::query(UNCERTAIN)
+            .bind(project.as_str())
+            .bind(call)
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected();
+        if appended == 1 {
+            transaction.commit().await?;
+        } else {
+            transaction.rollback().await?;
+        }
         Ok(())
     }
 

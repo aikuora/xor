@@ -103,17 +103,15 @@ pub async fn record_model_call<S: RecordStore, A: Allowance, G: Agents>(
 /// Records the outcome of the model call recorded as `entry`, once: an answer, kept as erasable
 /// content with its usage metered for the person of its session, or a failure with its code. The
 /// outcome, its usage and the session's turn queued again commit together, so none is ever kept
-/// without the others, and a second outcome changes nothing.
+/// without the others, and a second outcome changes nothing. The session's row is held before the
+/// record's head is, so queueing the turn after the entry waits for nothing.
 pub async fn record_outcome(
     (store, meter, turns): (&impl RecordStore, &impl Meter, &dyn Turns),
     project: &ProjectId,
     (entry_id, outcome): (i64, &ModelCallOutcome),
 ) -> Result<i64, OutcomeError> {
     let mut work = store.begin(project).await?;
-    let call = store
-        .model_call(&mut work, entry_id)
-        .await?
-        .ok_or(OutcomeError::NotFound)?;
+    let call = held_call((store, turns), &mut work, project, entry_id).await?;
     let (new, usage, content) = outcome_entry(outcome);
     let new = NewEntry {
         model: Some(&call),
@@ -131,6 +129,22 @@ pub async fn record_outcome(
     turns.requeue(&mut work, project, &call.session).await?;
     work.commit().await?;
     Ok(id)
+}
+
+/// The model call recorded as `entry_id`, read as part of `work`, which then holds its session's
+/// row.
+async fn held_call(
+    (store, turns): (&impl RecordStore, &dyn Turns),
+    work: &mut Work,
+    project: &ProjectId,
+    entry_id: i64,
+) -> Result<ModelCall, OutcomeError> {
+    let call = store
+        .model_call(work, entry_id)
+        .await?
+        .ok_or(OutcomeError::NotFound)?;
+    turns.hold(work, project, &call.session).await?;
+    Ok(call)
 }
 
 /// Meters, as part of `work`, the tokens `usage` counts against the outcome entry `id` of a model

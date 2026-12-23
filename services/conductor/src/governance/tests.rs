@@ -8,6 +8,7 @@ mod approvals;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+use crate::database::testing::Database;
 use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::governed::{
     ADMIN, CHANGES, CONNECTORS, GRANTS, MODEL_PROVIDERS, REVOCATION, REVOKE_GRANT, VERSIONS,
@@ -16,6 +17,7 @@ use crate::identity::tests::governed::{
 use crate::identity::tests::vault::sealed;
 use crate::identity::tests::{Call, ISSUER, platformed, session_cookie};
 use crate::platform::testing::ORIGIN;
+use crate::record::testing::appended;
 
 const NOTES: &str = "api.notes.example";
 const DESCRIPTION: &str = "Adds a note.";
@@ -422,6 +424,15 @@ async fn a_refusal_a_revocation_causes_is_recorded_with_its_run_and_the_revocati
     );
 }
 
+/// A call of `run` of `project` through `notes`, recorded two minutes ago, longer than any call may
+/// still take to arrive.
+async fn lingered(database: &Database, project: &str, run: &str) {
+    let columns = "run_id, kind, connector, method, path, recorded_at";
+    let values = "$2::uuid, 'external_call', 'notes', 'POST', '/notes',
+                  clock_timestamp() - interval '2 minutes'";
+    appended(database, (columns, values), &[project, run]).await;
+}
+
 #[tokio::test]
 async fn a_revocation_is_confirmed_once_calls_through_it_end_or_are_marked_uncertain_in_postgres() {
     let (platform, session) = governed().await;
@@ -445,16 +456,7 @@ async fn a_revocation_is_confirmed_once_calls_through_it_end_or_are_marked_uncer
     let lingering = again.running_run().await;
     // A call recorded two minutes ago, longer than any call may still take to arrive, whose run
     // never ended.
-    sqlx::query(
-        "INSERT INTO record_entry (project_id, run_id, kind, connector, method, path, recorded_at)
-         VALUES ($1::uuid, $2::uuid, 'external_call', 'notes', 'POST', '/notes',
-                 clock_timestamp() - interval '2 minutes')",
-    )
-    .bind(&again.project)
-    .bind(&lingering)
-    .execute(&again.database.admin)
-    .await
-    .unwrap();
+    lingered(&again.database, &again.project, &lingering).await;
     again.vault.answer_delete(Some(500));
     let revoked = again.revoke_credential(&session, "notes").await;
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
@@ -522,16 +524,7 @@ async fn a_call_recorded_after_a_revocation_leaves_it_confirmed_in_postgres() {
     let later = platform.running_run().await;
     assert_eq!(platform.record(&later).await.status, 201);
     let lingering = platform.running_run().await;
-    sqlx::query(
-        "INSERT INTO record_entry (project_id, run_id, kind, connector, method, path, recorded_at)
-         VALUES ($1::uuid, $2::uuid, 'external_call', 'notes', 'POST', '/notes',
-                 clock_timestamp() - interval '2 minutes')",
-    )
-    .bind(&platform.project)
-    .bind(&lingering)
-    .execute(&platform.database.admin)
-    .await
-    .unwrap();
+    lingered(&platform.database, &platform.project, &lingering).await;
     assert_eq!(
         state(platform.read(&session, REVOCATION, &values).await),
         "confirmed"
@@ -623,4 +616,68 @@ async fn an_act_whose_record_entry_fails_leaves_no_effect_in_postgres() {
     .await;
     assert_eq!(status, 500);
     assert_eq!(platform.rows("connector_credential").await, 0);
+}
+
+#[tokio::test]
+async fn an_opened_approval_and_approved_changes_are_recorded_with_who_asked_and_their_version_in_postgres()
+ {
+    let (platform, _) = governed().await;
+    let (run, _) = platform.waiting_run().await;
+    let step = platform.step_id(&run, 1).await;
+    let asked = platform.person_id(END_USER).await;
+    let pending: Vec<[Option<String>; 4]> = sqlx::query_as::<_, (_, _, _, _)>(
+        "SELECT run_id::text, step_id::text, asked_by::text, person_id::text FROM record_entry
+         WHERE kind = 'approval.pending'",
+    )
+    .fetch_all(&platform.database.admin)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(run, step, asked, person)| [run, step, asked, person])
+    .collect();
+    assert_eq!(pending, [[Some(run), step, Some(asked), None]]);
+    let approved: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT person_id::text, version_id::text FROM record_entry
+         WHERE kind = 'changes.approved'",
+    )
+    .fetch_all(&platform.database.admin)
+    .await
+    .unwrap();
+    let version: String = sqlx::query_scalar("SELECT id::text FROM version")
+        .fetch_one(&platform.database.admin)
+        .await
+        .unwrap();
+    let admin = platform.person_id(ADMIN).await;
+    assert_eq!(approved, [(Some(admin), Some(version))]);
+}
+
+#[tokio::test]
+async fn an_approval_whose_entry_fails_is_not_opened_in_postgres() {
+    let (platform, _) = governed().await;
+    let accepted = platform.tool_call("add_note").await.json();
+    let run = accepted["id"].as_str().unwrap().to_owned();
+    assert_eq!(platform.hand_out().await.unwrap()["run_id"], run.as_str());
+    entries_fail(&platform, "approval.pending").await;
+    let path = format!(
+        "/internal/v1/projects/{}/runs/{run}/calls",
+        platform.project
+    );
+    let body = json!({"sequence": 1, "endpoint": "notes.create", "body": "{\"text\":\"hello\"}"});
+    let request = axum::http::Request::post(path)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+    let answer = platform.internal.clone().oneshot(request).await.unwrap();
+    assert_eq!(answer.status().as_u16(), 500, "read without the contract");
+    for table in ["approval", "step"] {
+        let query = format!("SELECT count(*) FROM {table}");
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_one(&platform.database.admin)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    entries_fail(&platform, "none").await;
+    let decided = platform.ask_call(&run, 1, "notes.create").await;
+    assert_eq!(decided.json(), json!({"decision": "wait"}));
 }

@@ -72,5 +72,22 @@ impl VersionState {
     }
 }
 
+/// Why a build was refused, as the record keeps it: the build refused the bundle, or the manifest
+/// it read does not follow the project format. The reason itself stays with the version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildRefusal {
+    Build,
+    Manifest,
+}
+
+impl BuildRefusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Manifest => "manifest",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

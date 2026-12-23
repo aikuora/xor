@@ -228,6 +228,15 @@ pub trait Governor: Sync {
         opening: Opening<'_>,
     ) -> impl Future<Output = Result<Opened, StoreError>> + Send;
 
+    /// Records, as part of `work`, that the approval of `run`'s step `step` opened and waits for
+    /// `person`, who asked: the last thing its transaction writes.
+    fn record_opened(
+        &self,
+        work: &mut Work,
+        project: &ProjectId,
+        opened: (&RunId, &StepId, Option<&PersonId>),
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     /// Cancels, as part of `work`, the pending approvals of `runs`, which a revocation failed.
     fn cancel_approvals(
         &self,

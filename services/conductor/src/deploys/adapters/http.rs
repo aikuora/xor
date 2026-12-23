@@ -149,15 +149,8 @@ async fn upload_handler(
         return refusal(&DeployError::Unauthorized);
     };
     let secret = bearer(&headers).unwrap_or_default();
-    match upload(
-        &platform.deploys,
-        &platform.tenancy,
-        &project,
-        secret,
-        &body.bundle,
-    )
-    .await
-    {
+    let stores = (&platform.deploys, &platform.tenancy, &platform.record);
+    match upload(stores, &project, secret, &body.bundle).await {
         Ok(version) => (StatusCode::ACCEPTED, Json(AcceptedBody { version })).into_response(),
         Err(error) => refusal(&error),
     }

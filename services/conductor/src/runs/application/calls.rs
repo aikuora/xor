@@ -191,7 +191,8 @@ async fn follow(
 
 /// Saves the call of `sequence` as the run's next step, decided `decision`, as part of `work`: a
 /// read is sent, and a write waits for an approval opened for it, which the session whose step
-/// started the run is told of, with the tree it is shown in.
+/// started the run is told of, with the tree it is shown in, and which is recorded last, once the
+/// session's row is held.
 async fn save(
     (store, governor, sessions): (&impl RunStore, &impl Governor, &dyn Sessions),
     work: &mut Work,
@@ -229,6 +230,8 @@ async fn save(
             .run_waits(work, project, (session, session_step), waits)
             .await?;
     }
+    let opened = (run, &step, held.person.as_ref());
+    governor.record_opened(work, project, opened).await?;
     Ok(Decided::Wait)
 }
 

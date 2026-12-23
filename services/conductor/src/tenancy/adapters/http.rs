@@ -146,7 +146,7 @@ async fn create_handler(
         .map(|provider| (provider.issuer, provider.client_id))
         .collect();
     let made = create_project(
-        &platform.tenancy,
+        (&platform.tenancy, &platform.record),
         secret,
         &body.name,
         &providers,
@@ -188,7 +188,8 @@ async fn credential_handler(
     let Ok(project) = ProjectId::parse(&project) else {
         return refusal(&TenancyError::NotFound);
     };
-    match issue_deploy_credential(&platform.tenancy, secret, &project).await {
+    let stores = (&platform.tenancy, &platform.record);
+    match issue_deploy_credential(stores, secret, &project).await {
         Ok(credential) => (
             StatusCode::CREATED,
             Json(DeployCredentialBody {

@@ -79,10 +79,22 @@ pub enum EntryKind {
     AppAdded,
     /// A project admin removed an app.
     AppRemoved,
+    /// An operator made a project.
+    ProjectCreated,
+    /// An operator was given a credential to deploy a project.
+    DeployCredentialIssued,
+    /// A version was uploaded, and starts building.
+    VersionDeployed,
+    /// A version's build ended, and the version is active.
+    VersionBuilt,
+    /// A version's build ended, and the version was refused.
+    VersionRefused,
+    /// The approval of a step's exact effect opened, and waits for the person who asked.
+    ApprovalPending,
 }
 
 /// Each kind of entry, with the name the record keeps it by.
-const NAMES: [(EntryKind, &str); 27] = [
+const NAMES: [(EntryKind, &str); 33] = [
     (EntryKind::ApprovalApproved, "approval.approved"),
     (EntryKind::ApprovalRejected, "approval.rejected"),
     (EntryKind::ApprovalExpired, "approval.expired"),
@@ -110,6 +122,15 @@ const NAMES: [(EntryKind, &str); 27] = [
     (EntryKind::ModelCallRefused, "model_call.refused"),
     (EntryKind::AppAdded, "app.added"),
     (EntryKind::AppRemoved, "app.removed"),
+    (EntryKind::ProjectCreated, "project.created"),
+    (
+        EntryKind::DeployCredentialIssued,
+        "deploy_credential.issued",
+    ),
+    (EntryKind::VersionDeployed, "version.deployed"),
+    (EntryKind::VersionBuilt, "version.built"),
+    (EntryKind::VersionRefused, "version.refused"),
+    (EntryKind::ApprovalPending, "approval.pending"),
 ];
 
 impl EntryKind {
@@ -156,6 +177,13 @@ mod tests {
             EntryKind::ModelCallUncertain.as_str(),
             "model_call.uncertain"
         );
+        assert_eq!(EntryKind::ProjectCreated.as_str(), "project.created");
+        assert_eq!(
+            EntryKind::DeployCredentialIssued.as_str(),
+            "deploy_credential.issued"
+        );
+        assert_eq!(EntryKind::VersionRefused.as_str(), "version.refused");
+        assert_eq!(EntryKind::ApprovalPending.as_str(), "approval.pending");
         for (kind, name) in NAMES {
             assert_eq!(kind.as_str(), name);
         }
