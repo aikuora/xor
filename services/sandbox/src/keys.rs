@@ -1,11 +1,15 @@
-//! The keys that tag a project's kept compiled components. The main process draws its own from the
-//! operating system at start and gives each project process only its project's, derived from it,
-//! on the process's standard input, so no key is in an argument, the environment or a file, and
-//! one project's key tags nothing another project's process accepts. A key drawn after a restart
-//! accepts nothing kept before it.
+//! A project process's keys. The main process gives each project process only its project's, on
+//! the process's standard input, so no key is in an argument, the environment or a file:
+//! - the key that tags the project's kept compiled components, derived from the main process's
+//!   own, drawn from the operating system at start, so one project's key tags nothing another
+//!   project's process accepts, and a key drawn after a restart accepts nothing kept before it;
+//! - the project's own key to `conductor`, derived from `sandbox`'s key to `conductor`, which only
+//!   the main process holds, so `conductor` takes it only on its project's routes.
 
 use std::io::{self, Read};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 
@@ -62,9 +66,64 @@ impl Key {
         Tagger::new(&block.into())
     }
 
-    /// The key's bytes, to hand to a project process.
+    /// The key's bytes, which only tests see: a project process gets them through `ProjectKeys`.
+    #[cfg(test)]
     pub const fn bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
+    }
+
+    /// The key as a bearer credential: its bytes in unpadded base64url.
+    pub fn bearer(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.0)
+    }
+}
+
+/// `sandbox`'s key to `conductor`, as the main process reads it from its file: the root of every
+/// project's own key to `conductor`, which derives the same ones.
+pub struct ConductorRoot(Tagger);
+
+impl ConductorRoot {
+    /// The root that is `key`, the text of its file; `None` if HMAC refuses it, which it does for
+    /// no length.
+    pub fn new(key: &str) -> Option<Self> {
+        Tagger::new_from_slice(key.as_bytes()).ok().map(Self)
+    }
+
+    /// The own key of `project` to `conductor`: the HMAC-SHA256 of its id, as text, under the root.
+    pub fn of_project(&self, project: &str) -> Key {
+        let tag = self.0.clone().chain_update(project.as_bytes()).finalize();
+        let mut key = [0; KEY_BYTES];
+        key.copy_from_slice(&tag.into_bytes());
+        Key(key)
+    }
+}
+
+/// What a project process gets on its standard input: the key that tags its kept components, then
+/// its project's own key to `conductor`.
+pub struct ProjectKeys {
+    pub kept: Key,
+    pub conductor: Key,
+}
+
+impl ProjectKeys {
+    /// Exactly both keys from `source`, which must end after them, as a project process's standard
+    /// input does once the main process wrote them.
+    pub fn read(mut source: impl Read) -> io::Result<Self> {
+        let mut kept = [0; KEY_BYTES];
+        source.read_exact(&mut kept)?;
+        let conductor = Key::read(source)?;
+        Ok(Self {
+            kept: Key(kept),
+            conductor,
+        })
+    }
+
+    /// Both keys' bytes, in the order `read` takes them.
+    pub fn bytes(&self) -> [u8; 2 * KEY_BYTES] {
+        let mut bytes = [0; 2 * KEY_BYTES];
+        bytes[..KEY_BYTES].copy_from_slice(&self.kept.0);
+        bytes[KEY_BYTES..].copy_from_slice(&self.conductor.0);
+        bytes
     }
 }
 
@@ -113,6 +172,40 @@ mod tests {
             main.tagger().chain_update(FIRST).finalize().into_bytes(),
             plain.chain_update(FIRST).finalize().into_bytes()
         );
+    }
+
+    #[test]
+    fn a_project_process_reads_exactly_its_two_keys_in_order() {
+        let keys = ProjectKeys {
+            kept: key(4),
+            conductor: key(5),
+        };
+        let read = ProjectKeys::read(&keys.bytes()[..]).unwrap();
+        assert_eq!(read.kept.bytes(), &[4; KEY_BYTES]);
+        assert_eq!(read.conductor.bytes(), &[5; KEY_BYTES]);
+        assert!(ProjectKeys::read(&[4; KEY_BYTES][..]).is_err());
+        assert!(ProjectKeys::read(&[4; 2 * KEY_BYTES - 1][..]).is_err());
+        assert!(ProjectKeys::read(&[4; 2 * KEY_BYTES + 1][..]).is_err());
+    }
+
+    #[test]
+    fn a_project_s_key_to_conductor_is_the_hmac_of_its_id_under_sandbox_s_key() {
+        let root = ConductorRoot::new("sandbox-work-key").unwrap();
+        let expected = Tagger::new_from_slice(b"sandbox-work-key")
+            .unwrap()
+            .chain_update(FIRST.as_bytes())
+            .finalize()
+            .into_bytes();
+        assert_eq!(root.of_project(FIRST).bytes()[..], expected[..]);
+        assert_ne!(
+            root.of_project(FIRST).bytes(),
+            root.of_project(SECOND).bytes()
+        );
+        assert_eq!(
+            root.of_project(FIRST).bearer(),
+            URL_SAFE_NO_PAD.encode(expected)
+        );
+        assert_eq!(root.of_project(FIRST).bearer().len(), 43);
     }
 
     #[test]

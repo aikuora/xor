@@ -42,7 +42,12 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/internal/v1/work/projects",
     operation_id = "projectsWithWork",
-    responses((status = 200, description = "Their ids; none when nothing waits.", body = ProjectsWithWork)),
+    security(("sandbox" = [])),
+    responses(
+        (status = 200, description = "Their ids; none when nothing waits.", body = ProjectsWithWork),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `egress`'s, or a project's own key.", body = protocol::Error),
+    ),
 )]
 async fn projects_handler(State(platform): State<Platform>) -> Response {
     match projects_with_work(&platform.deploys).await {
@@ -61,10 +66,13 @@ async fn projects_handler(State(platform): State<Platform>) -> Response {
     path = "/internal/v1/projects/{project_id}/builds/next",
     operation_id = "nextBuild",
     params(("project_id" = String, Path, format = "uuid")),
+    security(("project" = [])),
     responses(
         (status = 200, description = "The version and its bundle.", body = protocol::Build),
         (status = 204, description = "No version is building."),
         (status = 404, description = "The project id is malformed.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
     ),
 )]
 async fn next_handler(State(platform): State<Platform>, Path(project): Path<String>) -> Response {
@@ -95,10 +103,13 @@ async fn next_handler(State(platform): State<Platform>, Path(project): Path<Stri
         ("version_id" = String, Path, format = "uuid"),
     ),
     request_body = BuildResult,
+    security(("project" = [])),
     responses(
         (status = 204, description = "Kept."),
         (status = 400, description = "Not exactly one of a manifest with its component's SHA-256 and a refusal, or one over its limit.", body = protocol::Error),
         (status = 409, description = "No such version is building, or the component kept for it does not have the SHA-256 the result names.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
     ),
 )]
 async fn finish_handler(
@@ -162,12 +173,15 @@ fn reported(body: BuildResult) -> Option<Result<Built, String>> {
         ("version_id" = String, Path, format = "uuid"),
     ),
     request_body(content(("application/wasm")), description = "The component's bytes, at most 64 MiB."),
+    security(("project" = [])),
     responses(
         (status = 204, description = "Kept for the version."),
         (status = 400, description = "The component's bytes could not be read whole, as when the connection dropped while they were sent; nothing is kept.", body = protocol::Error),
         (status = 409, description = "No such version is building.", body = protocol::Error),
         (status = 413, description = "The component is larger than 64 MiB.", body = protocol::Error),
         (status = 415, description = "The body is not `application/wasm`.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
     ),
 )]
 async fn keep_component_handler(
@@ -220,9 +234,12 @@ async fn keep_component_handler(
         ("project_id" = String, Path, format = "uuid"),
         ("version_id" = String, Path, format = "uuid"),
     ),
+    security(("project" = [])),
     responses(
         (status = 200, description = "The component's bytes.", content(("application/wasm"))),
         (status = 404, description = "No active version keeps a component by that id.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
     ),
 )]
 async fn component_handler(

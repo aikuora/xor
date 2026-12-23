@@ -7,11 +7,14 @@ use std::time::Duration;
 
 use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
 
+use crate::api::Caller;
 use crate::models::{ANSWER_TIME, Addresses};
 use crate::oidc::{Providers, Reach, providers as read_providers};
 
 const ADDRESS: &str = "XOR_EGRESS_ADDRESS";
 const CONDUCTOR_URL: &str = "XOR_EGRESS_CONDUCTOR_URL";
+const CONDUCTOR_KEY_FILE: &str = "XOR_EGRESS_CONDUCTOR_KEY_FILE";
+const OUTBOUND_KEY_FILE: &str = "XOR_EGRESS_OUTBOUND_KEY_FILE";
 const VAULT_URL: &str = "XOR_EGRESS_VAULT_URL";
 const VAULT_KEY_FILE: &str = "XOR_EGRESS_VAULT_KEY_FILE";
 const CONNECTORS: &str = "XOR_EGRESS_CONNECTORS";
@@ -22,6 +25,8 @@ const TLS_CERT_FILE: &str = "XOR_EGRESS_TLS_CERT_FILE";
 const TLS_KEY_FILE: &str = "XOR_EGRESS_TLS_KEY_FILE";
 const CA_FILE: &str = "XOR_EGRESS_CA_FILE";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
+const OWN_KEY: &str =
+    "the path of a file holding the key of conductor's pair with egress, which is no other pair's";
 const EXPECTED: &str = "a JSON object of connector names to base URLs";
 const PROVIDERS_EXPECTED: &str = "a JSON object of OIDC issuers, each to its base URL or to {\"base\", \"keys\"}, its base URL and the origin of its key set, each an http or https URL";
 const MODEL_PROVIDERS_EXPECTED: &str = "a JSON object of model provider kinds, `anthropic` or `openai`, to base URLs, each an http or https URL without a query";
@@ -37,6 +42,11 @@ pub struct Config {
     pub authority: PathBuf,
     /// `conductor`'s internal listener, where calls are recorded: an https URL.
     pub conductor_url: String,
+    /// The key of egress's pair with `conductor`, which egress sends it, read from its file.
+    pub conductor_key: String,
+    /// `conductor`, the outbound requests' only caller, known by the key of its pair with egress,
+    /// read from its file.
+    pub caller: Caller,
     /// `vault`'s credential API: an https URL.
     pub vault_url: String,
     /// The service key egress sends `vault`, read from its file.
@@ -61,13 +71,20 @@ impl Config {
     ) -> Result<Self, SettingError> {
         let connectors = connectors(settings)?;
         let (tls, authority) = tls(settings)?;
+        let Keys {
+            conductor_key,
+            vault_key,
+            caller,
+        } = keys(settings)?;
         Ok(Self {
             address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
             tls,
             authority,
             conductor_url: settings.internal_url(CONDUCTOR_URL)?,
+            conductor_key,
+            caller,
             vault_url: settings.internal_url(VAULT_URL)?,
-            vault_key: settings.secret_file(VAULT_KEY_FILE)?,
+            vault_key,
             connectors,
             providers: providers(settings)?,
             model_providers: model_providers(settings)?,
@@ -95,6 +112,28 @@ fn connectors(
         return Err(invalid(CONNECTORS, EXPECTED));
     }
     Ok(connectors)
+}
+
+/// The keys of egress's pairs, each from its file.
+struct Keys {
+    conductor_key: String,
+    vault_key: String,
+    caller: Caller,
+}
+
+/// Egress's keys to `conductor` and to `vault`, and `conductor` known by its key to egress, which
+/// is neither of them.
+fn keys(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Keys, SettingError> {
+    let conductor_key = settings.secret_file(CONDUCTOR_KEY_FILE)?;
+    let vault_key = settings.secret_file(VAULT_KEY_FILE)?;
+    let outbound_key = settings.secret_file(OUTBOUND_KEY_FILE)?;
+    let caller = Caller::new(&outbound_key, &[&conductor_key, &vault_key])
+        .ok_or_else(|| invalid(OUTBOUND_KEY_FILE, OWN_KEY))?;
+    Ok(Keys {
+        conductor_key,
+        vault_key,
+        caller,
+    })
 }
 
 /// The providers of `XOR_EGRESS_PROVIDERS`, none when it is not set or set to nothing.
@@ -141,8 +180,8 @@ mod tests {
 
     /// A file holding the service key, in a folder of this test process, one per call so tests
     /// that run at once never read a file another is writing.
-    fn key_file() -> String {
-        file("vault-key", "egress-key\n")
+    fn key_file(key: &str) -> String {
+        file("key", &format!("{key}\n"))
     }
 
     /// A file named after `name` holding `text`, one per call.
@@ -159,9 +198,11 @@ mod tests {
     fn complete() -> Vec<(&'static str, String)> {
         vec![
             (CONDUCTOR_URL, "https://conductor:8081".to_owned()),
+            (CONDUCTOR_KEY_FILE, key_file("record-key")),
+            (OUTBOUND_KEY_FILE, key_file("outbound-key")),
             (VAULT_URL, "https://vault:8080".to_owned()),
             (CONNECTORS, r#"{"notes": "http://notes:8080"}"#.to_owned()),
-            (VAULT_KEY_FILE, key_file()),
+            (VAULT_KEY_FILE, key_file("egress-key")),
             (TLS_CERT_FILE, file("egress.pem", "a certificate")),
             (TLS_KEY_FILE, file("egress.key", "a key")),
             (CA_FILE, file("ca.pem", "the authority")),
@@ -185,6 +226,7 @@ mod tests {
         assert_eq!(config.connectors["notes"], "http://notes:8080");
         assert_eq!(config.address.port(), 8080);
         assert_eq!(config.vault_key, "egress-key");
+        assert_eq!(config.conductor_key, "record-key");
         assert_eq!(config.providers, Providers::default());
         assert!(
             config
@@ -305,6 +347,20 @@ mod tests {
                 Some(invalid(name, "the path of a file that exists")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn conductor_s_key_to_egress_is_no_key_egress_sends() {
+        for own in ["record-key", "egress-key"] {
+            assert_eq!(
+                read(with(OUTBOUND_KEY_FILE, &key_file(own))).err(),
+                Some(invalid(OUTBOUND_KEY_FILE, OWN_KEY)),
+                "{own}"
+            );
+        }
+        for name in [CONDUCTOR_KEY_FILE, OUTBOUND_KEY_FILE] {
+            assert!(read(with(name, "/nowhere/key")).is_err(), "{name}");
         }
     }
 }

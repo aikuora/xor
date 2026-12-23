@@ -1,6 +1,6 @@
 //! The compiler: `ComponentizeJS` on Node, run by `compiler/compile.mjs` in a process of its own for
-//! each build, in an empty folder that holds only the bundle, with an empty environment and a time
-//! limit. The bundle's code runs while it compiles, inside `ComponentizeJS`'s own WebAssembly
+//! each build, in an empty folder that holds only the bundle, with an environment of only its user's
+//! home, as `HOME` and `TMPDIR`, and a time limit. The bundle's code runs while it compiles, inside `ComponentizeJS`'s own WebAssembly
 //! sandbox, which has no sockets; the folder and the environment leave it nothing else to read.
 //! The compiler runs in a process group of its own, and past the limit the whole group is killed:
 //! `ComponentizeJS` runs the bundle's code in a process Node starts, which outlives Node otherwise.
@@ -28,18 +28,27 @@ pub struct NodeCompiler {
     pub script: PathBuf,
     /// The tool interface the component is compiled against.
     pub wit: PathBuf,
+    /// The home of the process's own user, its `HOME` and `TMPDIR`: where `ComponentizeJS` keeps
+    /// its working files, and Wasmtime, in the wizer it runs the bundle's code in, its cache, which
+    /// it finds only through `HOME`, since a user of its own has no entry in the image's users.
+    pub home: Option<PathBuf>,
     /// How long a bundle may take to compile; `COMPILE_LIMIT` outside tests.
     pub limit: Duration,
 }
 
 impl NodeCompiler {
     async fn run(&self, folder: &Path) -> Result<Vec<u8>, String> {
-        let child = Command::new(&self.node)
+        let mut command = Command::new(&self.node);
+        command
             .arg(&self.script)
             .arg(&self.wit)
             .arg(folder)
             .current_dir(folder)
-            .env_clear()
+            .env_clear();
+        if let Some(home) = &self.home {
+            command.env("HOME", home).env("TMPDIR", home);
+        }
+        let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

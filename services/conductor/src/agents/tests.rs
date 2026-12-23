@@ -31,6 +31,7 @@ use crate::identity::tests::governed::ADMIN;
 use crate::identity::tests::modelled::agents;
 use crate::identity::tests::{Answer, Call, Platformed, platformed_with};
 use crate::platform::Platform;
+use crate::platform::testing::OUTBOUND_KEY;
 use crate::record::ModelCallTime;
 
 use super::adapters::egress::EgressModels;
@@ -259,7 +260,7 @@ pub async fn agents_platform() -> Agents {
         streams.recheck = Duration::ZERO;
         let platform = Platform {
             models: EgressModels::new(
-                crate::platform::testing::local(&base),
+                crate::platform::testing::local(&base).with_key(OUTBOUND_KEY),
                 ModelCallTime::default(),
             ),
             streams,

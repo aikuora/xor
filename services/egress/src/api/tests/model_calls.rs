@@ -19,6 +19,7 @@ use tokio::net::TcpListener;
 
 use super::local;
 use super::outbound::{NOWHERE, PROJECT};
+use super::{OUTBOUND_KEY, RECORD_KEY, caller, from_egress};
 use crate::models::{
     self, ANSWER_LIMITS, Addresses, CallModel, ConductorRecords, ModelPorts, RigProviders,
     VaultKeys,
@@ -53,7 +54,14 @@ struct Fake {
     refuses: bool,
 }
 
-async fn record(State(fake): State<Fake>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn record(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    if !from_egress(&headers) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
+    }
     fake.asked.lock().unwrap().records.push(body);
     if fake.refuses {
         return (
@@ -130,7 +138,7 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
         .map(|(kind, base)| ((*kind).to_owned(), (*base).to_owned()))
         .collect();
     CallModel::new(models::Ports {
-        records: ConductorRecords::new(local(platform)),
+        records: ConductorRecords::new(local(platform).with_key(RECORD_KEY)),
         keys: VaultKeys::new(local(platform), VAULT_KEY),
         providers: RigProviders::new(&Addresses::replaced(&bases).unwrap(), limits).unwrap(),
     })
@@ -139,7 +147,7 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
 /// Model calls that reach nothing, for the tests of the other outbound routes.
 pub fn unreached() -> ModelPorts {
     CallModel::new(models::Ports {
-        records: ConductorRecords::new(local(NOWHERE)),
+        records: ConductorRecords::new(local(NOWHERE).with_key(RECORD_KEY)),
         keys: VaultKeys::new(local(NOWHERE), VAULT_KEY),
         providers: RigProviders::new(&Addresses::official(), ANSWER_LIMITS).unwrap(),
     })
@@ -153,9 +161,10 @@ pub async fn egress(models: ModelPorts) -> Served {
         secrets: VaultSecrets::new(local(NOWHERE), VAULT_KEY),
         clock: Box::new(SystemClock::new()) as Box<dyn Clock>,
     };
-    Served::start(outbound_api(Oidc::new(&providers, ports), models))
+    Served::start(outbound_api(Oidc::new(&providers, ports), models, caller()))
         .await
         .unwrap()
+        .with_key(OUTBOUND_KEY)
 }
 
 /// A platform, the test model provider at the address of both kinds, and egress over them, each

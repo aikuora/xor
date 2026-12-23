@@ -69,6 +69,36 @@ impl Modify for EndUsers {
     }
 }
 
+/// Declares the keys that tell the internal APIs' callers apart, each sent as a bearer credential.
+struct Callers(&'static [(&'static str, &'static str)]);
+
+/// The work API's callers.
+const WORKERS: Callers = Callers(&[
+    (
+        "project",
+        "A project's own key, the HMAC-SHA256 of its id under `sandbox`'s key, in unpadded base64url, which only that project's process holds and only that project's routes take.",
+    ),
+    (
+        "sandbox",
+        "The key of `sandbox`'s pair with conductor, which only `sandbox`'s main process holds.",
+    ),
+]);
+/// The record-before-sending API's caller.
+const RECORDERS: Callers = Callers(&[("egress", "The key of `egress`'s pair with conductor.")]);
+
+impl Modify for Callers {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        for (name, description) in self.0 {
+            let key = HttpBuilder::new()
+                .scheme(HttpAuthScheme::Bearer)
+                .description(Some(*description))
+                .build();
+            components.add_security_scheme(*name, SecurityScheme::Http(key));
+        }
+    }
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(
@@ -104,19 +134,25 @@ struct DeployDocument;
 struct PlatformDocument;
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Work",
-    version = "0.4.0",
-    description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled."
-))]
+#[openapi(
+    info(
+        title = "Work",
+        version = "0.5.0",
+        description = "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key."
+    ),
+    modifiers(&WORKERS)
+)]
 struct WorkDocument;
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Record before sending",
-    version = "0.5.0",
-    description = "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201."
-))]
+#[openapi(
+    info(
+        title = "Record before sending",
+        version = "0.6.0",
+        description = "conductor records a run's call before egress sends it, only while the run's tool uses its endpoint with a Grant that applies and its connector has a live credential, as the run's next sequence up to 16, with at most one call to an endpoint a Grant approved as a write; and a model call before egress sends it, only as the current model step of a running turn of its session, on the provider and model the newest version gives its agent, with a key live for the provider's name and kind, once per session step, then its outcome once, with the usage the provider reported. egress sends only after a call is answered 201. Only egress, with the key of its pair with conductor, records."
+    ),
+    modifiers(&RECORDERS)
+)]
 struct RecordDocument;
 
 /// The platform API, for apps and people: `contracts/external/platform.openapi.json`.

@@ -8,15 +8,32 @@ use ::config::{SettingError, Settings, invalid};
 use crate::runs::{NoRunFits, Parallelism, RUN_LIMITS};
 
 const CONDUCTOR_URL: &str = "XOR_SANDBOX_CONDUCTOR_URL";
+const CONDUCTOR_KEY_FILE: &str = "XOR_SANDBOX_CONDUCTOR_KEY_FILE";
 const EGRESS_URL: &str = "XOR_SANDBOX_EGRESS_URL";
 const CA_FILE: &str = "XOR_SANDBOX_CA_FILE";
 const COMPILED: &str = "XOR_SANDBOX_COMPILED";
+const HOMES: &str = "XOR_SANDBOX_HOMES";
+/// The home of a process's own user, which the main process sets for each project process.
+const HOME: &str = "HOME";
 const POLL_MILLIS: &str = "XOR_SANDBOX_POLL_MILLIS";
 const NODE: &str = "XOR_SANDBOX_NODE";
 const COMPILER: &str = "XOR_SANDBOX_COMPILER";
 const WIT: &str = "XOR_SANDBOX_WIT";
 const PROJECT_RUNS: &str = "XOR_SANDBOX_PROJECT_RUNS";
 const PROJECT_MEMORY_MIB: &str = "XOR_SANDBOX_PROJECT_MEMORY_MIB";
+/// Every setting a project process reads, and so all the main process passes it beside its home.
+const PROJECT_SETTINGS: [&str; 10] = [
+    CONDUCTOR_URL,
+    EGRESS_URL,
+    CA_FILE,
+    COMPILED,
+    POLL_MILLIS,
+    NODE,
+    COMPILER,
+    WIT,
+    PROJECT_RUNS,
+    PROJECT_MEMORY_MIB,
+];
 const DEFAULT_POLL: Duration = Duration::from_millis(100);
 /// Room for the 50 tool calls at once a project must be able to make, and some to spare.
 const DEFAULT_PROJECT_RUNS: usize = 64;
@@ -45,6 +62,17 @@ pub struct Config {
     pub wit: PathBuf,
     /// How many runs a project process holds at once, and the memory they reserve together.
     pub parallelism: Parallelism,
+    /// The home of the process's own user, where a build's Node keeps its cache.
+    pub home: Option<PathBuf>,
+}
+
+/// What only the main process reads: `sandbox`'s key to `conductor`, from its file, which only
+/// root reads in the container; the folder of the project processes' homes; and the settings a
+/// project process is passed, the ones it reads and no other.
+pub struct Supervising {
+    pub conductor_key: String,
+    pub homes: PathBuf,
+    pub passed: Vec<(String, String)>,
 }
 
 impl Config {
@@ -61,6 +89,23 @@ impl Config {
             compiled: existing(settings, COMPILED, Kind::Folder)?,
             poll: poll(settings)?,
             parallelism: parallelism(settings)?,
+            home: settings.optional(HOME).map(PathBuf::from),
+        })
+    }
+}
+
+impl Supervising {
+    pub fn read(
+        settings: &Settings<impl Fn(&str) -> Option<String>>,
+    ) -> Result<Self, SettingError> {
+        let passed = PROJECT_SETTINGS
+            .iter()
+            .filter_map(|name| Some(((*name).to_owned(), settings.optional(name)?)))
+            .collect();
+        Ok(Self {
+            conductor_key: settings.secret_file(CONDUCTOR_KEY_FILE)?,
+            homes: existing(settings, HOMES, Kind::Folder)?,
+            passed,
         })
     }
 }
@@ -241,6 +286,56 @@ mod tests {
                 "{name}={text}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_main_process_reads_its_key_and_the_homes_and_passes_only_what_a_project_reads() {
+        let folder = std::env::temp_dir().join(format!("sandbox-config-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("sandbox-key");
+        std::fs::write(&file, "sandbox-work-key\n").unwrap();
+        let (key, homes) = (file.display().to_string(), folder.display().to_string());
+        let all: BTreeMap<String, String> = [
+            (CONDUCTOR_KEY_FILE, key.as_str()),
+            (HOMES, homes.as_str()),
+            (CONDUCTOR_URL, "http://conductor:8081"),
+            (POLL_MILLIS, "250"),
+            (PROJECT_RUNS, ""),
+            (CA_FILE, "/run/secrets/ca"),
+            ("XOR_EGRESS_VAULT_KEY_FILE", "/run/secrets/egress-key"),
+            ("PATH", "/usr/bin"),
+        ]
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+        let settings = |skipped: &str| {
+            let mut pairs = all.clone();
+            pairs.remove(skipped);
+            Settings::new(move |name: &str| pairs.get(name).cloned())
+        };
+        let supervising = Supervising::read(&settings("")).unwrap();
+        assert_eq!(supervising.conductor_key, "sandbox-work-key");
+        assert_eq!(supervising.homes, folder);
+        let passed = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            supervising.passed,
+            [
+                passed(CONDUCTOR_URL, "http://conductor:8081"),
+                passed(CA_FILE, "/run/secrets/ca"),
+                passed(POLL_MILLIS, "250")
+            ]
+        );
+        for name in [CONDUCTOR_KEY_FILE, HOMES] {
+            assert!(Supervising::read(&settings(name)).is_err(), "{name}");
+        }
+        assert!(
+            read(&[], Some(CONDUCTOR_KEY_FILE)).is_ok(),
+            "no project process reads it"
+        );
+        let home = read(&[(HOME, "/var/lib/xor/homes/100000")], None)
+            .unwrap()
+            .home;
+        assert_eq!(home, Some(PathBuf::from("/var/lib/xor/homes/100000")));
     }
 
     #[test]

@@ -1,164 +1,171 @@
-//! Project processes: this same binary, run as `sandbox project <id>`, with the supervisor's own
-//! settings, and its project's key written to its standard input, which then closes, so the key is
-//! in no argument, environment or file. Each exits once its project has been idle a while, and
-//! dies with the supervisor.
+//! Project processes: this same binary, run as `sandbox project <id>`, each under a user of its own,
+//! whose uid and gid no other process ever had, set through `std`'s `CommandExt::uid` and `gid`,
+//! which also drop the supplementary groups, so it holds no capability and the kernel refuses it
+//! the memory, environment and tracing of every other process. It gets only the settings a project
+//! process reads, a home of its own user, and its project's keys on its standard input, which then
+//! closes, so no key is in an argument, the environment or a file: the key that tags its kept
+//! components, then its project's own key to `conductor`. At each start the project's kept folder
+//! is given to that user, with mode 0700. Each exits once its project has been idle a while, and
+//! its home is removed once it exited.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::fs::{DirBuilder, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _, lchown};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::{Child, Command};
 
 use super::super::ports::{PortError, Workers};
-use crate::keys::Key;
+use crate::keys::{ConductorRoot, Key, ProjectKeys};
+
+/// A kept folder's and a home's mode: its user's alone.
+const OWN: u32 = 0o700;
+
+/// Where project processes live: each project's kept folder in `compiled`, each process's home in
+/// `homes`, and the settings each one reads, the only ones it is passed.
+pub struct Lodging {
+    pub compiled: PathBuf,
+    pub homes: PathBuf,
+    pub settings: Vec<(String, String)>,
+}
+
+/// A project process that was started, and its home.
+struct Started {
+    child: Child,
+    home: PathBuf,
+}
 
 pub struct Processes {
     /// The binary each project process runs.
     program: PathBuf,
     /// The main key, of which each project process gets only its project's.
     key: Key,
-    children: BTreeMap<String, Child>,
+    /// `sandbox`'s key to `conductor`, of which each project process gets only its project's.
+    root: ConductorRoot,
+    lodging: Lodging,
+    /// The uid and gid of each process to start, each given once.
+    users: Box<dyn Iterator<Item = (u32, u32)> + Send + Sync>,
+    children: BTreeMap<String, Started>,
 }
 
 impl Processes {
-    pub const fn new(program: PathBuf, key: Key) -> Self {
+    pub fn new(
+        program: PathBuf,
+        (key, root): (Key, ConductorRoot),
+        lodging: Lodging,
+        users: impl Iterator<Item = (u32, u32)> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             program,
             key,
+            root,
+            lodging,
+            users: Box::new(users),
             children: BTreeMap::new(),
         }
     }
+
+    /// The command of `project`'s process, under the uid and gid `user`, at home in `home`.
+    fn command(&self, project: &str, (uid, gid): (u32, u32), home: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .arg("project")
+            .arg(project)
+            .env_clear()
+            .envs(
+                self.lodging
+                    .settings
+                    .iter()
+                    .map(|(name, value)| (name, value)),
+            )
+            .env("HOME", home)
+            .env("TMPDIR", home)
+            .current_dir(home)
+            .uid(uid)
+            .gid(gid)
+            .stdin(Stdio::piped())
+            .kill_on_drop(true);
+        command
+    }
+
+    /// Starts `project`'s process under `user`, in `home`, and writes its keys to it.
+    async fn started(&self, project: &str, user: (u32, u32), home: &Path) -> io::Result<Child> {
+        own(&self.lodging.compiled.join(project), user)?;
+        let mut child = self.command(project, user, home).spawn()?;
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("it has no standard input"))?;
+        let keys = ProjectKeys {
+            kept: self.key.of_project(project),
+            conductor: self.root.of_project(project),
+        };
+        input.write_all(&keys.bytes()).await?;
+        drop(input);
+        Ok(child)
+    }
+}
+
+/// Gives the folder at `path` to the uid and gid `user`, with mode 0700, made when it is missing:
+/// only the folder, never what it holds, so no file a process left in it is given away, and never
+/// a link.
+fn own(path: &Path, (uid, gid): (u32, u32)) -> io::Result<()> {
+    match DirBuilder::new().mode(OWN).create(path) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if !std::fs::symlink_metadata(path)?.is_dir() {
+                return Err(io::Error::other("it is not a folder"));
+            }
+        }
+        made => made?,
+    }
+    lchown(path, Some(uid), Some(gid))?;
+    std::fs::set_permissions(path, Permissions::from_mode(OWN))
 }
 
 impl Workers for Processes {
     fn running(&mut self) -> BTreeSet<String> {
         // A process that exited, or whose state cannot be read, is forgotten, so its project can
-        // be started again.
-        self.children
-            .retain(|_, child| matches!(child.try_wait(), Ok(None)));
+        // be started again, and its home goes with it.
+        self.children.retain(|_, started| {
+            let runs = matches!(started.child.try_wait(), Ok(None));
+            if !runs {
+                // A home that cannot be removed now goes with every other at the next start.
+                let _removed = std::fs::remove_dir_all(&started.home);
+            }
+            runs
+        });
         self.children.keys().cloned().collect()
     }
 
-    /// A process whose key cannot be written is killed as it is dropped.
+    /// A process whose keys cannot be written reads fewer than its keys and exits on its own, since
+    /// the main process, without `KILL`, cannot signal another user's process; its home is removed.
     async fn start(&mut self, project: &str) -> Result<(), PortError> {
         let failed = |error: &dyn std::fmt::Display| {
             PortError(format!("the process of {project} did not start: {error}"))
         };
-        let mut child = Command::new(&self.program)
-            .arg("project")
-            .arg(project)
-            .stdin(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| failed(&error))?;
-        let mut input = child
-            .stdin
-            .take()
-            .ok_or_else(|| failed(&"it has no standard input"))?;
-        let key = self.key.of_project(project);
-        input
-            .write_all(key.bytes())
-            .await
-            .map_err(|error| failed(&error))?;
-        drop(input);
-        self.children.insert(project.to_owned(), child);
-        Ok(())
+        let user = self
+            .users
+            .next()
+            .ok_or_else(|| failed(&"no user is left"))?;
+        let home = self.lodging.homes.join(user.0.to_string());
+        own(&home, user).map_err(|error| failed(&error))?;
+        match self.started(project, user, &home).await {
+            Ok(child) => {
+                self.children
+                    .insert(project.to_owned(), Started { child, home });
+                Ok(())
+            }
+            Err(error) => {
+                // The home is new and holds nothing yet but what the process wrote.
+                let _removed = std::fs::remove_dir_all(&home);
+                Err(failed(&error))
+            }
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::keys::KEY_BYTES;
-
-    const FIRST: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
-    const SECOND: &str = "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94";
-
-    fn main_key() -> Key {
-        Key::read(&[3; KEY_BYTES][..]).unwrap()
-    }
-
-    /// A shell script running `script`, standing in for `sandbox project <id>`: `$1` is `project`
-    /// and `$2` the id.
-    fn stand_in(name: &str, script: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("xor-supervisor-test-{name}.sh"));
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::process::Command::new("chmod")
-            .arg("+x")
-            .arg(&path)
-            .status()
-            .unwrap();
-        path
-    }
-
-    #[tokio::test]
-    async fn each_project_runs_in_a_process_of_its_own() {
-        let mut processes = Processes::new(stand_in("sleep", "sleep 30"), main_key());
-        processes.start(FIRST).await.unwrap();
-        processes.start(SECOND).await.unwrap();
-        let ids: Vec<Option<u32>> = processes.children.values().map(Child::id).collect();
-        assert_eq!(ids.len(), 2);
-        assert_ne!(ids[0], ids[1], "two projects share a process");
-        assert_eq!(
-            processes.running(),
-            BTreeSet::from([FIRST.to_owned(), SECOND.to_owned()])
-        );
-    }
-
-    #[tokio::test]
-    async fn a_process_that_exited_is_forgotten() {
-        let mut processes = Processes::new(stand_in("exit", "exit 0"), main_key());
-        processes.start(FIRST).await.unwrap();
-        processes
-            .children
-            .get_mut(FIRST)
-            .unwrap()
-            .wait()
-            .await
-            .unwrap();
-        assert_eq!(processes.running(), BTreeSet::new());
-    }
-
-    /// What a project process received: its standard input, its arguments and its environment,
-    /// each written by the stand-in into `folder`.
-    fn received(folder: &std::path::Path, name: &str) -> Vec<u8> {
-        std::fs::read(folder.join(name)).unwrap()
-    }
-
-    #[tokio::test]
-    async fn the_key_reaches_a_project_process_only_on_its_standard_input() {
-        let folder = std::env::temp_dir().join(format!("xor-processes-key-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let script = format!(
-            "cat > {0}/input; echo \"$*\" > {0}/arguments; env > {0}/environment",
-            folder.display()
-        );
-        let mut processes = Processes::new(stand_in("key", &script), main_key());
-        processes.start(FIRST).await.unwrap();
-        processes
-            .children
-            .get_mut(FIRST)
-            .unwrap()
-            .wait()
-            .await
-            .unwrap();
-        let key = main_key().of_project(FIRST);
-        assert_eq!(received(&folder, "input"), key.bytes());
-        assert_eq!(
-            received(&folder, "arguments"),
-            format!("project {FIRST}\n").as_bytes()
-        );
-        let hex = key
-            .bytes()
-            .iter()
-            .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
-        let environment = received(&folder, "environment");
-        assert!(
-            !environment
-                .windows(KEY_BYTES)
-                .any(|bytes| bytes == key.bytes())
-        );
-        assert!(!String::from_utf8_lossy(&environment).contains(&hex));
-    }
-}
+mod tests;

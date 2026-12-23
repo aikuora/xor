@@ -4,8 +4,15 @@
 
 use std::sync::Arc;
 
-use axum::extract::FromRef;
-use utoipa::OpenApi;
+use axum::Json;
+use axum::extract::{FromRef, Request, State};
+use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use sha2::{Digest as _, Sha256};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::calls::{self, EgressPorts};
@@ -25,12 +32,29 @@ pub fn calls() -> OpenApiRouter<Arc<EgressPorts>> {
     OpenApiRouter::with_openapi(SignedRequestDocument::openapi()).merge(calls::router())
 }
 
+/// Declares `conductor`'s key, the outbound requests' bearer credential.
+struct ConductorKey;
+
+impl Modify for ConductorKey {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        let key = HttpBuilder::new()
+            .scheme(HttpAuthScheme::Bearer)
+            .description(Some("The key of conductor's pair with egress."))
+            .build();
+        components.add_security_scheme("conductor", SecurityScheme::Http(key));
+    }
+}
+
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Outbound requests",
-    version = "0.3.0",
-    description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks."
-))]
+#[openapi(
+    info(
+        title = "Outbound requests",
+        version = "0.4.0",
+        description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress; not signed yet."
+    ),
+    modifiers(&ConductorKey)
+)]
 struct OutboundDocument;
 
 /// What the outbound requests are served with: the OIDC requests' ports and the model calls'.
@@ -38,6 +62,64 @@ struct OutboundDocument;
 pub struct Outbound {
     pub oidc: Arc<OidcPorts>,
     pub models: Arc<ModelPorts>,
+}
+
+/// `conductor`, the outbound requests' only caller, known by the SHA-256 of the key of its pair
+/// with egress, so the key itself is not kept; and the keys of egress's other pairs, which egress
+/// sends and no caller of egress does.
+pub struct Caller {
+    conductor: Vec<u8>,
+    others: Vec<Vec<u8>>,
+}
+
+impl Caller {
+    /// `conductor` known by `key`, apart from `others`; `None` when `key` is one of them, which
+    /// could not tell `conductor` from egress's own pairs.
+    pub fn new(key: &str, others: &[&str]) -> Option<Self> {
+        let conductor = hash(key);
+        let others: Vec<Vec<u8>> = others.iter().map(|other| hash(other)).collect();
+        (!others.contains(&conductor)).then_some(Self { conductor, others })
+    }
+
+    /// Whether `presented` is `conductor`'s key: 401 without one or with a key that is no pair's,
+    /// 403 with the key of another of egress's pairs.
+    fn admit(&self, presented: Option<&str>) -> Result<(), StatusCode> {
+        let presented = hash(presented.ok_or(StatusCode::UNAUTHORIZED)?);
+        if presented == self.conductor {
+            Ok(())
+        } else if self.others.contains(&presented) {
+            Err(StatusCode::FORBIDDEN)
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }
+}
+
+fn hash(key: &str) -> Vec<u8> {
+    Sha256::digest(key.as_bytes()).to_vec()
+}
+
+/// Lets an outbound request through only from `conductor`, before any of it is read.
+pub async fn admit(State(caller): State<Arc<Caller>>, request: Request, next: Next) -> Response {
+    let presented = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    match caller.admit(presented) {
+        Ok(()) => next.run(request).await,
+        Err(status) => {
+            let error = if status == StatusCode::FORBIDDEN {
+                "this route answers another caller"
+            } else {
+                "no key of conductor's"
+            };
+            let body = protocol::Error {
+                error: error.to_owned(),
+            };
+            (status, Json(body)).into_response()
+        }
+    }
 }
 
 impl FromRef<Outbound> for Arc<OidcPorts> {

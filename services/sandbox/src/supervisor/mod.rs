@@ -8,5 +8,6 @@ mod domain;
 mod ports;
 
 pub use adapters::conductor::ConductorIndex;
-pub use adapters::processes::Processes;
+pub use adapters::processes::{Lodging, Processes};
 pub use application::{Ports, supervise};
+pub use domain::users;

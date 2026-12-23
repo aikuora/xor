@@ -1,6 +1,7 @@
-//! A build's report as a fake `conductor` receives it: a kept version's component, then its result
-//! naming that component's SHA-256; a refusal alone; and, when the component is not taken, no
-//! result, so the version still builds and is handed out again.
+//! A build's report as a fake `conductor` receives it, each request with the project's own key: a
+//! kept version's component, then its result naming that component's SHA-256; a refusal alone;
+//! and, when the component is not taken, no result, so the version still builds and is handed out
+//! again.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,8 @@ use crate::digest::sha256;
 
 const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 const VERSION: &str = "7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60";
+/// The project's own key to `conductor`, which the fake takes alone.
+const KEY: &str = "the-projects-own-key";
 const BUILD: &str = "/internal/v1/projects/0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01/builds/7d1e0c52-3f9a-4b6e-9a0d-1c2b3d4e5f60";
 
 /// One request the fake `conductor` received: its method, path, media type and body.
@@ -35,6 +38,10 @@ async fn received(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
+    let bearer = headers.get(header::AUTHORIZATION);
+    if bearer.and_then(|value| value.to_str().ok()) != Some(&format!("Bearer {KEY}")) {
+        return StatusCode::UNAUTHORIZED;
+    }
     let media = headers
         .get(header::CONTENT_TYPE)
         .map_or("", |value| value.to_str().unwrap())
@@ -62,7 +69,9 @@ async fn builds(component: StatusCode) -> (ConductorBuilds, Arc<Mutex<Vec<Receiv
     let app = Router::new().fallback(received).with_state(fake);
     tokio::spawn(async move { axum::serve(listener, app).await });
     let builds = ConductorBuilds::new(
-        link::Link::new(&format!("http://{address}")).unwrap(),
+        link::Link::new(&format!("http://{address}"))
+            .unwrap()
+            .with_key(KEY),
         PROJECT,
     );
     (builds, seen)

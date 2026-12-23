@@ -17,12 +17,13 @@ struck from every line.
 
 `egress` listens on `XOR_EGRESS_ADDRESS` (`0.0.0.0:8080` by default), over TLS 1.3 with `link`'s
 listener, with the certificate and key in the files `XOR_EGRESS_TLS_CERT_FILE` and
-`XOR_EGRESS_TLS_KEY_FILE`, read once at start. It reaches `conductor`'s
-internal listener at `XOR_EGRESS_CONDUCTOR_URL` and `vault` at `XOR_EGRESS_VAULT_URL`, with the
-service key in the file `XOR_EGRESS_VAULT_KEY_FILE` as its bearer credential: both `https` URLs
-(`http` only on the loopback, where the tests' fakes listen), each reached with one client of
-`link`'s, built at start, that trusts only the installation's authority in the file
-`XOR_EGRESS_CA_FILE`, never the system's roots. It reaches each
+`XOR_EGRESS_TLS_KEY_FILE`, read once at start. It reaches `conductor`'s internal listener at
+`XOR_EGRESS_CONDUCTOR_URL` with the key of its pair with `conductor`, in the file
+`XOR_EGRESS_CONDUCTOR_KEY_FILE`, and `vault` at `XOR_EGRESS_VAULT_URL` with the service key in the
+file `XOR_EGRESS_VAULT_KEY_FILE`, each as its bearer credential: both `https` URLs (`http` only on
+the loopback, where the tests' fakes listen), each reached with one client of `link`'s, built at
+start, that trusts only the installation's authority in the file `XOR_EGRESS_CA_FILE`, never the
+system's roots. It reaches each
 connector's external system at its base URL in `XOR_EGRESS_CONNECTORS`, a JSON object of connector
 names to base URLs, and each trusted OIDC provider at its base URL in `XOR_EGRESS_PROVIDERS`, a JSON
 object of issuers to base URLs, such as `{"http://localhost:5556/dex": "http://dex:5556"}`, or, for
@@ -182,8 +183,14 @@ over 272 KiB, with nothing recorded or sent, or `502 {error}` when the run gets 
 was sent, as the call was not recorded or its connector has no credential; whether it was sent is
 uncertain, as no answer came, and it is recorded so; or it was answered and `conductor` did not
 take the answer.
-Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, for
-`conductor`: `POST /v1/oidc/provider` takes `{issuer, kid?}` and answers
+Provides the [outbound requests](../../contracts/internal/outbound.openapi.json) contract, only
+for `conductor`, with the key of its pair with `egress` as its bearer credential (`conductor`),
+read from the file `XOR_EGRESS_OUTBOUND_KEY_FILE`, which `egress` keeps only as its SHA-256,
+computed with `sha2`. Each outbound request answers `401`, before anything of it is read, without
+a key or with one that is no pair's, and `403` with the key of another of `egress`'s pairs, its own
+to `conductor` or to `vault`; `egress` refuses to start when that file holds one of those.
+`POST /v1/calls` takes no caller key: its request is its authority.
+`POST /v1/oidc/provider` takes `{issuer, kid?}` and answers
 `200 {authorization_endpoint?, key_set}`, with `authorization_endpoint` only for a provider a
 project admin may sign in through, and only `key_set` for one configured with `keys`;
 `POST /v1/oidc/token` takes `{project_id, issuer, client_id, code, verifier, redirect_uri}` and

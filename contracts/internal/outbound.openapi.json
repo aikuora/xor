@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Outbound requests",
-    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Not signed yet, so egress does not check who asks.",
+    "description": "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress; not signed yet.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/v1/models/calls": {
@@ -37,6 +37,26 @@
           },
           "400": {
             "description": "Not of the contract's form: an id, a session step, a name, a model's id or a limit is outside it, or the conversation is not one a model can answer; nothing is recorded or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is not conductor's; nothing is read or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -85,7 +105,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "conductor": []
+          }
+        ]
       }
     },
     "/v1/oidc/provider": {
@@ -115,6 +140,26 @@
           },
           "400": {
             "description": "Not one request of the contract.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is not conductor's; nothing is read or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -153,7 +198,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "conductor": []
+          }
+        ]
       }
     },
     "/v1/oidc/token": {
@@ -183,6 +233,26 @@
           },
           "400": {
             "description": "Not one request of the contract.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No key, or one that is not conductor's; nothing is read or sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -241,7 +311,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "conductor": []
+          }
+        ]
       }
     }
   },
@@ -1124,6 +1199,13 @@
             }
           }
         ]
+      }
+    },
+    "securitySchemes": {
+      "conductor": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The key of conductor's pair with egress."
       }
     }
   }

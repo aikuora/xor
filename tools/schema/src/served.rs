@@ -37,6 +37,15 @@ impl Served {
         Ok(Self { client })
     }
 
+    /// The same router, called with `key` as the bearer credential of every call that names none
+    /// of its own, as the other unit of a pair calls it.
+    #[must_use]
+    pub fn with_key(self, key: &str) -> Self {
+        Self {
+            client: self.client.with_key(key),
+        }
+    }
+
     /// Calls `operation` with `values` in its path parameters, in order, and `body` as JSON, and
     /// gives its answer once its contract declares it.
     ///

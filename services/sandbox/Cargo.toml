@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# A project's own key to `conductor`, sent in base64url.
+base64.workspace = true
 hmac.workspace = true
 # `conductor` and `egress`, each reached over TLS 1.3 trusting only the installation's authority.
 link = { workspace = true, features = ["tls"] }

@@ -128,11 +128,23 @@ fn with_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, C
     Ok(builder)
 }
 
+/// The key of the pair of units a client calls with, sent as the bearer credential of every
+/// request that names none of its own; nothing prints it.
+#[derive(Clone)]
+struct Key(std::sync::Arc<str>);
+
+impl std::fmt::Debug for Key {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("[key]")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Link {
     base: Url,
     http: Client,
     answer_limit: usize,
+    key: Option<Key>,
 }
 
 /// Whether `url` names this machine: `localhost`, or a loopback address, where only the tests'
@@ -184,7 +196,24 @@ impl Link {
             base,
             http: builder.build()?,
             answer_limit: DEFAULT_ANSWER_LIMIT_BYTES,
+            key: None,
         })
+    }
+
+    /// The same client, sending `key` as the bearer credential of every request that names none of
+    /// its own, as a unit calls another with the key of their pair.
+    #[must_use]
+    pub fn with_key(mut self, key: &str) -> Self {
+        self.key = Some(Key(std::sync::Arc::from(key)));
+        self
+    }
+
+    /// `request` with the client's key as its bearer credential, when it has one.
+    fn keyed(&self, request: RequestBuilder) -> RequestBuilder {
+        match &self.key {
+            Some(Key(key)) => request.bearer_auth(key),
+            None => request,
+        }
     }
 
     /// The same client, reading answers of at most `bytes`.
@@ -243,8 +272,7 @@ impl Link {
         body: Vec<u8>,
     ) -> Result<Answer, ClientError> {
         let request = self
-            .http
-            .put(self.url(path)?)
+            .keyed(self.http.put(self.url(path)?))
             .header(header::CONTENT_TYPE, content_type)
             .body(body);
         self.answer(request).await
@@ -309,9 +337,10 @@ impl Link {
         let method = Method::from_bytes(outgoing.method.as_bytes())
             .map_err(|_| ClientError::InvalidMethod(outgoing.method.to_owned()))?;
         let mut request = self.http.request(method, self.url(outgoing.path)?);
-        if let Some(secret) = outgoing.bearer {
-            request = request.bearer_auth(secret);
-        }
+        request = match outgoing.bearer {
+            Some(secret) => request.bearer_auth(secret),
+            None => self.keyed(request),
+        };
         if let Some(body) = outgoing.body {
             request = request
                 .header(header::CONTENT_TYPE, "application/json")
