@@ -60,7 +60,12 @@ pub mod testing {
             project_id: project_id.to_owned(),
             purpose,
         };
-        requests.keys.sign(&claims).unwrap()
+        signed_claims(requests, &claims)
+    }
+
+    /// `claims` signed by `requests`, whatever their times.
+    pub fn signed_claims(requests: &Requests, claims: &RequestClaims) -> String {
+        requests.keys.sign(claims).unwrap()
     }
 
     /// The request for the model call `asked` names, its project, session, session step,

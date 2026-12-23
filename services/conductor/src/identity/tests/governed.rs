@@ -366,7 +366,13 @@ impl Platformed {
             let step = self.step_id(run, sequence).await;
             request["step_id"] = step.unwrap_or_else(|| NO_STEP.to_owned()).into();
         }
-        let body = json!({"request": self.signed(&request), "body": body});
+        let request = self.signed(&request);
+        self.record_signed(request.as_str().unwrap(), body).await
+    }
+
+    /// `egress`'s request to record the call `request` names, with `body`, `request` as it is.
+    pub async fn record_signed(&self, request: &str, body: &str) -> Answer {
+        let body = json!({"request": request, "body": body});
         let call = Call::new("POST", "/internal/v1/records", &[]).json(&body);
         self.send_to(&self.internal, RECORD, call).await
     }

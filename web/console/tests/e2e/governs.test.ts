@@ -656,7 +656,8 @@ async function searched(run: Run, endUser: Page, given: string[]): Promise<void>
   const places = await placesOf(run, given);
   const file = await run.stack.tokenKeys();
   const header = await tokenHeader(run, file);
-  const projects = (await run.stack.sql("postgres", "SELECT id FROM project")).split("\n");
+  const listed = await run.stack.sql("postgres", "SELECT project_id FROM project");
+  const projects = listed.split("\n").filter((id) => id !== "");
   const keys = await stackKeys(run.stack, await run.stack.configurations(), projects);
   const sought: Sought[] = [
     ...keys,
