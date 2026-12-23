@@ -851,8 +851,8 @@ erDiagram
   PERSON ||--o| CLAIMED_ADMIN : "is named by the team issuer's claim"
   PROJECT ||--o{ PERSON : "knows"
   PROJECT ||--o{ SIGN_IN : "starts"
-  PERSON ||--o{ CONSOLE_SESSION : "signs in"
-  CONSOLE_SESSION ||--o{ ACT : "asks"
+  PERSON ||--o{ GOVERNANCE_TOKEN : "signs in through a client"
+  GOVERNANCE_TOKEN ||--o{ ACT : "asks"
   PERSON ||--o{ CONNECTOR_CREDENTIAL : "enters, revokes"
   PROJECT ||--o{ CONNECTOR_CREDENTIAL : "holds, one live per purpose and name"
 ```
@@ -892,12 +892,17 @@ erDiagram
   providers is two people; kept once they are a project admin or trade an ID token through an app,
   with `tokens_after`, until when every token of theirs stops, set at sign-out, the only column
   `xor_conductor` may update. No table keeps a platform token or an app's secret.
-- **sign_in:** a sign-in under way: the hash of its cookie's random value, the provider, its state,
-  nonce and PKCE verifier, what it is for (`redeem`, `sign_in` or `reauthenticate`) with the
-  invitation, or the session and act, it is for, its expiry 10 minutes on, and when it was used.
-- **console_session:** the hash of its cookie's random value, its person, the provider's ID and
-  access tokens, and its expiry; deleted at sign-out.
-- **act:** an act asked in a session: its kind, what it is about (the version and manifest hash it
+- **sign_in:** a governance client's sign-in under way: the hash of its cookie's random value, the
+  provider, its state, nonce and PKCE verifier, what it is for (`redeem`, `sign_in` or
+  `reauthenticate`) with the invitation or act it is for, the client with its redirect address,
+  state and challenge, its expiry 10 minutes on, and when it was used; once its person is admitted,
+  the `sha256()` of the one-time code sent back, its expiry 60 seconds on, the person, their
+  `auth_time`, and when the code was spent. A sign-in made before every sign-in was a client's has
+  none, and nothing reads it.
+- **governance_token:** a governance token by its id: its person, its client, their `auth_time`,
+  when it was issued and expires, and when a sign-out ended it; never the token. Rows expired over
+  a day ago are deleted as new tokens are issued.
+- **act:** an act asked with a governance token, which it names: its kind, what it is about (the version and manifest hash it
   approves, the connector whose credential it enters or revokes, the model provider's name and
   kind whose key it enters or revokes, the app's issuer and client id it adds or removes, or whether
   the review setting it sets requires a review), its ticket when it enters a
