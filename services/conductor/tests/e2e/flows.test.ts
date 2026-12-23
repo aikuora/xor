@@ -13,13 +13,13 @@
 // Then come the walls (`walls.ts`), a client reconnecting, `conductor` and `egress` lost mid-answer
 // (`agents.ts`), the metering (`usage.ts`) and both keys revoked. Two searches close it: for every
 // secret, governance tokens, codes, verifiers and the engine's client assertions among them, in
-// every log, row, answer, prompt and event (`search.ts`); and for any note text, issuer, subject or
-// email in the feed's events and the operation API's answers. Each step is a test of its own, named
-// for the user it acts as, going on from where the one before left the stack. With
-// XOR_E2E_MEASURE=1 it also measures the time added per tool call and the queue's wait
-// (`latency.ts`), and an event's arrival on an open stream, an exchange, 50 writes at once, a
-// component compiled again and the stack's start (`measure.ts`), written to target/e2e/flows. `moon
-// run repo:e2e` runs it; it needs Docker.
+// every log, row, answer, prompt and event (`search.ts`); and for any note text, message, model
+// answer, prompt, issuer, subject or email in the feed's events and the operation API's answers.
+// Each step is a test of its own, named for the user it acts as, going on from where the one before
+// left the stack. With XOR_E2E_MEASURE=1 it also measures the time added per tool call and the
+// queue's wait (`latency.ts`), and an event's arrival on an open stream, an exchange, 50 writes at
+// once, a component compiled again and the stack's start (`measure.ts`), written to
+// target/e2e/flows. `moon run repo:e2e` runs it; it needs Docker.
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -424,7 +424,19 @@ async function operationAnswers(run: Run, project: string): Promise<string[]> {
   return run.operator.kept;
 }
 
-/** Every note text the flow asked to write, kept or not, and every issuer, subject and email of
+/** Every text the stack's session events of `kind` hold: what an end user sent the agent, or what
+ * the model answered. */
+async function sessionTexts(run: Run, kind: "message" | "answer"): Promise<string[]> {
+  const kept = await run.stack.sql(
+    "postgres",
+    `SELECT json_agg(DISTINCT body->>'text') FROM session_event
+     WHERE kind = ${literal(kind)} AND body ? 'text'`,
+  );
+  return kept === "" ? [] : (JSON.parse(kept) as string[]);
+}
+
+/** Every note text the flow asked to write, kept or not, every message the end user sent the
+ * agent, every text the model answered, the agent's prompt, and every issuer, subject and email of
  * its people, each in every form an echo could carry it. */
 async function personalOf(run: Run): Promise<Sought[]> {
   const asked = await run.stack.sql(
@@ -435,7 +447,12 @@ async function personalOf(run: Run): Promise<Sought[]> {
     ...asked.split("\n"),
     ...(await notesIn(run.notes, run.notesKey)).map((note) => note.text),
   ];
-  expect(texts.length).toBeGreaterThan(0);
+  const messages = await sessionTexts(run, "message");
+  const answered = await sessionTexts(run, "answer");
+  const prompts = (notes.manifest.agents ?? []).map((agent) => agent.instructions);
+  for (const sought of [texts, messages, answered, prompts]) {
+    expect(sought.length).toBeGreaterThan(0);
+  }
   const people = await run.stack.sql("postgres", "SELECT DISTINCT subject FROM person");
   const each = (kind: string, values: string[]): Sought[] =>
     [...new Set(values.filter((one) => one !== ""))].map((one, index) => ({
@@ -444,6 +461,9 @@ async function personalOf(run: Run): Promise<Sought[]> {
     }));
   return [
     ...each("note text", texts),
+    ...each("message", messages),
+    ...each("model answer", answered),
+    ...each("prompt", prompts),
     ...each("issuer", [run.dex.issuer, run.team.issuer]),
     ...each("subject", [...people.split("\n"), ...run.subjects]),
     ...each("email", [run.admin.email, run.visitor.email]),
