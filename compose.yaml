@@ -8,11 +8,14 @@
 # project, in XOR_SECRETS_DIR.
 
 # Every unit's image builds from the repository's Dockerfile, its cargo target cache named after the
-# worktree, which `deploy/local/run.sh` passes as XOR_CARGO_TARGET.
+# worktree, which `deploy/local/run.sh` passes as XOR_CARGO_TARGET. The label marks the image as
+# this repository's own, so `run.sh`'s cleanup removes it and nothing else on the machine.
 x-build: &build
   context: .
   args:
     XOR_CARGO_TARGET: ${XOR_CARGO_TARGET:-xor-cargo-target}
+  labels:
+    xor.local: "true"
 
 services:
   postgres:

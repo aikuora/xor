@@ -88,6 +88,7 @@ moon run repo:format
 |---|---|
 | Run the checks a change affects, as the CI does | `moon ci` |
 | Run the unit tests, the contract tests and the checks' fixture tests | `moon run repo:test` |
+| Check that the local run's cleanup removes only the images this repository built | `moon run local:test` |
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |

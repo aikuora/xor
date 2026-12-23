@@ -33,3 +33,14 @@ tasks:
     options:
       cache: false
       runInCI: false
+
+  # `run.sh prune` removes only images this repository's Compose files built, with Docker faked.
+  test:
+    command: 'sh run.test.sh'
+    inputs:
+      - 'run.sh'
+      - 'run.test.sh'
+      - 'compose.yaml'
+      - 'console.yaml'
+      - '/compose.yaml'
+      - '/services/conductor/tests/e2e/compose.yaml'
