@@ -15,7 +15,7 @@ use crate::session::Session;
 #[error("{0}")]
 pub struct PortError(pub String);
 
-/// A project the platform just made: its id and its invitation's path below the platform.
+/// A project the platform just made: its id and its first project admin's invitation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
     pub id: String,

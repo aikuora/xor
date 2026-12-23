@@ -16,8 +16,7 @@ use super::domain::{CredentialState, Holder, Purpose};
 pub struct Entered {
     pub connector: String,
     pub state: CredentialState,
-    /// Who entered it; `None` for a credential no one entered through console, such as a
-    /// fixture's.
+    /// Who entered it; `None` for a credential no project admin entered, such as a fixture's.
     pub by: Option<PersonId>,
     pub at: String,
 }

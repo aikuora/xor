@@ -197,7 +197,7 @@ pub(super) fn session_body(view: SessionView) -> SessionBody {
     responses(
         (status = 201, description = "Opened, idle.", body = SessionCreatedBody),
         (status = 400, description = "The body is not one such request.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "The project's newest version declares no such agent.", body = PlatformError),
     ),
 )]
@@ -241,7 +241,7 @@ async fn open_handler(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The session.", body = SessionBody),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such session of the token's person.", body = PlatformError),
     ),
 )]
@@ -278,7 +278,7 @@ async fn read_handler(
     responses(
         (status = 202, description = "Kept, now or when its id was first sent; its turn is under way or done.", body = MessageAcceptedBody),
         (status = 400, description = "The body is not one such request, its id is not a UUID, or its text is over 32 KiB or holds a NUL character.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such session of the token's person.", body = PlatformError),
         (status = 409, description = "A turn is under way, and the message's id is new.", body = PlatformError),
     ),
@@ -363,7 +363,7 @@ pub(super) fn event_body(kept: Kept) -> SessionEventBody {
     responses(
         (status = 200, description = "The events after `after`, oldest first, at most `limit`.", body = SessionEventsBody),
         (status = 400, description = "`after` is negative, or `limit` is outside 1 to 500.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such session of the token's person.", body = PlatformError),
     ),
 )]

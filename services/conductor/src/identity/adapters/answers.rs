@@ -1,8 +1,8 @@
 //! What every route of the governance API shares: the ports its use cases are served with, the
-//! cookies it sets, the project admin a request's governance token or session cookie names, and
-//! the answer of a sign-in that cannot start.
+//! sign-in cookie it sets, the project admin a request's governance token names, and the answer of
+//! a sign-in that cannot start.
 
-use axum::http::header::{AUTHORIZATION, SET_COOKIE};
+use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 
@@ -12,14 +12,14 @@ use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
-use crate::http::{bearer, cookie, from_console, internal, json_body, json_typed, platform_error};
+use crate::http::{bearer, internal, json_body, json_typed, platform_error};
 use crate::ids::ProjectId;
 use crate::platform::Platform;
 use crate::record::PgRecord;
 use crate::tenancy::PgTenancy;
 
 use super::super::application::{
-    Admin, Ports, SessionRefusal, StartRefusal, admin, governor as token_governor,
+    Admin, GovernorRefusal, Ports, StartRefusal, governor as token_governor,
 };
 use super::super::domain::{Cookie, SIGN_IN_SECONDS};
 use super::egress::EgressApi;
@@ -27,7 +27,6 @@ use super::oidc::Oidc;
 use super::postgres::PgIdentity;
 
 pub const SIGN_IN_COOKIE: &str = "__Host-xor_sign_in";
-pub const SESSION_COOKIE: &str = "__Host-xor_session";
 /// The relying party, which holds nothing.
 const RELYING: Oidc = Oidc;
 
@@ -62,44 +61,6 @@ pub fn started(cookie: &Cookie, status: StatusCode, body: impl IntoResponse) -> 
         .into_response()
 }
 
-/// The project admin whose session cookie a request to `project`'s console carries, and no
-/// `Authorization` with it, so a token an app holds never acts in `console`.
-///
-/// # Errors
-///
-/// 401 without a session of that project or with `Authorization`, 403 when its person is not a
-/// project admin there.
-pub async fn project_admin(
-    platform: &Platform,
-    headers: &HeaderMap,
-    project: &str,
-) -> Result<Admin, Response> {
-    let missing = || refused(&SessionRefusal::Missing);
-    if headers.contains_key(AUTHORIZATION) {
-        return Err(missing());
-    }
-    let project = ProjectId::parse(project).map_err(|_| missing())?;
-    let held = cookie(headers, SESSION_COOKIE).and_then(Cookie::parse);
-    admin(&platform.identity, &platform.tenancy, &project, held)
-        .await
-        .map_err(|refusal| refused(&refusal))
-}
-
-/// The body of a console request that changes something, once it came from the platform's own
-/// console as JSON.
-///
-/// # Errors
-///
-/// 403 from another origin, 415 when not JSON, 400 when not one `T`, 413 when too large.
-pub fn console_body<T: DeserializeOwned>(
-    platform: &Platform,
-    headers: &HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Result<T, Response> {
-    from_console(headers, platform.console.address.origin())?;
-    json_body(body)
-}
-
 /// The answer of a sign-in that cannot start.
 pub fn start_refusal(refusal: &StartRefusal) -> Response {
     let status = match refusal {
@@ -114,46 +75,34 @@ pub fn start_refusal(refusal: &StartRefusal) -> Response {
     platform_error(status, refusal.to_string())
 }
 
-/// The project admin of a request of the project's console that changes something, once it came
-/// from the platform's own console with a body of `T`.
-pub async fn console_admin<T: DeserializeOwned>(
-    platform: &Platform,
-    headers: &HeaderMap,
-    project: &str,
-    body: Result<Bytes, BytesRejection>,
-) -> Result<(Admin, T), Response> {
-    let asked = console_body(platform, headers, body)?;
-    let admin = project_admin(platform, headers, project).await?;
-    Ok((admin, asked))
-}
-
 /// The answer of a request refused as `refusal`: 401 without saying why, 403 for someone who is
 /// not a project admin.
-fn refused(refusal: &SessionRefusal) -> Response {
+fn refused(refusal: &GovernorRefusal) -> Response {
     match refusal {
-        SessionRefusal::Missing => platform_error(
+        GovernorRefusal::Missing => platform_error(
             StatusCode::UNAUTHORIZED,
-            SessionRefusal::Missing.to_string(),
+            GovernorRefusal::Missing.to_string(),
         ),
-        SessionRefusal::NotAdmin => platform_error(StatusCode::FORBIDDEN, refusal.to_string()),
-        SessionRefusal::Store(_) => internal(),
+        GovernorRefusal::NotAdmin => platform_error(StatusCode::FORBIDDEN, refusal.to_string()),
+        GovernorRefusal::Store(_) => internal(),
     }
 }
 
-/// The project admin the governance token a request to `project` carries names, and no session
-/// cookie with it, so a request is never made through both.
+/// The project admin the governance token a request to `project` carries names, with no cookie
+/// beside it: a browser sends its cookies to any page's request, so a request that carries one is
+/// never taken as a governor's.
 ///
 /// # Errors
 ///
-/// 401 without a governance token that counts in that project, or with a session cookie too, 403
-/// when its person is no longer a project admin there.
-pub async fn token_admin(
+/// 401 without a governance token that counts in that project, or with a cookie, 403 when its
+/// person is no longer a project admin there.
+pub async fn governor(
     platform: &Platform,
     headers: &HeaderMap,
     project: &str,
 ) -> Result<Admin, Response> {
-    let missing = || refused(&SessionRefusal::Missing);
-    if cookie(headers, SESSION_COOKIE).is_some() {
+    let missing = || refused(&GovernorRefusal::Missing);
+    if headers.contains_key(COOKIE) {
         return Err(missing());
     }
     let (Ok(project), Some(token)) = (ProjectId::parse(project), bearer(headers)) else {
@@ -164,56 +113,33 @@ pub async fn token_admin(
         &platform.signing.keys,
         &platform.tenancy,
     );
-    let origin = platform.console.address.origin();
+    let origin = platform.address.origin();
     token_governor(ports, (origin, &platform.governing), &project, token)
         .await
         .map_err(|refusal| refused(&refusal))
 }
 
-/// The project admin a request to `project`'s governance API comes from: the governance token its
-/// `Authorization` carries or, without one, its session cookie.
+/// The project admin of a request of the governance API that changes something, by its governance
+/// token, with its body of `T`, which is JSON: the credential first, so a request without one is
+/// refused whatever it sends.
 ///
 /// # Errors
 ///
-/// As `token_admin` with `Authorization`, as `project_admin` without.
-pub async fn governor(
-    platform: &Platform,
-    headers: &HeaderMap,
-    project: &str,
-) -> Result<Admin, Response> {
-    if headers.contains_key(AUTHORIZATION) {
-        token_admin(platform, headers, project).await
-    } else {
-        project_admin(platform, headers, project).await
-    }
-}
-
-/// The project admin of a request of the governance API that changes something, with its body of
-/// `T`: with a governance token, once the body is JSON; with a session cookie, once it also came
-/// from the platform's own console.
-///
-/// # Errors
-///
-/// As `governor`, and 403 from another origin with a session cookie, 415 when not JSON, 400 when
-/// not one `T`, 413 when too large.
+/// As `governor`, and 415 when not JSON, 400 when not one `T`, 413 when too large.
 pub async fn governed<T: DeserializeOwned>(
     platform: &Platform,
     headers: &HeaderMap,
     project: &str,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<(Admin, T), Response> {
-    if !headers.contains_key(AUTHORIZATION) {
-        return console_admin(platform, headers, project, body).await;
-    }
+    let admin = governor(platform, headers, project).await?;
     json_typed(headers)?;
     let asked = json_body(body)?;
-    let admin = token_admin(platform, headers, project).await?;
     Ok((admin, asked))
 }
 
 /// The project admin of a request of the project its path names as `project_id`, by its
-/// governance token or its session cookie, checked again on every request; a request without one
-/// is answered with why.
+/// governance token, checked again on every request; a request without one is answered with why.
 pub struct Governor(pub Admin);
 
 impl FromRequestParts<Platform> for Governor {

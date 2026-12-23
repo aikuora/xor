@@ -197,7 +197,7 @@ fn ports(
 
 pub fn issuing(platform: &Platform) -> Issuing<'_> {
     Issuing {
-        origin: platform.console.address.origin(),
+        origin: platform.address.origin(),
         lifetime: platform.signing.lifetime,
     }
 }

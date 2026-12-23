@@ -182,11 +182,11 @@ impl Platformed {
     /// The project admin's act of `round`, entering `notes`' credential again, and a refused
     /// sign-in of someone else: the only writer that signs in, since the provider hands out its
     /// tokens in turn.
-    async fn acted(&self, session: &str, round: usize) {
-        assert_eq!(self.enter(session, "notes").await.status, 200);
+    async fn acted(&self, governing: &str, round: usize) {
+        assert_eq!(self.enter(governing, "notes").await.status, 200);
         let stranger = format!("stranger-{round}");
         let refused = self.sign_in(ISSUER, &stranger, None).await;
-        assert!(refused.location().ends_with("?refused=not-admin"));
+        assert_eq!(refused.back("reason").as_deref(), Some("not-admin"));
     }
 
     /// An end user's read of an approval that is not there, and their call of a tool that is not.
@@ -198,8 +198,8 @@ impl Platformed {
 
 #[tokio::test]
 async fn every_kind_of_writer_at_once_leaves_no_deadlock_and_no_gap_in_postgres() {
-    let (platform, session, turns) = modelled().await;
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    let (platform, governing, turns) = modelled().await;
+    assert_eq!(platform.enter(&governing, "notes").await.status, 200);
     let token = platform.end_user(END_USER).await;
     let runs = async {
         for round in 0..ROUNDS {
@@ -218,7 +218,7 @@ async fn every_kind_of_writer_at_once_leaves_no_deadlock_and_no_gap_in_postgres(
     };
     let acts = async {
         for round in 0..ROUNDS {
-            platform.acted(&session, round).await;
+            platform.acted(&governing, round).await;
         }
     };
     let refusals = async {

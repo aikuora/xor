@@ -58,9 +58,9 @@ fi
 builds=$(grep -c '^ *build:' "$root/deploy/local/compose.yaml" || true)
 labeled=$(grep -c '^ *xor\.local: "true"$' "$root/deploy/local/compose.yaml" || true)
 [ "$labeled" -eq "$builds" ] || fail "deploy/local/compose.yaml builds $builds images, $labeled labeled"
-for file in deploy/local/console.yaml services/conductor/tests/e2e/compose.yaml; do
-  if grep -q '^ *build:' "$root/$file"; then fail "$file builds an image this test does not check"; fi
-done
+if grep -q '^ *build:' "$root/services/conductor/tests/e2e/compose.yaml"; then
+  fail "services/conductor/tests/e2e/compose.yaml builds an image this test does not check"
+fi
 echo "run.sh prune removes only images labeled xor.local"
 
 # `up` and `ports`, the fake answering each port it is asked for.

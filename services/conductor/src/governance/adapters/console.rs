@@ -1,8 +1,7 @@
 //! The governance API's routes about Grants, revocations and the review setting: the project's
 //! Grants, revoking one, where a revocation stands, a Grant's or a credential's, and the review
-//! setting. Each checks the governance token or the session, and the project-admin role, again, and
-//! revoking, which changes something, comes with a JSON body, from the platform's own console when
-//! a session sends it.
+//! setting. Each checks the governance token and the project-admin role again, and revoking, which
+//! changes something, comes with a JSON body.
 
 use std::collections::BTreeMap;
 
@@ -142,12 +141,12 @@ fn no_grant() -> Response {
     get,
     path = "/v1/projects/{project_id}/grants",
     operation_id = "listGrants",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The Grants not revoked.", body = GrantsBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn grants_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
@@ -166,7 +165,7 @@ async fn grants_handler(State(platform): State<Platform>, Governor(admin): Gover
     post,
     path = "/v1/projects/{project_id}/grants/{grant_id}/revoke",
     operation_id = "revokeGrant",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(
         ("project_id" = String, Path, format = "uuid"),
         ("grant_id" = String, Path, format = "uuid"),
@@ -175,8 +174,8 @@ async fn grants_handler(State(platform): State<Platform>, Governor(admin): Gover
     responses(
         (status = 200, description = "Revoked; the revocation, pending until confirmed.", body = RevocationBody),
         (status = 400, description = "Not one such request.", body = PlatformError),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "Not from the platform's own console, or not a project admin.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
         (status = 404, description = "No such Grant, or it was already revoked.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
     ),
@@ -209,15 +208,15 @@ async fn revoke_handler(
     get,
     path = "/v1/projects/{project_id}/revocations/{revocation_id}",
     operation_id = "readRevocation",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(
         ("project_id" = String, Path, format = "uuid"),
         ("revocation_id" = String, Path, format = "uuid"),
     ),
     responses(
         (status = 200, description = "The revocation.", body = RevocationBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
         (status = 404, description = "No such revocation.", body = PlatformError),
     ),
 )]
@@ -246,12 +245,12 @@ async fn revocation_handler(
     get,
     path = "/v1/projects/{project_id}/review",
     operation_id = "readReview",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The review setting.", body = ReviewSettingBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn review_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {

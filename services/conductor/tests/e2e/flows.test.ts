@@ -430,7 +430,7 @@ async function written(name: string, figures: unknown): Promise<void> {
 }
 
 describe("flows", () => {
-  const stack = new Stack(`xor-e2e-flows-${process.pid}`, "", MODEL_CALL_TIME, CLIENTS);
+  const stack = new Stack(`xor-e2e-flows-${process.pid}`, MODEL_CALL_TIME, CLIENTS);
   let run: Run | undefined;
   const { step, measure } = flow(() => run);
 
@@ -787,7 +787,7 @@ describe("flows", () => {
       );
       if (created.status !== 201) throw new Error(`createProject answered ${created.status}`);
       const id = created.data.id;
-      const invitation = (created.data.invitation ?? "").split("/").at(-1) ?? "";
+      const invitation = created.data.invitation ?? "";
       expect(invitation).not.toBe("");
       await secretStored(on.operator, id, on.dex);
       const at = { platform: on.platform, project: id, made: on.made };

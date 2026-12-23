@@ -7,13 +7,13 @@ use crate::database::StoreError;
 use crate::ids::{ActId, GovernanceTokenId, PersonId, ProjectId};
 
 use super::super::domain::{
-    Clients, PlatformClaims, Purpose, TokenLifetime, code_grant, governance_audience,
+    Address, Clients, PlatformClaims, Purpose, TokenLifetime, code_grant, governance_audience,
 };
 use super::super::ports::{
     Binding, GovernanceStore, IdentityStore, NewToken, Providers, Refusals, RelyingParty, Signer,
     Spend, Tenants,
 };
-use super::{Admin, Console, Ending, Ports, SessionRefusal, StartRefusal, Started, Through, begin};
+use super::{Admin, Ending, GovernorRefusal, Ports, StartRefusal, Started, begin};
 
 /// The governance clients the installer registered, and how long each governance token lasts.
 #[derive(Debug, Clone, Default)]
@@ -59,7 +59,7 @@ pub struct Issued {
 /// named, or at the project's only one, redeeming the invitation when one is named.
 pub async fn authorize<S, P, R, T, F>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
+    address: &Address,
     project: &ProjectId,
     asked: &Authorize<'_>,
 ) -> Result<Started, StartRefusal>
@@ -89,10 +89,10 @@ where
         )
     };
     let ending = Ending {
-        client: Some(&asked.binding),
+        client: &asked.binding,
         login_hint: asked.login_hint,
     };
-    begin(ports, console, (project, &issuer), &purpose, ending).await
+    begin(ports, address, (project, &issuer), &purpose, ending).await
 }
 
 /// The project's issuer, when it trusts exactly one.
@@ -186,53 +186,48 @@ pub async fn governor<S: GovernanceStore, K: Signer, T: Tenants>(
     (origin, governing): (&str, &Governing),
     project: &ProjectId,
     bearer: &str,
-) -> Result<Admin, SessionRefusal> {
+) -> Result<Admin, GovernorRefusal> {
     let audience = governance_audience(origin, project.as_str());
     let claims = signer
         .check(bearer, (origin, &audience))
-        .ok_or(SessionRefusal::Missing)?;
+        .ok_or(GovernorRefusal::Missing)?;
     governing
         .clients
         .client(&claims.client_id)
-        .ok_or(SessionRefusal::Missing)?;
+        .ok_or(GovernorRefusal::Missing)?;
     let (Ok(id), Ok(person)) = (
         GovernanceTokenId::parse(&claims.id),
         PersonId::parse(&claims.subject),
     ) else {
-        return Err(SessionRefusal::Missing);
+        return Err(GovernorRefusal::Missing);
     };
     let counting = store
         .counting(project, (&id, &person, &claims.client_id))
         .await?
-        .ok_or(SessionRefusal::Missing)?;
+        .ok_or(GovernorRefusal::Missing)?;
     let named = (
         counting.person.issuer.as_str(),
         counting.person.subject.as_str(),
     );
     if !tenants.is_admin(project, named).await? {
-        return Err(SessionRefusal::NotAdmin);
+        return Err(GovernorRefusal::NotAdmin);
     }
     Ok(Admin {
         project: project.clone(),
         person: counting.person,
-        through: Through::Token {
-            id,
-            client_id: claims.client_id,
-        },
+        token: id,
+        client_id: claims.client_id,
         expires_at: counting.expires_at,
     })
 }
 
 /// Ends the governance token `admin` came with or, with `all`, every governance token of their
-/// person in the project, through any client; platform tokens and sessions stay.
+/// person in the project, through any client; platform tokens stay.
 pub async fn sign_out_governance(
     store: &impl GovernanceStore,
     admin: &Admin,
     all: bool,
 ) -> Result<(), StoreError> {
-    let Through::Token { id, .. } = &admin.through else {
-        return Ok(());
-    };
-    let only = (!all).then_some(id);
+    let only = (!all).then_some(&admin.token);
     store.end_tokens(&admin.project, admin.person(), only).await
 }

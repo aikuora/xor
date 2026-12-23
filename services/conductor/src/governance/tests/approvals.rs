@@ -40,10 +40,10 @@ type Named = (
 /// `change` makes it.
 async fn governed_as(description: &str, change: impl FnOnce(Platform) -> Platform) -> Platformed {
     let platform = platformed_with(change).await;
-    let session = platform.admin(ADMIN).await;
+    let governing = platform.admin(ADMIN).await;
     platform.deploy(&notes(NOTES, description)).await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
-    assert_eq!(platform.enter(&session, "notes").await.status, 200);
+    assert_eq!(platform.approve_newest(&governing).await.status, 200);
+    assert_eq!(platform.enter(&governing, "notes").await.status, 200);
     platform
 }
 
@@ -134,13 +134,13 @@ impl Platformed {
 }
 
 /// Approvals attacks 1, 2 and 3, in part: an approval is read and answered only through the
-/// platform token of the person who asked, never with no token, with console's session in its
+/// platform token of the person who asked, never with no token, with a governance token in its
 /// place, with another person's token, or by naming another person's approval; each refusal of a
 /// known person is recorded with them.
 #[tokio::test]
 async fn an_approval_is_read_and_answered_only_with_the_platform_token_of_the_person_who_asked_in_postgres()
  {
-    let (platform, session) = governed().await;
+    let (platform, governing) = governed().await;
     let (run, approval) = platform.waiting_run().await;
     let someone = platform.end_user(SOMEONE).await;
     let accepted = platform.tool_call_as(&someone, "add_note").await.json();
@@ -154,11 +154,11 @@ async fn an_approval_is_read_and_answered_only_with_the_platform_token_of_the_pe
     ] {
         assert_eq!(platform.send(call).await.status, 401);
     }
-    let console = [
-        platform.read(&session, READ, &values).await,
-        platform.change(&session, ANSWER, &values, &approve).await,
+    let governing_answers = [
+        platform.read(&governing, READ, &values).await,
+        platform.change(&governing, ANSWER, &values, &approve).await,
     ];
-    assert!(console.iter().all(|answer| answer.status == 401));
+    assert!(governing_answers.iter().all(|answer| answer.status == 401));
     let token = platform.end_user(END_USER).await;
     let not_theirs = [
         platform.read_approval_as(&someone, &approval).await,

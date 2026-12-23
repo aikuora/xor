@@ -89,9 +89,9 @@ project adds its id for that platform and keeps the others'. Each `--oidc` takes
 that follows it, by their positions among the arguments; an issuer without its client id, or a
 client id before any issuer, is refused before anything is asked. An issuer is an `https://` URL,
 or an `http://localhost` one, which the platform accepts only where its operator allows local
-issuers, such as the local stack; the platform decides. The invitation is the first project
-admin's page of the platform's `console`, `<address>/console/<project>/invitations/<token>`, and an
-answer with any other path is refused. Each provider's client secret is
+issuers, such as the local stack; the platform decides. The invitation is the token the first project
+admin redeems by signing in with it through a governance client, which passes it to the
+platform's `authorize`; an answer that is no such token is refused. Each provider's client secret is
 read before the project is made, so a missing or invalid one makes nothing: at a terminal, a
 hidden prompt per provider; otherwise one line of standard input per provider, in the order of the
 `--oidc` options, without the spaces around it, at most 1 KiB, without control characters. Once
@@ -116,7 +116,7 @@ credential, uploads the bundle, and reads the version every second, up to 600 ti
 or was refused. The answer is one line per change that waits for a project admin, with host,
 credential kind, endpoint, method, path, effect, facts and where each travels, or what a tool may
 call; beside them one line per model provider the version declares whose key a project admin has
-yet to enter in `console`, `+ provider <name>, kind <kind> (needs a key)`; and a warning when the
+yet to enter through the governance API, `+ provider <name>, kind <kind> (needs a key)`; and a warning when the
 project has 1 project admin. A refused version makes `xor` exit 1.
 Interface: `deploy`, `answer`, `runs`, `Ports`, `Target`, and the adapters `Pnpm`, `PlatformApi`
 and `Sleep`.

@@ -1,8 +1,8 @@
-//! The platform API's routes for `console` about deploys: the version that waits for a project
-//! admin, with the changes it makes to what was approved, and the project's versions, each with the
-//! changes it waited on and who approved them. Every text a builder deployed, such as a tool's
-//! description, comes back as a JSON string, data the console shows as text and never reads as
-//! markup or instructions.
+//! The governance API's routes about deploys: the version that waits for a project admin, with the
+//! changes it makes to what was approved, and the project's versions, each with the changes it
+//! waited on and who approved them. Every text a builder deployed, such as a tool's description,
+//! comes back as a JSON string, data a governance client shows as text and never reads as markup
+//! or instructions.
 
 use axum::Json;
 use axum::extract::State;
@@ -149,12 +149,12 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/deployed-versions",
     operation_id = "listVersions",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The project's newest versions, at most 100.", body = DeployedVersionsBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn versions_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
@@ -179,12 +179,12 @@ async fn versions_handler(State(platform): State<Platform>, Governor(admin): Gov
     get,
     path = "/v1/projects/{project_id}/changes",
     operation_id = "readWaitingChanges",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The newest version and what of it waits.", body = WaitingBody),
-        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
         (status = 404, description = "The project has no running version.", body = PlatformError),
     ),
 )]

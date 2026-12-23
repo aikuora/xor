@@ -7,7 +7,6 @@ mod agents;
 mod api;
 mod callers;
 mod config;
-mod console;
 mod credentials;
 mod database;
 mod deploys;
@@ -50,8 +49,6 @@ enum ServeError {
     Unit(#[from] link::ClientError),
     #[error("the internal listener cannot serve TLS: {0}")]
     Tls(#[from] link::ServeError),
-    #[error(transparent)]
-    Console(#[from] console::ConsoleError),
 }
 
 /// Runs the embedded migrations as the role that owns the tables.
@@ -78,8 +75,9 @@ async fn install(url: &str) -> Result<(), ServeError> {
     Ok(())
 }
 
-/// The public listener's APIs: the platform API, for apps and people, the governance API, for a
-/// project's admins, and the operation, events and deploy APIs.
+/// The public listener's APIs, and nothing else, no page among them: the platform API, for apps and
+/// their end users, the governance API, for a project's admins through its governance clients, and
+/// the operation, events and deploy APIs.
 fn platform_api(platform: Platform) -> Router {
     let (governance, _) = api::governance().split_for_parts();
     // Only the governance routes answer across origins, and only the registered clients' origins.
@@ -96,15 +94,6 @@ fn platform_api(platform: Platform) -> Router {
         .merge(governance)
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT_BYTES))
         .with_state(platform)
-}
-
-/// The platform API with `console`'s files, when the operator configured their folder.
-fn public_api(platform: Platform, files: Option<console::Files>) -> Router {
-    let api = platform_api(platform);
-    match files {
-        Some(files) => api.merge(console::router(files)),
-        None => api,
-    }
 }
 
 /// The internal APIs, for `sandbox` and `egress`, each route only for its own caller.
@@ -143,14 +132,9 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let units = units(&config, &requests)?;
     let internal = &config.tls.internal;
     let identity = Identity::read(&internal.certificate, &internal.key)?;
-    let files = config
-        .console_dir
-        .as_deref()
-        .map(console::Files::read)
-        .transpose()?;
     let pool = database::connect(&config.database_url).await?;
     let configured = platform::Configured {
-        console: config.console,
+        address: config.address,
         issuers: config.issuers,
         team: config.team,
         engine: config.engine,
@@ -163,8 +147,8 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
     let platform = Platform::new(&pool, units, configured);
     let public = TcpListener::bind(config.platform_address).await?;
     let internal = TlsListener::new(TcpListener::bind(config.internal_address).await?, &identity);
-    let public = axum::serve(public, public_api(platform.clone(), files));
-    let origin = platform.console.address.origin().to_owned();
+    let public = axum::serve(public, platform_api(platform.clone()));
+    let origin = platform.address.origin().to_owned();
     let feed = tokio::spawn(events::serve_feed(pool.clone(), origin, config.retention));
     let turns = tokio::spawn(agents::serve_turns(platform.clone(), pool));
     let expiry = tokio::spawn(governance::serve_expiry(platform.clone()));

@@ -286,13 +286,13 @@ async fn a_sent_step_without_a_saved_answer_fails_its_replay_as_uncertain_in_pos
 /// refuse the approved step, and a run still queued fails.
 #[tokio::test]
 async fn a_revocation_between_the_approval_and_the_replay_lets_nothing_leave_in_postgres() {
-    let (platform, session) = curated().await;
+    let (platform, governing) = curated().await;
     let run = running(&platform).await;
     let approval = platform.waits_at(&run, (1, "notes.create"), HELLO).await;
     assert_eq!(platform.approve_run(&approval).await.status, 200);
     platform.again(&run).await;
     assert_eq!(
-        platform.revoke_credential(&session, "notes").await.status,
+        platform.revoke_credential(&governing, "notes").await.status,
         200
     );
     let decided = platform.ask_call(&run, 1, "notes.create").await.json();
@@ -303,17 +303,17 @@ async fn a_revocation_between_the_approval_and_the_replay_lets_nothing_leave_in_
     assert_eq!(platform.record(&run).await.status, 409);
     assert_eq!(platform.recorded_sequences(&run).await, Vec::<i32>::new());
 
-    let (platform, session) = curated().await;
+    let (platform, governing) = curated().await;
     let run = running(&platform).await;
     let approval = platform.waits_at(&run, (1, "notes.create"), HELLO).await;
     assert_eq!(platform.approve_run(&approval).await.status, 200);
-    let grants = platform.grants(&session).await;
+    let grants = platform.grants(&governing).await;
     let create = grants
         .iter()
         .find(|grant| grant["tool"] == "curate" && grant["endpoint"] == "create")
         .unwrap();
     let revoked = platform
-        .revoke_grant(&session, create["id"].as_str().unwrap())
+        .revoke_grant(&governing, create["id"].as_str().unwrap())
         .await;
     assert_eq!(revoked.status, 200);
     assert_eq!(platform.read_tool_call(&run).await["state"], "failed");

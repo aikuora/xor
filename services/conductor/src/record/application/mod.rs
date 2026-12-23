@@ -353,7 +353,7 @@ pub async fn record_event_in(
     store.append_in(work, project, entry).await.map(drop)
 }
 
-/// Records that the person `issuer` vouched for as `subject` was refused a session in console.
+/// Records that the person `issuer` vouched for as `subject` was refused a sign-in to govern.
 pub async fn record_refused_sign_in(
     store: &impl RecordStore,
     project: &ProjectId,

@@ -47,7 +47,7 @@ pub enum EntryKind {
     RunWaiting,
     /// A run ended, as its last attempt ended it or a revocation failed it before it ran again.
     RunFinished,
-    /// A person a trusted provider vouched for was refused a session in console.
+    /// A person a trusted provider vouched for was refused a sign-in to govern the project.
     SignInRefused,
     /// A person redeemed an invitation and became a project admin.
     InvitationRedeemed,

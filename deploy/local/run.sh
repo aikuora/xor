@@ -4,17 +4,20 @@
 # provider, the test issuer as the team issuer and the test model provider, under a Compose project
 # named after this worktree.
 #
-#   run.sh up       builds and starts everything, and prints the
-#                   platform's address, how to sign in at Dex (its issuer, the platform's client id
-#                   and secret, its two test users with their passwords, and the notes API key to
-#                   enter in console), a model provider's key to enter in console, the notes web
-#                   app's address and its client id at Dex, which a project admin adds in console,
-#                   the team issuer's address, its control port's and the engine's client id there,
-#                   and, the first time, the operator's credential
+#   run.sh up       builds and starts everything, the notes web app with its pages built only for
+#                   the `app` profile, and prints the platform's address, how to sign in at Dex
+#                   (its issuer, the platform's client id and secret, its two test users with their
+#                   passwords, and the notes API key a project admin enters through a governance
+#                   client), a model provider's key to enter so too, the notes web app's address
+#                   and its client id at Dex, which a project admin adds so too, the team issuer's
+#                   address, its control port's and the engine's client id there, and, the first
+#                   time, the operator's credential; the labels that name `console` mean any
+#                   governance client
 #   run.sh app-secret <project id>
-#                   reads, from its input, the secret console showed the project admin when they
-#                   added the notes web app to that project, writes it to the file the app reads,
-#                   and starts the app for that project, or gives it the new secret at once
+#                   reads, from its input, the secret the project admin was shown when they added
+#                   the notes web app to that project, writes it to the file the app reads, builds
+#                   the app's pages, and starts the app for that project, or gives it the new
+#                   secret at once
 #   run.sh ports    prints `platform=<port>`, `dex=<port>`, `app=<port>`, `notes=<port>`,
 #                   `postgres=<port>`, `model=<port>`, the test model provider's control port,
 #                   `team-issuer=<port>` and `team-issuer-control=<port>`, the test issuer's
@@ -25,8 +28,8 @@
 # The project is `xor-<cksum of the worktree's path>`, or XOR_LOCAL_PROJECT when set. Each project
 # keeps its own files in target/local/<project>/, removed with it: the service keys, the key
 # conductor signs platform tokens with, the installation's authority with each server's certificate
-# and key, conductor's request keys and the engine's own key in `keys/`, the notes API key a project admin enters in
-# console, Dex's configuration with the client secrets and the test users' passwords, the notes
+# and key, conductor's request keys and the engine's own key in `keys/`, the notes API key a project admin enters
+# through a governance client, Dex's configuration with the client secrets and the test users' passwords, the notes
 # app's project and secret, and the four host ports a browser needs fixed, since Dex's
 # configuration and the team issuer's setting name them: the platform listener's, Dex's, the notes
 # app's and the test issuer's.
@@ -39,11 +42,10 @@
 # project admin, and visitor@xor.example, who is never a project admin, so signing in as them is
 # refused. A project trusts this Dex with
 #   xor projects create <name> --oidc <issuer> --client-id xor-console
-# and the client secret at its prompt. console's build, once web/console/dist holds one, is served
-# under /console/. A project's runs load the component its deploy's build kept.
-# XOR_CONDUCTOR_SESSION_LIFETIME, when set,
-# is how long a console session lasts, and XOR_MODEL_CALL_TIME how long egress reads a model's
-# answer, as the end-to-end test of console shortens both. Every model call reaches the test model provider, which accepts any key;
+# and the client secret at its prompt; the invitation it prints is the token a governance client
+# signs the project admin in with. The engine serves no page. A project's runs load the component
+# its deploy's build kept. XOR_MODEL_CALL_TIME, when set, is how long egress reads a model's
+# answer, as the engine's end-to-end test shortens it. Every model call reaches the test model provider, which accepts any key;
 # with XOR_EGRESS_MODEL_PROVIDERS set to nothing, each kind's official address instead, with the
 # real key a project admin entered.
 #
@@ -62,7 +64,6 @@ worktree=xor-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 project=${XOR_LOCAL_PROJECT:-$worktree}
 state=target/local
 e2e=services/conductor/tests/e2e
-console=web/console/dist
 
 secrets=$state/$project
 dex=$secrets/dex
@@ -73,11 +74,12 @@ team_client=xor
 admin=admin@xor.example
 visitor=visitor@xor.example
 
-# The notes app runs once it has a project, so its profile is on from then on.
+# The profiles Compose runs with: the notes app's once it has a project, from then on.
+profiles() {
+  printf '%s' "${COMPOSE_PROFILES-$([ -s "$secrets/app-project" ] && echo app)}"
+}
+
 compose() {
-  if [ -f "$console/index.html" ]; then
-    set -- -f deploy/local/console.yaml "$@"
-  fi
   XOR_SECRETS_DIR="$root/$secrets" \
     XOR_NOTES_ENTERED_KEY=$(cat "$secrets/notes-entered-key" 2>/dev/null || true) \
     XOR_PLATFORM_PORT=$(cat "$secrets/platform-port" 2>/dev/null || true) \
@@ -85,7 +87,7 @@ compose() {
     XOR_APP_PORT=$(cat "$secrets/app-port" 2>/dev/null || true) \
     XOR_ISSUER_PORT=$(cat "$secrets/team-issuer-port" 2>/dev/null || true) \
     XOR_APP_PROJECT=$(cat "$secrets/app-project" 2>/dev/null || true) \
-    COMPOSE_PROFILES=${COMPOSE_PROFILES-$([ -s "$secrets/app-project" ] && echo app)} \
+    COMPOSE_PROFILES=$(profiles) \
     XOR_CARGO_TARGET="xor-cargo-target-$worktree" \
     docker compose -p "$project" -f compose.yaml -f "$e2e/compose.yaml" -f deploy/local/compose.yaml "$@"
 }
@@ -140,14 +142,16 @@ keys() {
 }
 
 # The notes API's key, made once per Compose project: only the notes API receives it, never vault's
-# configuration, so a call carries it only once a project admin entered it in console.
+# configuration, so a call carries it only once a project admin entered it through a governance
+# client.
 entered_key() {
   mkdir -p "$secrets"
   secret "$secrets/notes-entered-key" 24
 }
 
-# A key for a model provider, made once per Compose project, for a project admin to enter in
-# console: the test model provider accepts any, so it stands for one only this run uses.
+# A key for a model provider, made once per Compose project, for a project admin to enter through
+# a governance client: the test model provider accepts any, so it stands for one only this run
+# uses.
 model_key() {
   mkdir -p "$secrets"
   secret "$secrets/model-key" 24
@@ -240,7 +244,7 @@ oauth2:
 enablePasswordDB: true
 staticClients:
   - id: $client_id
-    name: Xor console
+    name: Xor
     secret: $(cat "$secrets/dex-client-secret")
     redirectURIs:
       - $(platform)/v1/sign-in/callback
@@ -304,10 +308,17 @@ sign_in() {
   printf 'team client id: %s\n' "$team_client"
 }
 
-# The secret console showed the project admin when they added the notes app to `id`'s project,
-# read from the input so it never sits in a command line, written to the file the app reads; then
-# the app is started for that project, or, already running for it, reads the new secret at its
-# next exchange.
+# The notes web app's pages and the SDK its server runs with, built for the `app` profile alone,
+# which serves them; what the builds print goes to the error stream, since `up` prints labels.
+build_notes_web() {
+  pnpm --filter @aikuora/xor --silent run build >&2
+  pnpm --filter notes-web --silent exec vp build >&2
+}
+
+# The secret the project admin was shown when they added the notes app to `id`'s project, read
+# from the input so it never sits in a command line, written to the file the app reads; then the
+# app's pages are built and the app is started for that project, or, already running for it, reads
+# the new secret at its next exchange.
 app_secret() {
   id=$1
   if ! printf '%s' "$id" | grep -Eqx '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'; then
@@ -320,11 +331,12 @@ app_secret() {
   fi
   IFS= read -r given || true
   if [ -z "$given" ]; then
-    echo "no secret on the input: give it the one console showed when the app was added" >&2
+    echo "no secret on the input: give it the one shown when the app was added" >&2
     exit 2
   fi
   printf '%s\n' "$given" >"$secrets/app-secret"
   printf '%s\n' "$id" >"$secrets/app-project"
+  build_notes_web
   # Only the app: the stack already runs what it needs, and bringing its dependencies up again
   # would run the one-shot services again, `openbao-init` revoking the token vault holds.
   compose up --detach --wait --wait-timeout 120 --no-deps app
@@ -375,6 +387,9 @@ case "${1:-}" in
     touch "$secrets/app-secret"
     chmod 0644 "$secrets/app-secret"
     weekly_prune
+    case ",$(profiles)," in
+      *,app,*) build_notes_web ;;
+    esac
     compose up --build --detach --wait --wait-timeout 600
     # The operator's credential, printed by the install only at first start.
     compose logs --no-log-prefix conductor-install

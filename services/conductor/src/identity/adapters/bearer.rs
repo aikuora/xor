@@ -1,8 +1,7 @@
 //! The platform token every end user's route takes its person from, as `Authorization: Bearer`:
 //! its signature and claims are checked as the request arrives, and whether it still counts as
-//! part of each work the route opens, before anything else, and of each batch a stream reads; a
-//! request with `console`'s cookie is refused, so a browser's cookie never acts for a person on
-//! these routes. Every failure answers the same 401, which never says why.
+//! part of each work the route opens, before anything else, and of each batch a stream reads. A
+//! cookie carries no credential here. Every failure answers the same 401, which never says why.
 
 use axum::Json;
 use axum::extract::FromRequestParts;
@@ -12,12 +11,12 @@ use axum::http::request::Parts;
 use axum::response::{AppendHeaders, IntoResponse, Response};
 
 use crate::database::{StoreError, Work};
-use crate::http::{PlatformError, bearer, cookie, internal};
+use crate::http::{PlatformError, bearer, internal};
 use crate::ids::{PersonId, ProjectId};
 use crate::platform::Platform;
 
 use super::super::application::{ActingError, Caller, EndUser, end_user};
-use super::answers::{SESSION_COOKIE, path_project};
+use super::answers::path_project;
 use super::tokens::issuing;
 
 /// The challenge of a request without a platform token that counts (RFC 6750, section 3).
@@ -63,8 +62,7 @@ pub async fn token_counts(
 }
 
 /// The end user a request to the project its path names as `project_id` acts for, by the platform
-/// token it carries as `Authorization: Bearer`, once its signature and claims check. A request with
-/// `console`'s cookie is refused, so a browser's cookie never acts for a person on these routes.
+/// token it carries as `Authorization: Bearer`, once its signature and claims check.
 pub struct Bearer(pub Acting);
 
 impl FromRequestParts<Platform> for Bearer {
@@ -73,9 +71,6 @@ impl FromRequestParts<Platform> for Bearer {
     async fn from_request_parts(parts: &mut Parts, platform: &Platform) -> Result<Self, Response> {
         let project = path_project(parts, platform).await?;
         let project = ProjectId::parse(&project).map_err(|_| invalid_token())?;
-        if cookie(&parts.headers, SESSION_COOKIE).is_some() {
-            return Err(invalid_token());
-        }
         let token = bearer(&parts.headers);
         let user = end_user(&platform.signing.keys, issuing(platform), &project, token)
             .ok_or_else(invalid_token)?;

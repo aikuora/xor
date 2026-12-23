@@ -1,7 +1,7 @@
 # Every pull request runs the checks a change affects, with the same moon tasks a developer runs.
 # Jobs only set up the machine and call moon. Caches are restored here and saved only from main.
 # Each job runs the tasks it names and what they need, never the tasks that depend on them
-# (`--downstream none`): `e2e`, which depends on `console-build`, runs on main, at night and at
+# (`--downstream none`): `e2e`, which builds the whole stack, runs on main, at night and at
 # release.
 name: pull request
 

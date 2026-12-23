@@ -84,10 +84,7 @@ async fn operation_answers_are_declared_in_postgres() {
         .unwrap();
     let project = made["id"].as_str().unwrap();
     let invitation = made["invitation"].as_str().unwrap();
-    let token = invitation
-        .strip_prefix(&format!("/console/{project}/invitations/"))
-        .unwrap();
-    assert!(protocol::is_uuid(token), "{invitation}");
+    assert!(protocol::is_uuid(invitation), "{invitation}");
     let spaced =
         json!({"name": "x", "oidc": [{"issuer": "https://a.example", "client_id": "a b"}]});
     for invalid in [new_project(""), spaced] {

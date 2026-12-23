@@ -170,10 +170,12 @@ fn create_project(xor: &Xor, address: &str, name: &str) -> Result<String> {
         .context("project.json holds no id for the platform")?
         .to_owned();
     ensure!(text.contains(&id), "the id was not printed: {text}");
-    ensure!(
-        text.contains(&format!("{address}/console/{id}/invitations/")),
-        "no invitation: {text}"
-    );
+    let invitation = text
+        .lines()
+        .skip_while(|line| !line.contains("this invitation"))
+        .nth(1)
+        .map_or("", str::trim);
+    ensure!(protocol::is_uuid(invitation), "no invitation: {text}");
     Ok(id)
 }
 
@@ -219,9 +221,9 @@ fn client_secret_stored(stack: &Stack, project: &str) -> Result<()> {
     Ok(())
 }
 
-/// Approves version 1's changes as a project admin would in console, by writing, as the superuser,
-/// the Grant that approval writes: approving takes a project admin's sign-in at an OIDC provider,
-/// which this stack does not run.
+/// Approves version 1's changes as a project admin would through the governance API, by writing,
+/// as the superuser, the Grant that approval writes: approving takes a project admin's sign-in at
+/// an OIDC provider, which this stack does not run.
 fn first_version_approved(stack: &Stack, project: &str) -> Result<()> {
     stack.sql(&format!(
         "INSERT INTO tool_grant (project_id, tool, connector, endpoint, method, path, effect, \

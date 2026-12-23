@@ -63,8 +63,8 @@ pub fn answered(project: &str, usage: &Value) -> Value {
 }
 
 /// A project whose admin approved a version declaring `agents()`'s providers and agents and entered
-/// the keys of both providers, with sessions' turns faked: the platform, the admin's session and
-/// the turns.
+/// the keys of both providers, with sessions' turns faked: the platform, the admin's governance token
+/// and the turns.
 pub async fn modelled() -> (Platformed, String, Arc<FakeTurns>) {
     let turns = Arc::new(FakeTurns::default());
     let shared = turns.clone();
@@ -73,11 +73,11 @@ pub async fn modelled() -> (Platformed, String, Arc<FakeTurns>) {
         platform
     })
     .await;
-    let session = platform.admin(ADMIN).await;
+    let governing = platform.admin(ADMIN).await;
     platform.deploy(&agents()).await;
-    assert_eq!(platform.approve_newest(&session).await.status, 200);
+    assert_eq!(platform.approve_newest(&governing).await.status, 200);
     for (name, kind) in [("anthropic", "anthropic"), ("openai", "openai")] {
-        let entered = platform.enter_model(&session, name, kind).await;
+        let entered = platform.enter_model(&governing, name, kind).await;
         assert_eq!(
             entered.status,
             200,
@@ -86,26 +86,26 @@ pub async fn modelled() -> (Platformed, String, Arc<FakeTurns>) {
         );
     }
     turns.under_way(SESSION, STEP, "assistant");
-    (platform, session, turns)
+    (platform, governing, turns)
 }
 
 impl Platformed {
     /// Enters a key for the model provider `name` of `kind`, sealed for the key, the ticket and the
     /// kind its act answered.
-    pub async fn enter_model(&self, session: &str, name: &str, kind: &str) -> Answer {
-        self.enter_model_sealed(session, (name, kind), kind).await
+    pub async fn enter_model(&self, governing: &str, name: &str, kind: &str) -> Answer {
+        self.enter_model_sealed(governing, (name, kind), kind).await
     }
 
     /// Enters a key for the model provider `name` of `kind`, sealed for the kind `sealed_for`.
     pub async fn enter_model_sealed(
         &self,
-        session: &str,
+        governing: &str,
         (name, kind): (&str, &str),
         sealed_for: &str,
     ) -> Answer {
         let body = json!({"kind": "enter_credential", "purpose": "model",
                           "provider": {"name": name, "kind": kind}});
-        self.act(session, &body, |act| {
+        self.act(governing, &body, |act| {
             let key = act["key"].as_str().unwrap();
             let ticket = act["ticket"].as_str().unwrap();
             json!({"sealed": sealed_model(key, ticket, sealed_for)})
@@ -113,11 +113,11 @@ impl Platformed {
         .await
     }
 
-    /// Revokes the live key of the model provider `name`, as `session`.
-    pub async fn revoke_model(&self, session: &str, name: &str, kind: &str) -> Answer {
+    /// Revokes the live key of the model provider `name`, as `governing`.
+    pub async fn revoke_model(&self, governing: &str, name: &str, kind: &str) -> Answer {
         let body = json!({"kind": "revoke_credential", "purpose": "model",
                           "provider": {"name": name, "kind": kind}});
-        self.act(session, &body, |_| json!({})).await
+        self.act(governing, &body, |_| json!({})).await
     }
 
     /// `egress`'s request to record the model call `body`, with the request conductor signed for

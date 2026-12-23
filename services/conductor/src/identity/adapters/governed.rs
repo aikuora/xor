@@ -21,11 +21,11 @@ use crate::platform::Platform;
 use crate::tenancy;
 
 use super::super::application::{
-    Authorize, StartRefusal, Through, TokenRefusal, authorize, sign_out_governance, trade,
+    Authorize, StartRefusal, TokenRefusal, authorize, sign_out_governance, trade,
 };
 use super::super::domain::{is_challenge, is_state};
 use super::super::ports::Binding;
-use super::answers::{ports, started, token_admin};
+use super::answers::{governor, ports, started};
 use super::clients::requested;
 use super::governed_bodies::{
     CodeTradeBody, GovernanceSignOutBody, GovernanceTokenBody, GovernorBody, GrantErrorBody,
@@ -201,7 +201,7 @@ async fn authorize_handler(
     let Some(asked) = authorization(binding, &query) else {
         return refused();
     };
-    match authorize(&ports(&platform), &platform.console, &project, &asked).await {
+    match authorize(&ports(&platform), &platform.address, &project, &asked).await {
         Ok(begun) => started(
             &begun.cookie,
             StatusCode::SEE_OTHER,
@@ -251,7 +251,7 @@ async fn trade_handler(
         &platform.signing.keys,
         &platform.tenancy,
     );
-    let origin = platform.console.address.origin();
+    let origin = platform.address.origin();
     match trade(ports, (origin, &platform.governing), &project, &fields).await {
         Ok(issued) => (
             AppendHeaders([NO_STORE]),
@@ -276,7 +276,7 @@ async fn trade_handler(
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The token's person.", body = GovernorBody),
-        (status = 401, description = "No governance token of this project that counts.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
         (status = 403, description = "The token's person is no longer a project admin of the project.", body = PlatformError),
     ),
 )]
@@ -285,12 +285,9 @@ async fn governor_handler(
     Path(project): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let admin = match token_admin(&platform, &headers, &project).await {
+    let admin = match governor(&platform, &headers, &project).await {
         Ok(admin) => admin,
         Err(refused) => return refused,
-    };
-    let Through::Token { client_id, .. } = admin.through else {
-        return internal();
     };
     let Ok(Some(project_name)) = tenancy::project_name(&platform.tenancy, &admin.project).await
     else {
@@ -302,15 +299,14 @@ async fn governor_handler(
         person_id: admin.person.id.to_string(),
         issuer: admin.person.issuer,
         subject: admin.person.subject,
-        client_id,
+        client_id: admin.client_id,
         expires_at: admin.expires_at,
     })
     .into_response()
 }
 
 /// Ends the governance token it comes with or, with `all`, every governance token of its person in
-/// the project, through any client: none of them governs afterwards. Platform tokens and console
-/// sessions stay.
+/// the project, through any client: none of them governs afterwards. Platform tokens stay.
 #[utoipa::path(
     post,
     path = "/v1/projects/{project_id}/governance/sign-out",
@@ -321,7 +317,7 @@ async fn governor_handler(
     responses(
         (status = 204, description = "Signed out."),
         (status = 400, description = "Not one such request.", body = PlatformError),
-        (status = 401, description = "No governance token of this project that counts.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
         (status = 403, description = "The token's person is no longer a project admin of the project.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
     ),
@@ -337,7 +333,7 @@ async fn governance_sign_out_handler(
         Ok(asked) => asked,
         Err(refused) => return refused,
     };
-    let admin = match token_admin(&platform, &headers, &project).await {
+    let admin = match governor(&platform, &headers, &project).await {
         Ok(admin) => admin,
         Err(refused) => return refused,
     };

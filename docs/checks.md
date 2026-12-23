@@ -39,40 +39,29 @@ GitHub Actions runs the same moon tasks, at four moments:
 |---|---|---|---|
 | Every push to a pull request | `pull-request.yml` | `moon ci` over what the change affects: every check above but `catalog`, plus `test` and `sdk-test`; `catalog` and the units' tests in PostgreSQL or OpenBao, in containers, only when the change affects them. Each job runs only the tasks it names and what they need, never a task that depends on them (`--downstream none`), so no end-to-end test runs | The pull request: its four jobs must pass before it enters `main` |
 | Every pull request, when opened, pushed to or its title edited | `pull-request-title.yml` | `committed` over the subject the squash will write on `main`: the title followed by ` (#N)` | The pull request, like the four jobs above |
-| Every push to `main` | `main.yml` | Saves the build cache, installs Playwright's Chromium with the runner's libraries, runs the end-to-end tests (`e2e`), and lets release-please update its release pull request and, once that pull request merges, tag each component and draft its Release | Nothing: the change is already on `main`, and a failure shows on its commit |
-| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e` with Playwright's Chromium, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
-| A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end tests included, with Playwright's Chromium | The publication: the only place where the end-to-end tests block anything; a rehearsal publishes nothing |
+| Every push to `main` | `main.yml` | Saves the build cache, runs the end-to-end tests (`e2e`), and lets release-please update its release pull request and, once that pull request merges, tag each component and draft its Release | Nothing: the change is already on `main`, and a failure shows on its commit |
+| Every night, only if `main` changed since the last successful night, or by hand | `nightly.yml` | Regardless of what changed: `catalog`, the PostgreSQL and OpenBao tests, `e2e`, `osv`, `secrets` and `workflows`. It also names `check`, `links-external` and `coverage`, which moon skips there, since those tasks are marked `runInCI: false` and GitHub Actions sets `CI` | Nothing: a failure shows on the run |
+| A release, started by each release tag release-please pushes | `release.yml` | `repo:check` and `repo:e2e`, with `CI` unset so moon runs `check`: every check and test, the end-to-end tests included | The publication: the only place where the end-to-end tests block anything; a rehearsal publishes nothing |
 
 The pre-commit hook formats the staged Rust and TypeScript files, runs the checks the staged files affect and scans
 them for secrets; the commit-msg hook validates the message with `committed.toml`.
 
 ## The end-to-end tests
 
-`moon run repo:e2e` runs three tests, one after the other, each on the local stack in Docker under
+`moon run repo:e2e` runs two tests, one after the other, each on the local stack in Docker under
 a Compose project of its own, removed when it ends: deploys of the deploy test's own project
-(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); the engine's own flows
-through its APIs alone, a deploy of its fixtures, and a team project and an invitation project
-governed, their agent used by an end user and the feed followed by the operator
-(`services/conductor/tests/e2e`, below); and
-a project admin governing a deployed project in `console` while an app talks to its agent through the platform API's sessions, at the test model provider,
-and an end user approves and rejects its writes in the notes web app
-(`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
-[`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
-notes web app, the CLI and the SDK, and installs Playwright's Chromium (`repo:browsers`), which
-needs nothing more on a Mac; on Linux, the workflows install it with `--with-deps`, for the
-libraries it needs. `console`'s test fails on any content-security-policy violation in console or
-in the notes web app, and on either key it entered, the notes API's or the model provider's,
-either app's secret, the key platform tokens are signed with or their header, found in any log,
-container configuration, database row, session event, record content, run input, step, answer or
-prompt the model received.
+(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); and the engine's own
+flows through its APIs alone, a deploy of its fixtures, and a team project and an invitation
+project governed through the governance API, their agent used by an end user and the feed
+followed by the operator (`services/conductor/tests/e2e`, below). It first builds the SDK the
+examples deploy with; no test drives a browser, since the engine serves no page.
 
 `services/conductor/tests/e2e` is the pnpm package `e2e`, run by Vitest through Vite+ with no
 SDK, example, CLI or browser. Its clients of the platform, governance, operation, deploy and events
 APIs are generated with orval, and the project format's types with json-schema-to-typescript, from
-the contracts (`repo:e2e-generate`, never committed). It also holds the helpers that need no
-browser, which `console`'s test imports from it: the stack, the walls and their probe, the search
-for secrets, the agent's sessions, the test model, the test app's token exchange, the usage, the
-notes' turns and the measurements. A fixture, in `fixtures/`, is a manifest of the project
+the contracts (`repo:e2e-generate`, never committed). It also holds its helpers: the stack, the
+walls and their probe, the search for secrets, the agent's sessions, the test model, the test app's
+token exchange, the usage, the notes' turns and the measurements. A fixture, in `fixtures/`, is a manifest of the project
 format and the plain JavaScript of one object with a function per tool; the harness (`bundle.ts`)
 writes it as the one ES module the deploy API takes, which imports only the connector's `call`.
 `deploys.test.ts` starts the stack under `xor-e2e-<pid>`: the operator creates a project trusting

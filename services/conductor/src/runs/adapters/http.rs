@@ -136,7 +136,7 @@ async fn refused(
     responses(
         (status = 202, description = "Accepted: queued to run.", body = ToolCallAcceptedBody),
         (status = 400, description = "The body is not one such request, or its input is not a JSON object or holds a NUL character; the refusal is recorded with the token's person.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "The project has no Grant for the tool; the refusal is recorded with the token's person.", body = PlatformError),
     ),
 )]
@@ -195,7 +195,7 @@ async fn request_handler(
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The tool call.", body = ToolCallBody),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such tool call of the token's person.", body = PlatformError),
     ),
 )]

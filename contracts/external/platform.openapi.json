@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "description": "What apps and their end users ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers. Every end user's route refuses a session cookie. What a project admin governs is the governance API's.",
+    "description": "What apps and their end users ask of a project: the token exchange, where an app trades its end user's ID token, with the app's HTTP Basic, for a platform token of that person (RFC 8693), the revocation of a person's tokens (RFC 7009), and the public keys that check platform tokens; with a platform token, tool calls and the approvals of their writes, each read and answered by the person who asked with an action node and the version of the interface tree it is shown in, and sessions with the agents of its newest version, each belonging to the person who opened it, each message starting a turn whose durable events are read after a sequence or streamed with the live text of its answers. What a project admin governs is the governance API's.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.11.0"
+    "version": "0.12.0"
   },
   "paths": {
     "/v1/projects/{project_id}/approvals/{approval_id}": {
@@ -46,7 +46,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -129,7 +129,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -213,7 +213,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -276,7 +276,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -372,7 +372,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -455,7 +455,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -551,7 +551,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -766,7 +766,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -829,7 +829,7 @@
             }
           },
           "401": {
-            "description": "No platform token of the project that counts, or console's cookie in its place.",
+            "description": "No platform token of the project that counts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -988,7 +988,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "description": "The refusal's case, where a client draws the cases of one status apart; most refusals name none.",
             "enum": [
               "app_listed",
               "platform_client"

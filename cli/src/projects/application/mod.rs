@@ -22,7 +22,8 @@ pub struct Ports<O, F, S, Z> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub id: String,
-    /// Where its first project admin accepts the invitation.
+    /// The invitation its first project admin redeems, which a governance client passes to the
+    /// platform's sign-in.
     pub invitation: String,
     pub file: PathBuf,
 }
@@ -90,11 +91,10 @@ pub async fn create(
     if !is_project_id(&created.id) {
         return Err(Refusal::ProjectId(created.id).into());
     }
-    let page = format!("/console/{}/invitations/", created.id.to_ascii_lowercase());
-    if !created.invitation.starts_with(&page) {
+    if !protocol::is_uuid(&created.invitation) {
         return Err(ProjectsError::Invitation(created.invitation));
     }
-    let invitation = format!("{}{}", session.address, created.invitation);
+    let invitation = created.invitation;
     let id = created.id.to_ascii_lowercase();
     let failures = secrets::store(ports, session, &id, secrets).await;
     held.projects

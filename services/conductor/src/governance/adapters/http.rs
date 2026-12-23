@@ -114,7 +114,7 @@ fn no_such_approval() -> Response {
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The approval and its tree.", body = ApprovalBody),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such approval for the token's person to answer.", body = PlatformError),
     ),
 )]
@@ -154,7 +154,7 @@ async fn read_handler(
     responses(
         (status = 200, description = "Answered.", body = ApprovalBody),
         (status = 400, description = "The body is not a tree version and a node.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such approval for the token's person to answer.", body = PlatformError),
         (status = 409, description = "The approval was answered, expired or cancelled, the version named is not its tree's, or the node is no action of it.", body = PlatformError),
     ),

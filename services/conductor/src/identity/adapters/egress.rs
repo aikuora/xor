@@ -51,17 +51,15 @@ fn refused(status: u16) -> EgressError {
     }
 }
 
-/// The tokens a session keeps from the provider's response: the ID token, which it must hold, and
-/// the access token; a refresh token, never asked for, is dropped.
+/// What a sign-in reads of the provider's response: the ID token, which it must hold; its access
+/// token and a refresh token, never asked for, are dropped.
 fn tokens(token: &OidcToken) -> Result<Tokens, EgressError> {
-    let text = |name: &str| match token.response.get(name) {
-        Some(Value::String(value)) => Some(value.clone()),
-        _ => None,
-    };
-    Ok(Tokens {
-        id_token: text("id_token").ok_or(EgressError::Unavailable)?,
-        access_token: text("access_token"),
-    })
+    match token.response.get("id_token") {
+        Some(Value::String(id_token)) => Ok(Tokens {
+            id_token: id_token.clone(),
+        }),
+        _ => Err(EgressError::Unavailable),
+    }
 }
 
 impl Providers for EgressApi {
@@ -140,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_keeps_the_id_and_access_tokens_and_never_a_refresh_token() {
+    fn a_sign_in_reads_only_the_id_token() {
         let response = |value: Value| OidcToken {
             response: value.as_object().unwrap().clone(),
         };
@@ -148,10 +146,7 @@ mod tests {
             "id_token": "id", "access_token": "access", "refresh_token": "refresh"
         })))
         .unwrap();
-        assert_eq!(
-            (kept.id_token.as_str(), kept.access_token.as_deref()),
-            ("id", Some("access"))
-        );
+        assert_eq!(kept.id_token, "id");
         assert!(tokens(&response(json!({"access_token": "access"}))).is_err());
         assert!(tokens(&response(json!({"id_token": 1}))).is_err());
     }

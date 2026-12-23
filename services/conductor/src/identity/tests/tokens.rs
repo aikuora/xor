@@ -1,6 +1,6 @@
 //! The ID token's checks: its signature, algorithm, issuer, audience, expiry, nonce and key. Each
-//! refused token sends the browser back to the console with the reason, opens no session and makes
-//! no person.
+//! refused token sends the browser back to the governance client with the reason, issues no code
+//! and makes no person.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -8,7 +8,8 @@ use openidconnect::PrivateSigningKey;
 use openidconnect::core::{CoreHmacKey, CoreJwsSigningAlgorithm};
 use serde_json::{Value, json};
 
-use super::{Answer, CLIENT, ISSUER, Key, Platformed, encoded, platformed, session_cookie};
+use super::clients::CLI;
+use super::{Answer, CLIENT, ISSUER, Key, Platformed, encoded, platformed};
 
 const SUBJECT: &str = "248289761001";
 
@@ -52,22 +53,19 @@ pub fn signed_with_public_key(key: &Key, claims: &Value) -> String {
 /// That `answer` refused the sign-in for the provider's token, and nothing came of it.
 async fn refused(platform: &Platformed, answer: &Answer) {
     assert_eq!(answer.status, 303);
-    assert_eq!(
-        answer.location(),
-        format!("/console/{}/?refused=provider", platform.project)
-    );
-    assert_eq!(session_cookie(answer), None);
+    assert!(answer.location().starts_with(CLI.redirect));
+    assert_eq!(answer.back("reason").as_deref(), Some("provider"));
+    assert_eq!(answer.back("code"), None);
     assert_eq!(platform.count("person").await, 0);
     assert_eq!(platform.count("project_admin").await, 0);
-    assert_eq!(platform.count("console_session").await, 0);
+    assert_eq!(platform.count("code").await, 0);
 }
 
 #[tokio::test]
 async fn a_correctly_signed_token_redeems_the_invitation_in_postgres() {
     let platform = platformed().await;
     let answer = returned(&platform, |claims| platform.key.sign(&claims)).await;
-    assert_eq!(answer.location(), format!("/console/{}/", platform.project));
-    assert!(session_cookie(&answer).is_some());
+    assert!(answer.back("code").is_some(), "{}", answer.location());
     assert_eq!(platform.count("person").await, 1);
     let provided = platform.egress.0.lock().unwrap();
     let exchange = &provided.exchanges[0];
@@ -179,6 +177,5 @@ async fn a_key_rotated_in_is_found_by_asking_again_for_its_kid_in_postgres() {
     let new = Key::new("2027-01-key");
     platform.egress.0.lock().unwrap().rotated = vec![new.public.clone()];
     let answer = returned(&platform, |claims| new.sign(&claims)).await;
-    assert_eq!(answer.location(), format!("/console/{}/", platform.project));
-    assert!(session_cookie(&answer).is_some());
+    assert!(answer.back("code").is_some(), "{}", answer.location());
 }

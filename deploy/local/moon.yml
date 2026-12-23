@@ -7,12 +7,12 @@ project:
   description: 'The governed chain on this machine, in Docker, isolated per worktree.'
 
 tasks:
-  # Builds console and the notes web app's pages, then builds and starts the platform, which serves
-  # console, with the notes API, Dex, the test issuer and the test model provider, and prints how to
-  # sign in; the notes web app starts once `run.sh app-secret` gave it its secret.
+  # Builds and starts the platform, which serves no page, with the notes API, Dex, the test issuer
+  # and the test model provider, and prints how to sign in; with the `app` profile, once
+  # `run.sh app-secret` gave the notes web app its project and secret, it builds the app's pages and
+  # the SDK the app runs with, and starts the app too.
   up:
     command: 'sh run.sh up'
-    deps: ['repo:console-build', 'repo:notes-web-build']
     options:
       cache: false
       runInCI: false
@@ -42,6 +42,5 @@ tasks:
       - 'run.sh'
       - 'run.test.sh'
       - 'compose.yaml'
-      - 'console.yaml'
       - '/compose.yaml'
       - '/services/conductor/tests/e2e/compose.yaml'

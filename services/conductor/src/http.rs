@@ -1,7 +1,7 @@
 //! What every HTTP adapter of conductor shares: the error answers, the bearer credential, the
-//! request of a run's call, the limit on the size of any request body it reads, what every
-//! request of `console` that changes something must be: from the platform's own origin, with a
-//! JSON body, and the governance API's cross-origin answers.
+//! request of a run's call, the limit on the size of any request body it reads, the JSON body
+//! every governance request that changes something carries, and the governance API's cross-origin
+//! answers.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -39,7 +39,7 @@ pub struct PlatformError {
     pub reason: Option<String>,
 }
 
-/// A refusal's case, named beside its words where `console` draws the cases of one status apart.
+/// A refusal's case, named beside its words where a client draws the cases of one status apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     /// A project lists the app at its issuer already.
@@ -64,7 +64,7 @@ fn reasons() -> Object {
         .schema_type(Type::String)
         .enum_values(Some(Reason::ALL.map(Reason::as_str)))
         .description(Some(
-            "The refusal's case, where the console draws the cases of one status apart; most \
+            "The refusal's case, where a client draws the cases of one status apart; most \
              refusals name none.",
         ))
         .build()
@@ -227,23 +227,6 @@ pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find_map(|(key, value)| (key == name).then_some(value))
 }
 
-/// That a request of `console` which changes something comes from `origin`, the platform's own,
-/// so no other site makes a browser send it, and carries JSON, which no plain form can send.
-///
-/// # Errors
-///
-/// 403 when its `Origin` is missing or another, 415 when its body is not JSON.
-pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
-    let sent = headers.get(ORIGIN).and_then(|value| value.to_str().ok());
-    if sent != Some(origin) {
-        return Err(platform_error(
-            StatusCode::FORBIDDEN,
-            "the request does not come from the platform's own console",
-        ));
-    }
-    json_typed(headers)
-}
-
 /// That a request's body is JSON, which no plain form can send.
 ///
 /// # Errors
@@ -343,8 +326,6 @@ mod tests {
 
     use super::*;
 
-    const ORIGIN_SENT: &str = "https://xor.acme.example";
-
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for (name, value) in pairs {
@@ -363,27 +344,22 @@ mod tests {
     }
 
     #[test]
-    fn a_console_request_comes_from_the_platforms_origin_with_json() {
+    fn a_changing_request_carries_json_which_no_plain_form_sends() {
         let json = ("content-type", "application/json; charset=utf-8");
-        assert!(from_console(&headers(&[("origin", ORIGIN_SENT), json]), ORIGIN_SENT).is_ok());
-        for refused in [
-            headers(&[json]),
-            headers(&[("origin", "https://evil.example"), json]),
-            headers(&[("origin", "null"), json]),
-            headers(&[("origin", "https://xor.acme.example:443"), json]),
-        ] {
-            let status = from_console(&refused, ORIGIN_SENT).unwrap_err().status();
-            assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
-        }
+        assert!(json_typed(&headers(&[json])).is_ok());
+        assert!(json_typed(&headers(&[("content-type", "Application/JSON")])).is_ok());
         for media in [
             "text/plain",
             "application/x-www-form-urlencoded",
             "multipart/form-data",
         ] {
-            let sent = headers(&[("origin", ORIGIN_SENT), ("content-type", media)]);
-            let status = from_console(&sent, ORIGIN_SENT).unwrap_err().status();
+            let status = json_typed(&headers(&[("content-type", media)]))
+                .unwrap_err()
+                .status();
             assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{media}");
         }
+        let status = json_typed(&HeaderMap::new()).unwrap_err().status();
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 }
 

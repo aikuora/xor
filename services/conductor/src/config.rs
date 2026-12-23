@@ -13,8 +13,7 @@ use crate::callers::Callers;
 use crate::events::Retention;
 use crate::governance::ApprovalLifetime;
 use crate::identity::{
-    Address, Console, EngineKey, Governing, Lifetime, Signing, TokenKeys, TokenLifetime,
-    read_clients,
+    Address, EngineKey, Governing, Signing, TokenKeys, TokenLifetime, read_clients,
 };
 use crate::record::ModelCallTime;
 use crate::tenancy::{Issuers, Provider};
@@ -30,8 +29,6 @@ const EGRESS_KEY_FILE: &str = "XOR_CONDUCTOR_EGRESS_KEY_FILE";
 const SANDBOX_KEY_FILE: &str = "XOR_CONDUCTOR_SANDBOX_KEY_FILE";
 const RECORD_KEY_FILE: &str = "XOR_CONDUCTOR_RECORD_KEY_FILE";
 const PUBLIC_URL: &str = "XOR_CONDUCTOR_PUBLIC_URL";
-const SESSION_LIFETIME: &str = "XOR_CONDUCTOR_SESSION_LIFETIME";
-const CONSOLE_DIR: &str = "XOR_CONDUCTOR_CONSOLE_DIR";
 const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
 const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
@@ -46,7 +43,6 @@ const CA_FILE: &str = "XOR_CONDUCTOR_CA_FILE";
 /// What the platform's address must be: a browser keeps `__Host-` cookies, which are `Secure`, only
 /// from https or from this machine.
 const PUBLIC: &str = "the platform's https origin, or an http one on localhost, without a path";
-const LIFETIME: &str = "a duration such as 90s, 30m or 12h, positive and at most 12h";
 const TOKEN: &str = "a duration such as 90s, 15m or 1h, positive and at most 1h";
 const APPROVAL: &str = "a duration such as 15m or 24h, positive and at most 168h";
 const RETENTION: &str = "a duration such as 30d or 36h, at least 1d";
@@ -76,10 +72,8 @@ pub struct ServeConfig {
     pub egress_url: String,
     /// The key of conductor's pair with `egress`, which conductor sends it, read from its file.
     pub outbound_key: String,
-    /// Where `console` is served, and how long its sessions last.
-    pub console: Console,
-    /// The folder of `console`'s built files; none is served without it.
-    pub console_dir: Option<PathBuf>,
+    /// The platform's address as a browser and a governance client reach it.
+    pub address: Address,
     /// The issuers a project may trust when it is made.
     pub issuers: Issuers,
     /// The team issuer and the engine's client id there, none on an engine run alone.
@@ -124,8 +118,7 @@ impl fmt::Debug for ServeConfig {
             .field("internal_address", &self.internal_address)
             .field("vault_url", &self.vault_url)
             .field("egress_url", &self.egress_url)
-            .field("console", &self.console)
-            .field("console_dir", &self.console_dir)
+            .field("address", &self.address)
             .field("issuers", &self.issuers)
             .field("team", &self.team)
             .field("model_calls", &self.model_calls)
@@ -147,7 +140,7 @@ impl ServeConfig {
         let ((vault_url, vault_key), (egress_url, outbound_key)) = units(settings)?;
         let (signing, requests) = signing_keys(settings)?;
         let (tls, callers) = internal(settings)?;
-        let (console, governing) = governors(settings)?;
+        let (address, governing) = governors(settings)?;
         let (approvals, retention) = waits(settings)?;
         let (issuers, team, engine) = trust::trusted(settings)?;
         Ok(Self {
@@ -158,8 +151,7 @@ impl ServeConfig {
             vault_key,
             egress_url,
             outbound_key,
-            console,
-            console_dir: settings.optional(CONSOLE_DIR).map(PathBuf::from),
+            address,
             issuers,
             team,
             engine,
@@ -269,24 +261,6 @@ fn public_url(
     }
 }
 
-/// Where `console` is served, and how long its sessions last.
-fn console(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Console, SettingError> {
-    Ok(Console {
-        address: public_url(settings)?,
-        lifetime: lifetime(settings)?,
-    })
-}
-
-/// How long a console session lasts: a number of seconds, minutes or hours, 12 hours when unset.
-fn lifetime(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<Lifetime, SettingError> {
-    match settings.seconds(SESSION_LIFETIME, LIFETIME)? {
-        None => Ok(Lifetime::default()),
-        Some(seconds) => Lifetime::new(seconds).ok_or_else(|| invalid(SESSION_LIFETIME, LIFETIME)),
-    }
-}
-
 /// How long `egress` reads a model's answer, 600 seconds when unset.
 fn model_calls(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
@@ -313,11 +287,11 @@ fn signing(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Signi
     Ok(Signing { keys, lifetime })
 }
 
-/// How a project admin governs: in console, and through the governance clients.
+/// Where a project admin's governance clients reach the platform, and which clients they are.
 fn governors(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<(Console, Governing), SettingError> {
-    Ok((console(settings)?, governing(settings)?))
+) -> Result<(Address, Governing), SettingError> {
+    Ok((public_url(settings)?, governing(settings)?))
 }
 
 /// The governance clients the installer lists, none when unset, and how long each governance token
@@ -466,9 +440,7 @@ mod tests {
         assert_eq!(config.internal_address.port(), 8081);
         assert_eq!(config.vault_key, "conductor-key");
         assert!(!format!("{config:?}").contains("conductor-key"));
-        assert_eq!(config.console.address.origin(), "https://xor.acme.example");
-        assert_eq!(config.console.lifetime.seconds(), 43_200);
-        assert_eq!(config.console_dir, None);
+        assert_eq!(config.address.origin(), "https://xor.acme.example");
         assert_eq!(config.issuers, Issuers::Https);
         assert_eq!(config.egress_url, "https://egress:8080");
         assert!(config.tls.internal.certificate.ends_with("conductor.pem"));
@@ -733,7 +705,7 @@ mod tests {
             ("http://127.0.0.1:41234", "http://127.0.0.1:41234"),
         ] {
             let config = ServeConfig::read(&complete(&[(PUBLIC_URL, url)])).unwrap();
-            assert_eq!(config.console.address.origin(), origin, "{url}");
+            assert_eq!(config.address.origin(), origin, "{url}");
         }
         for url in [
             "http://xor.acme.example",
@@ -753,31 +725,6 @@ mod tests {
     }
 
     #[test]
-    fn a_session_lasts_a_positive_duration_of_at_most_twelve_hours() {
-        for (text, seconds) in [("90s", 90), ("30m", 1800), ("12h", 43_200), ("", 43_200)] {
-            let config = ServeConfig::read(&complete(&[(SESSION_LIFETIME, text)])).unwrap();
-            assert_eq!(config.console.lifetime.seconds(), seconds, "{text:?}");
-        }
-        for text in [
-            "0s",
-            "13h",
-            "43201s",
-            "12",
-            "h",
-            "1.5h",
-            "-1m",
-            "1d",
-            "99999999999h",
-        ] {
-            assert_eq!(
-                ServeConfig::read(&complete(&[(SESSION_LIFETIME, text)])).unwrap_err(),
-                invalid(SESSION_LIFETIME, LIFETIME),
-                "{text:?}"
-            );
-        }
-    }
-
-    #[test]
     fn local_issuers_are_allowed_only_when_set_to_true() {
         let local = ServeConfig::read(&complete(&[(trust::LOCAL_ISSUERS, "true")])).unwrap();
         assert_eq!(local.issuers, Issuers::Local);
@@ -789,8 +736,6 @@ mod tests {
                 "{text}"
             );
         }
-        let folder = ServeConfig::read(&complete(&[(CONSOLE_DIR, "/srv/console")])).unwrap();
-        assert_eq!(folder.console_dir, Some(PathBuf::from("/srv/console")));
     }
 
     #[test]

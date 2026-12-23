@@ -14,19 +14,19 @@ use crate::identity::tests::governed::{ADMIN, CONNECTORS, MODEL_PROVIDERS, REVOC
 use crate::identity::tests::vault::{key_id, sealed};
 use crate::identity::tests::{Answer, Platformed, platformed};
 
-/// Asks to enter `connector`'s credential as `session` and signs in again for it: the act.
-async fn entering(platform: &Platformed, session: &str, connector: &str) -> Value {
+/// Asks to enter `connector`'s credential as `token` and signs in again for it: the act.
+async fn entering(platform: &Platformed, token: &str, connector: &str) -> Value {
     let body = json!({"kind": "enter_credential", "connector": connector});
-    let asked = platform.ask(session, &body).await;
+    let asked = platform.ask(token, &body).await;
     assert_eq!(asked.status, 201);
     platform.reauthenticate(&asked, ADMIN).await;
     asked.json()
 }
 
 /// Performs the act `act` with `payload`.
-async fn entered(platform: &Platformed, session: &str, act: &Value, payload: &Value) -> Answer {
+async fn entered(platform: &Platformed, token: &str, act: &Value, payload: &Value) -> Answer {
     platform
-        .perform(session, act["id"].as_str().unwrap(), payload)
+        .perform(token, act["id"].as_str().unwrap(), payload)
         .await
 }
 
@@ -64,22 +64,20 @@ async fn stored_anywhere(platform: &Platformed, text: &str) -> bool {
 
 #[tokio::test]
 async fn a_credential_entered_never_appears_in_clear_in_any_answer_or_table_in_postgres() {
-    let (platform, session) = models::declared().await;
-    let act = entering(&platform, &session, "notes").await;
+    let (platform, token) = models::declared().await;
+    let act = entering(&platform, &token, "notes").await;
     let payload = json!({"sealed": own(&act)});
-    let answer = entered(&platform, &session, &act, &payload).await;
+    let answer = entered(&platform, &token, &act, &payload).await;
     assert_eq!(answer.status, 200);
-    let model_key = platform
-        .enter_model(&session, "anthropic", "anthropic")
-        .await;
+    let model_key = platform.enter_model(&token, "anthropic", "anthropic").await;
     assert_eq!(model_key.status, 200);
     let sealed = &payload["sealed"];
     let connectors = platform
-        .read(&session, CONNECTORS, &[&platform.project])
+        .read(&token, CONNECTORS, &[&platform.project])
         .await;
     assert_eq!(connectors.json()["connectors"][0]["state"], "live");
     let providers = platform
-        .read(&session, MODEL_PROVIDERS, &[&platform.project])
+        .read(&token, MODEL_PROVIDERS, &[&platform.project])
         .await;
     assert_eq!(providers.json()["model_providers"][0]["key"], "entered");
     for secret in [&sealed["ciphertext"], &sealed["enc"]] {
@@ -97,12 +95,12 @@ async fn a_credential_entered_never_appears_in_clear_in_any_answer_or_table_in_p
 #[tokio::test]
 async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queued_runs_fail_in_postgres()
  {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     // Each made before the next, as `sandbox` takes the oldest queued run first.
     let running = platform.running_run().await;
     let (waiting, _) = platform.waiting_run().await;
     let queued = platform.queued_run().await;
-    let revoked = platform.revoke_credential(&session, "notes").await;
+    let revoked = platform.revoke_credential(&token, "notes").await;
     assert_eq!(revoked.status, 200);
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
     for run in [&queued, &waiting] {
@@ -126,7 +124,7 @@ async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queue
             .holds(&platform.project, "connector", "notes")
     );
     let connectors = platform
-        .read(&session, CONNECTORS, &[&platform.project])
+        .read(&token, CONNECTORS, &[&platform.project])
         .await;
     assert_eq!(connectors.json()["connectors"][0]["state"], "revoked");
     let accepted = platform.tool_call("add_note").await;
@@ -137,16 +135,16 @@ async fn after_a_credential_is_revoked_no_call_is_recorded_and_waiting_and_queue
     assert_eq!(platform.record(&run).await.status, 409);
     assert_eq!(platform.entries("external_call").await.len(), 0);
     assert_eq!(
-        platform.revoke_credential(&session, "notes").await.status,
+        platform.revoke_credential(&token, "notes").await.status,
         404
     );
 }
 
 #[tokio::test]
 async fn a_revocations_delete_never_deletes_a_credential_entered_meanwhile_in_postgres() {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     platform.vault.answer_delete(Some(500));
-    let revoked = platform.revoke_credential(&session, "notes").await;
+    let revoked = platform.revoke_credential(&token, "notes").await;
     let revocation = revoked.json()["revocation_id"].as_str().unwrap().to_owned();
     platform.vault.answer_delete(None);
     // The next entry's credential is kept in vault, and vault's answer waits, so it is not
@@ -154,11 +152,11 @@ async fn a_revocations_delete_never_deletes_a_credential_entered_meanwhile_in_po
     platform.vault.hold_store_answers();
     let read = AtomicBool::new(false);
     let stored = || platform.vault.store_waits();
-    let entering = platform.enter(&session, "notes");
+    let entering = platform.enter(&token, "notes");
     let reading = async {
         until(stored).await;
         let values = [platform.project.as_str(), revocation.as_str()];
-        let answer = platform.read(&session, REVOCATION, &values).await;
+        let answer = platform.read(&token, REVOCATION, &values).await;
         read.store(true, Ordering::SeqCst);
         answer
     };
@@ -176,7 +174,7 @@ async fn a_revocations_delete_never_deletes_a_credential_entered_meanwhile_in_po
             .holds(&platform.project, "connector", "notes")
     );
     let connectors = platform
-        .read(&session, CONNECTORS, &[&platform.project])
+        .read(&token, CONNECTORS, &[&platform.project])
         .await;
     assert_eq!(connectors.json()["connectors"][0]["state"], "live");
 }
@@ -184,16 +182,13 @@ async fn a_revocations_delete_never_deletes_a_credential_entered_meanwhile_in_po
 #[tokio::test]
 async fn a_credential_entered_with_a_spent_ticket_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let first = entering(&platform, &session, "notes").await;
+    let token = platform.admin(ADMIN).await;
+    let first = entering(&platform, &token, "notes").await;
     let spent = json!({"sealed": own(&first)});
+    assert_eq!(entered(&platform, &token, &first, &spent).await.status, 200);
+    let second = entering(&platform, &token, "notes").await;
     assert_eq!(
-        entered(&platform, &session, &first, &spent).await.status,
-        200
-    );
-    let second = entering(&platform, &session, "notes").await;
-    assert_eq!(
-        entered(&platform, &session, &second, &spent).await.status,
+        entered(&platform, &token, &second, &spent).await.status,
         409
     );
     // Even named by the act it was issued for, a ticket `vault` already spent is refused.
@@ -201,7 +196,7 @@ async fn a_credential_entered_with_a_spent_ticket_is_refused_in_postgres() {
     platform.vault.0.lock().unwrap().spent.insert(ticket);
     let own_ticket = json!({"sealed": own(&second)});
     assert_eq!(
-        entered(&platform, &session, &second, &own_ticket)
+        entered(&platform, &token, &second, &own_ticket)
             .await
             .status,
         409
@@ -213,17 +208,17 @@ async fn a_credential_entered_with_a_spent_ticket_is_refused_in_postgres() {
 #[tokio::test]
 async fn a_credential_sealed_for_another_projects_key_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let act = entering(&platform, &session, "notes").await;
+    let token = platform.admin(ADMIN).await;
+    let act = entering(&platform, &token, "notes").await;
     let other = key_id("7a1c3e5f-0000-4000-8000-000000000002");
     let elsewhere = json!({"sealed": sealed(&other, act["ticket"].as_str().unwrap())});
     assert_eq!(
-        entered(&platform, &session, &act, &elsewhere).await.status,
+        entered(&platform, &token, &act, &elsewhere).await.status,
         422
     );
     assert_eq!(platform.rows("connector_credential").await, 0);
     assert_eq!(
-        entered(&platform, &session, &act, &json!({"sealed": own(&act)}))
+        entered(&platform, &token, &act, &json!({"sealed": own(&act)}))
             .await
             .status,
         200
@@ -233,15 +228,15 @@ async fn a_credential_sealed_for_another_projects_key_is_refused_in_postgres() {
 #[tokio::test]
 async fn several_credentials_entered_at_once_are_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let act = entering(&platform, &session, "notes").await;
+    let token = platform.admin(ADMIN).await;
+    let act = entering(&platform, &token, "notes").await;
     for payload in [
         json!({"sealed": [own(&act), own(&act)]}),
         json!({"sealed": own(&act), "also": own(&act)}),
         json!([{"sealed": own(&act)}, {"sealed": own(&act)}]),
     ] {
         assert_eq!(
-            entered(&platform, &session, &act, &payload).await.status,
+            entered(&platform, &token, &act, &payload).await.status,
             400,
             "{payload}"
         );
@@ -253,8 +248,8 @@ async fn several_credentials_entered_at_once_are_refused_in_postgres() {
 #[tokio::test]
 async fn a_malformed_credential_entered_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let act = entering(&platform, &session, "notes").await;
+    let token = platform.admin(ADMIN).await;
+    let act = entering(&platform, &token, "notes").await;
     let mut format = own(&act);
     format["format"] = json!(2);
     let mut enc = own(&act);
@@ -264,40 +259,34 @@ async fn a_malformed_credential_entered_is_refused_in_postgres() {
     for sealed in [format, enc] {
         let payload = json!({"sealed": sealed});
         assert_eq!(
-            entered(&platform, &session, &act, &payload).await.status,
+            entered(&platform, &token, &act, &payload).await.status,
             400,
             "{payload}"
         );
     }
     let payload = json!({"sealed": missing});
-    assert_eq!(
-        entered(&platform, &session, &act, &payload).await.status,
-        400
-    );
+    assert_eq!(entered(&platform, &token, &act, &payload).await.status, 400);
     assert_eq!(platform.rows("connector_credential").await, 0);
 }
 
 #[tokio::test]
 async fn an_oversized_credential_entered_is_refused_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let act = entering(&platform, &session, "notes").await;
+    let token = platform.admin(ADMIN).await;
+    let act = entering(&platform, &token, "notes").await;
     let mut large = own(&act);
     large["ciphertext"] = json!("A".repeat(protocol::SEALED_MAX_BYTES + 1));
     let payload = json!({"sealed": large});
-    assert_eq!(
-        entered(&platform, &session, &act, &payload).await.status,
-        413
-    );
+    assert_eq!(entered(&platform, &token, &act, &payload).await.status, 413);
     assert_eq!(platform.rows("connector_credential").await, 0);
 }
 
 #[tokio::test]
 async fn conductor_never_asks_vault_for_a_credential_in_postgres() {
-    let (platform, session) = governed().await;
+    let (platform, token) = governed().await;
     let running = platform.running_run().await;
     assert_eq!(platform.record(&running).await.status, 201);
-    platform.revoke_credential(&session, "notes").await;
+    platform.revoke_credential(&token, "notes").await;
     let project = &platform.project;
     let entry = format!("/v1/projects/{project}/credentials/connector/notes");
     assert_eq!(
@@ -322,9 +311,9 @@ async fn an_entry_asked_while_vault_cannot_be_reached_keeps_no_act_in_postgres()
         platform
     })
     .await;
-    let session = platform.admin(ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     let body = json!({"kind": "enter_credential", "connector": "notes"});
-    assert_eq!(platform.ask(&session, &body).await.status, 502);
+    assert_eq!(platform.ask(&token, &body).await.status, 502);
     let acts: i64 = sqlx::query_scalar("SELECT count(*) FROM act")
         .fetch_one(&platform.database.admin)
         .await

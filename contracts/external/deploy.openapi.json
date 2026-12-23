@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
     "/v1/projects/{project}/versions": {
@@ -282,7 +282,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "description": "The refusal's case, where a client draws the cases of one status apart; most refusals name none.",
             "enum": [
               "app_listed",
               "platform_client"
@@ -297,7 +297,7 @@
       },
       "ModelProvider": {
         "type": "object",
-        "description": "A model provider the version declares. It waits for no approval; a project admin enters its\nkey in console, and a key entered under its name for another kind counts as `needed`.",
+        "description": "A model provider the version declares. It waits for no approval; a project admin enters its\nkey as an act, and a key entered under its name for another kind counts as `needed`.",
         "required": [
           "name",
           "kind",

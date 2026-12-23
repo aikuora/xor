@@ -13,19 +13,17 @@ use super::governed::{ACTS, PERFORM, REVOKE_GRANT};
 use super::team::{MEMBER, teamed};
 use super::tokens::{badly_signed, signed_with_public_key, unsigned};
 use super::vault::{key_id, sealed};
-use super::{Answer, Call, Key, Platformed, query_value, session_cookie};
+use super::{Answer, Call, Key, Platformed, query_value};
 
 impl Platformed {
     /// That `answer` refused the team sign-in for its token, and nothing came of it.
     async fn refused_for_its_token(&self, answer: &Answer) {
-        assert_eq!(
-            answer.location(),
-            format!("/console/{}/?refused=provider", self.project)
-        );
-        assert_eq!(session_cookie(answer), None);
+        assert!(answer.location().starts_with(CLI.redirect));
+        assert_eq!(answer.back("reason").as_deref(), Some("provider"));
+        assert_eq!(answer.back("code"), None);
         assert_eq!(self.count("person").await, 0);
         assert_eq!(self.count("claimed_admin").await, 0);
-        assert_eq!(self.count("console_session").await, 0);
+        assert_eq!(self.count("code").await, 0);
     }
 
     /// The status of performing, with `token`, an act that waits for a sign-in the team issuer

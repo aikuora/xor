@@ -1,50 +1,50 @@
-//! What a callback learns of the person before it acts for its purpose: the provider's tokens for
+//! What a callback learns of the person before it acts for its purpose: the provider's ID token for
 //! the code, exchanged through `egress` with the project's client secret or, at the team issuer,
 //! with a client assertion; what the ID token vouches for; whether they are a project admin; and,
 //! in a team project, what the team issuer's role claim says of them.
 
 use crate::ids::ProjectId;
 
-use super::super::domain::{REFUSAL_PERIOD_SECONDS, claims_project, refusal_recorded};
+use super::super::domain::{Address, REFUSAL_PERIOD_SECONDS, claims_project, refusal_recorded};
 use super::super::ports::{
-    Exchange, Expected, IdentityStore, Providers, Refusals, RelyingParty, SignIn, Tenants, Tokens,
+    Exchange, Expected, IdentityStore, Providers, Refusals, RelyingParty, SignIn, Tenants,
     Unverified, Verified,
 };
-use super::{CallbackRefusal, Console, Ports};
+use super::{CallbackRefusal, Ports};
 
 /// A failure of the provider, or of the way to it, whatever it was.
 fn provider<E>(_: E) -> CallbackRefusal {
     CallbackRefusal::Provider
 }
 
-/// The provider's tokens for `code` and what its ID token vouches for, and whether the project is a
-/// team project; in one, the person is kept a project admin or no longer one by what its role claim
+/// What the provider's ID token for `code` vouches for, and whether the project is a team project;
+/// in one, the person is kept a project admin or no longer one by what its role claim
 /// says, and refused when it does not name the project.
 pub async fn vouched<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
+    address: &Address,
     (project, sign_in): (&ProjectId, &SignIn),
     code: &str,
-) -> Result<(Tokens, Verified, bool), CallbackRefusal> {
+) -> Result<(Verified, bool), CallbackRefusal> {
     let team = ports.tenants.team(project).await?;
-    let (tokens, verified) = exchanged(ports, console, (project, sign_in, team), code).await?;
+    let verified = exchanged(ports, address, (project, sign_in, team), code).await?;
     if team {
         let person = (sign_in.issuer.as_str(), verified.subject.as_str());
         let names = claims_project(verified.project_admin.as_ref(), project);
         claimed(ports, (project, person), names).await?;
     }
-    Ok((tokens, verified, team))
+    Ok((verified, team))
 }
 
-/// The provider's tokens for `code`, which `egress` exchanges with the sign-in's verifier, and
-/// what its ID token vouches for. At the team issuer of a `team` project, the exchange carries a
+/// What the provider's ID token for `code`, which `egress` exchanges with the sign-in's verifier,
+/// vouches for. At the team issuer of a `team` project, the exchange carries a
 /// client assertion for the token endpoint the issuer's discovery document names.
 async fn exchanged<S, P: Providers, R: RelyingParty, T: Tenants, F>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
+    address: &Address,
     (project, sign_in, team): (&ProjectId, &SignIn, bool),
     code: &str,
-) -> Result<(Tokens, Verified), CallbackRefusal> {
+) -> Result<Verified, CallbackRefusal> {
     let issuer = &sign_in.issuer;
     let client_id = ports
         .tenants
@@ -66,7 +66,7 @@ async fn exchanged<S, P: Providers, R: RelyingParty, T: Tenants, F>(
     } else {
         None
     };
-    let redirect_uri = console.address.callback();
+    let redirect_uri = address.callback();
     let exchange = Exchange {
         project,
         issuer,
@@ -87,8 +87,7 @@ async fn exchanged<S, P: Providers, R: RelyingParty, T: Tenants, F>(
         nonce: &sign_in.nonce,
         key_set: &known.key_set,
     };
-    let verified = verify(ports, &expected, &tokens.id_token).await?;
-    Ok((tokens, verified))
+    verify(ports, &expected, &tokens.id_token).await
 }
 
 /// The ID token, verified as `expected` says against the issuer's key set; a key id the set lacks

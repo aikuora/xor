@@ -254,7 +254,7 @@ pub fn router() -> OpenApiRouter<Platform> {
     responses(
         (status = 200, description = "The stream, until the client goes away or the token no longer counts.", content_type = "text/event-stream", body = String),
         (status = 400, description = "`Last-Event-ID` is not a sequence.", body = PlatformError),
-        (status = 401, description = "No platform token of the project that counts, or console's cookie in its place.", body = PlatformError),
+        (status = 401, description = "No platform token of the project that counts.", body = PlatformError),
         (status = 404, description = "No such session of the token's person.", body = PlatformError),
         (status = 429, description = "The session has 8 streams open on this replica.", body = PlatformError),
     ),

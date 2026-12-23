@@ -1,6 +1,6 @@
-//! The platform API's route for `console` about the apps a project trusts: each trusted issuer
-//! with its apps' client ids, who added each and when. Adding and removing an app are admin acts,
-//! asked for and performed through identity's routes. The route checks the session and the
+//! The governance API's route about the apps a project trusts: each trusted issuer with its apps'
+//! client ids, who added each and when. Adding and removing an app are admin acts, asked for and
+//! performed through identity's routes. The route checks the governance token and the
 //! project-admin role again.
 
 use axum::Json;
@@ -77,12 +77,12 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/apps",
     operation_id = "listApps",
-    security(("governance" = []), ("session" = [])),
+    security(("governance" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The trusted issuers and their apps.", body = AppsBody),
-        (status = 401, description = "No governance token or session of this project, or both.", body = PlatformError),
-        (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
+        (status = 401, description = "No governance token of this project that counts, or a cookie beside it.", body = PlatformError),
+        (status = 403, description = "The token's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn apps_handler(

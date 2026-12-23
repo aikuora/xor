@@ -2,8 +2,8 @@
 //! gets a one-time code back at its own redirect address with its `state`, and trades it once,
 //! within 60 seconds and with its PKCE verifier, for a governance token of 15 minutes. Every
 //! governance route takes that token, checked again on each request against its row by the
-//! database's clock, or a session cookie, never both; no other kind of token passes for one, and
-//! a governance token passes for no other.
+//! database's clock, and no cookie beside it; no other kind of token passes for one, and a
+//! governance token passes for no other.
 
 use serde_json::{Value, json};
 
@@ -16,7 +16,9 @@ use crate::platform_api;
 use super::end_users::{altered, forged};
 use super::exchange::{form, part};
 use super::governed::{ACTS, ADMIN, CHANGES};
-use super::{Answer, Call, GOVERNANCE, ISSUER, Platformed, Started, platformed, query_value};
+use super::{
+    Answer, Call, GOVERNANCE, ISSUER, Platformed, Started, platformed, query_value, started,
+};
 
 pub const AUTHORIZE: &str = "/v1/projects/{project_id}/authorize";
 pub const TOKEN: &str = "/v1/projects/{project_id}/governance/token";
@@ -67,10 +69,15 @@ pub fn asking(client: Client, extra: &[(&str, &str)]) -> String {
 impl Platformed {
     /// The answer of `authorize` for the query `query`.
     pub async fn authorize(&self, query: &str) -> Answer {
+        self.authorize_at(&self.project, query).await
+    }
+
+    /// The answer of `project`'s `authorize` for the query `query`.
+    pub async fn authorize_at(&self, project: &str, query: &str) -> Answer {
         let query = format!("?{query}");
         let call = Call {
             query: &query,
-            ..Call::new("GET", AUTHORIZE, &[&self.project])
+            ..Call::new("GET", AUTHORIZE, &[project])
         };
         self.send(call).await
     }
@@ -84,16 +91,7 @@ impl Platformed {
             "{}",
             String::from_utf8_lossy(&answer.body)
         );
-        let url = answer.location().to_owned();
-        Started {
-            cookie: format!(
-                "__Host-xor_sign_in={}",
-                answer.cookie("__Host-xor_sign_in").unwrap()
-            ),
-            state: query_value(&url, "state").unwrap(),
-            nonce: query_value(&url, "nonce").unwrap(),
-            url,
-        }
+        started(&answer)
     }
 
     /// The callback's answer once `subject` signed in at `ISSUER` for `started`, the ID token's
@@ -405,27 +403,19 @@ async fn a_clients_sign_in_returns_its_state_once_and_no_other_site_gets_its_cod
         query_value(back.location(), "state").as_deref(),
         Some(STATE)
     );
-    assert!(
-        back.cookies()
-            .iter()
-            .any(|set| set.starts_with("__Host-xor_sign_in=;"))
-    );
-    assert_eq!(
-        back.cookie("__Host-xor_session"),
-        None,
-        "a client's sign-in opens no session"
-    );
+    // The only cookie it sets is the removal of its own sign-in's: it opens no session.
+    let set = back.cookies();
+    assert_eq!(set.len(), 1, "{set:?}");
+    assert!(set[0].starts_with("__Host-xor_sign_in=;"), "{set:?}");
+    // A state used or not its own sends the browser nowhere, since no client is known to send it to.
     let replayed = platform.callback(Some(cookie), &state).await;
-    assert!(
-        replayed.location().ends_with("?refused=sign-in"),
-        "{}",
-        replayed.location()
-    );
+    assert_eq!(replayed.status, 400);
+    assert!(!replayed.headers.contains_key("location"));
     let fresh = platform.client_start(CLI, &[("issuer", ISSUER)]).await;
     let mismatched = platform
         .callback(Some(fresh.cookie.clone()), "another-state")
         .await;
-    assert!(mismatched.location().ends_with("?refused=sign-in"));
+    assert_eq!(mismatched.status, 400);
     assert_eq!(platform.callback(None, &fresh.state).await.status, 400);
     // A site that sends the browser to sign in for itself names an address no client registered.
     let theirs = Client {
@@ -452,7 +442,7 @@ async fn a_clients_sign_in_returns_its_state_once_and_no_other_site_gets_its_cod
 #[tokio::test]
 async fn a_governance_token_stops_at_its_sign_out_and_every_one_at_signing_out_all_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
+    let admitted = platform.admin(ADMIN).await;
     let first = platform.governance_token(CLI, ADMIN).await;
     let second = platform.governance_token(CLI, ADMIN).await;
     let browser = platform.governance_token(WEB, ADMIN).await;
@@ -467,12 +457,10 @@ async fn a_governance_token_stops_at_its_sign_out_and_every_one_at_signing_out_a
             .await,
         204
     );
-    for token in [&second, &browser] {
+    for token in [&second, &browser, &admitted] {
         assert_eq!(platform.governs(token).await, 401);
     }
-    // The console session and the person's platform tokens are not governance tokens.
-    let read = platform.session(&platform.project, Some(session)).await;
-    assert_eq!(read.status, 200);
+    // The person's platform tokens are not governance tokens.
     assert!(platform.counts(&platform_token).await);
     let unknown = Call::new("POST", SIGN_OUT, &[&platform.project]).json(&json!({"every": true}));
     assert_eq!(
@@ -575,36 +563,43 @@ async fn someone_who_is_not_a_project_admin_gets_no_governance_token_and_is_reco
 }
 
 #[tokio::test]
-async fn every_governance_route_takes_a_governance_token_or_a_session_never_both_in_postgres() {
+async fn every_governance_route_takes_a_governance_token_and_no_cookie_beside_it_in_postgres() {
     let platform = platformed().await;
-    let session = platform.admin(ADMIN).await;
-    let token = platform.governance_token(CLI, ADMIN).await;
+    let token = platform.admin(ADMIN).await;
     assert_eq!(platform.governing_with(&token, None).await, (200, 201));
-    assert_eq!(
-        platform.governing_with(&token, Some(session.clone())).await,
-        (401, 401)
+    // Whatever cookie a browser sends beside it, the request is refused as one without a token:
+    // the session cookie no route sets any more, a sign-in's own, or any other.
+    let started = platform.client_start(CLI, &[("issuer", ISSUER)]).await;
+    let session = format!(
+        "__Host-xor_session={}.{}",
+        platform.project, platform.invitation
     );
-    let listed = platform.read(&session, APPS, &[&platform.project]).await;
-    assert_eq!(listed.status, 200);
-    // With a token, a body must still be JSON; with a session, it must come from console.
+    for cookie in [session.as_str(), &started.cookie, "theme=dark"] {
+        let sent = Some(cookie.to_owned());
+        assert_eq!(
+            platform.governing_with(&token, sent.clone()).await,
+            (401, 401),
+            "{cookie}"
+        );
+        let read = Call::new("GET", GOVERNOR, &[&platform.project]).with_cookie(sent.clone());
+        assert_eq!(platform.send(read).await.status, 401, "{cookie}");
+        let read = Call::new("GET", APPS, &[&platform.project]).with_cookie(sent.clone());
+        assert_eq!(platform.send(read).await.status, 401, "{cookie}");
+        let out = Call::new("POST", SIGN_OUT, &[&platform.project])
+            .json(&json!({}))
+            .with_token(&token)
+            .with_cookie(sent);
+        assert_eq!(platform.send(out).await.status, 401, "{cookie}");
+    }
+    // With a token, a body must still be JSON.
     let body = json!({"kind": "enter_credential", "connector": "notes"}).to_string();
     let plain = Call {
         content_type: Some("text/plain"),
-        body: Some(body.clone()),
+        body: Some(body),
         ..Call::new("POST", ACTS, &[&platform.project]).with_token(&token)
     };
     assert_eq!(platform.send(plain).await.status, 415);
-    let sessioned = Call {
-        content_type: Some("application/json"),
-        body: Some(body),
-        ..Call::new("POST", ACTS, &[&platform.project]).with_cookie(Some(session.clone()))
-    };
-    assert_eq!(platform.send(sessioned).await.status, 403);
-    // The token's own routes take no session in its place.
-    let read = platform
-        .send(Call::new("GET", GOVERNOR, &[&platform.project]).with_cookie(Some(session)))
-        .await;
-    assert_eq!(read.status, 401);
+    assert_eq!(platform.governs(&token).await, 200);
 }
 
 #[tokio::test]
