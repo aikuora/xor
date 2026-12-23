@@ -54,7 +54,7 @@ impl Modify for ConductorKey {
 #[openapi(
     info(
         title = "Outbound requests",
-        version = "0.5.0",
+        version = "0.5.1",
         description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress. Each code exchange and model call carries the request conductor signed for it, which egress checks before anything else, refusing one whose project, provider, model or issuer differs from the body's."
     ),
     modifiers(&ConductorKey)

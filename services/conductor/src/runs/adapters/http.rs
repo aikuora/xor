@@ -237,8 +237,8 @@ fn tool_call_body(run: &RunId, view: ToolCallView) -> ToolCallBody {
         (status = 200, description = "A run to execute, with its version's component.", body = protocol::Work),
         (status = 204, description = "No run is queued."),
         (status = 404, description = "The project id is not a UUID.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn work_handler(State(platform): State<Platform>, Path(project): Path<String>) -> Response {
@@ -295,8 +295,8 @@ fn work_body(
         (status = 200, description = "Decided: the request to carry to egress, the answer saved for its step, that it waits for its approval, or why it may not leave.", body = protocol::CallDecision),
         (status = 400, description = "The asked call is over its limits, or its body is not its facts: not a JSON object of the fields its endpoint declares, with a key given twice, a number not in its shortest form or an integer beyond 2^53 - 1 in magnitude.", body = protocol::Error),
         (status = 404, description = "The project id or the run id is not a UUID.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn call_handler(
@@ -362,8 +362,8 @@ async fn over_limits(platform: &Platform, ids: (&ProjectId, &RunId)) -> Response
         (status = 204, description = "Stored: the run ended, or, for `waiting`, waits for its call's approval or is queued again once that came."),
         (status = 400, description = "The result is not valid: an unknown outcome, or an output over its limit.", body = protocol::Error),
         (status = 409, description = "The run is not running, or it reports `waiting` with no call that waits for its approval.", body = protocol::Error),
-        (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
-        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key.", body = protocol::Error),
+        (status = 401, description = "No key, or one that is no caller's and not of a project key's form.", body = protocol::Error),
+        (status = 403, description = "Another caller's key: `sandbox`'s, `egress`'s, or another project's own key, which is any key of a project key's form but this project's.", body = protocol::Error),
     ),
 )]
 async fn result_handler(

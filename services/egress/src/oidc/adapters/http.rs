@@ -92,7 +92,6 @@ fn within(text: &str, most: usize) -> bool {
     responses(
         (status = 200, description = "The provider's key set, and its authorization endpoint for a provider a project admin may sign in through; only its key set for a provider configured with its key set at another origin.", body = OidcProvider),
         (status = 400, description = "Not one request of the contract.", body = Error),
-        (status = 403, description = "The request is not one conductor signed for this code exchange, with a key egress knows, within its time, naming its project and issuer; nothing is asked of vault or the provider.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
         (status = 502, description = "The provider could not be reached or answered something else; its discovery document named another issuer, an endpoint at another origin than its issuer, or a key set at another origin than the one configured for it; or nothing usable is kept and it was asked less than a minute ago.", body = Error),
@@ -136,13 +135,13 @@ async fn provider_handler(
     responses(
         (status = 200, description = "The provider's token response.", body = OidcToken),
         (status = 400, description = "Not one request of the contract.", body = Error),
+        (status = 403, description = "The key of another of egress's pairs, never conductor's to egress; or a request that is not one conductor signed for this code exchange, with a key egress knows, within its time, naming its project and issuer. Nothing is asked of vault or the provider.", body = Error),
         (status = 404, description = "The issuer is not a provider egress is configured to reach.", body = Error),
         (status = 409, description = "The project has no client secret for this provider.", body = Error),
         (status = 413, description = "Over 16 KiB.", body = Error),
         (status = 422, description = "The provider refused the code exchange.", body = Error),
         (status = 502, description = "The provider or vault could not be reached or answered something else, or the provider could not be believed, or is believed only for its key set.", body = Error),
         (status = 401, description = "No key, or one that is not conductor's; nothing is read or sent.", body = Error),
-        (status = 403, description = "The key of another of egress's pairs, never conductor's to egress; nothing is read or sent.", body = Error),
     ),
 )]
 async fn token_handler(

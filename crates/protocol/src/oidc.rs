@@ -103,15 +103,6 @@ pub struct OidcTokenRequest {
     pub request: String,
 }
 
-impl OidcTokenRequest {
-    /// Whether `claims` name this exchange: its project and issuer.
-    #[must_use]
-    pub fn is_named_by(&self, claims: &crate::RequestClaims) -> bool {
-        claims.project_id == self.project_id
-            && claims.oidc().is_some_and(|oidc| oidc.issuer == self.issuer)
-    }
-}
-
 /// The provider's token response, as it answered it.
 // It never derives `Debug`, so its tokens cannot be printed.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
