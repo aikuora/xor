@@ -20,7 +20,7 @@ deploy, flow 3, a project admin's sign-in, and what a project admin governs in c
 `conductor migrate` runs the embedded migrations as the role that owns the tables. `conductor
 install`, connected as the application role, makes the operator's credential at first start and
 prints it, the only time it is shown; Compose runs it after the migrations. `conductor serve`
-serves the platform, governance, operation and deploy APIs (`XOR_CONDUCTOR_PLATFORM_ADDRESS`,
+serves the platform, governance, operation, events and deploy APIs (`XOR_CONDUCTOR_PLATFORM_ADDRESS`,
 `0.0.0.0:8080` by default) and
 the internal APIs for the platform's own units (`XOR_CONDUCTOR_INTERNAL_ADDRESS`, `0.0.0.0:8081`),
 the internal listener alone over TLS 1.3 with `link`'s listener, with the certificate and key in
@@ -71,7 +71,8 @@ one on this machine. Anything else refuses to start; unset, no client is registe
 most `1h`, `15m` by default. `XOR_CONDUCTOR_APPROVAL_LIFETIME`
 is how long the approval of a write's step waits for the person who asked, positive and at most
 `168h`, `24h` by default; a sweep every minute, and every read or answer of it, expires it once
-past that. `XOR_CONDUCTOR_MODEL_CALL_TIME`
+past that. `XOR_CONDUCTOR_EVENTS_RETENTION` is how long the event feed keeps an event after it is
+fed, such as `30d` or `36h`, at least `1d`, `30d` by default. `XOR_CONDUCTOR_MODEL_CALL_TIME`
 is how long `egress` reads a model's answer, as
 `egress`'s own `XOR_EGRESS_MODEL_CALL_TIME` sets it, which it must equal: positive and at most
 `600s`, the default; `conductor` takes a model call recorded longer ago than that and three of
@@ -137,6 +138,12 @@ flowchart LR
   governance -- "the person a platform token names" --> identity
   record -- "the turn's model step, the session's person, queue the turn" --> agents
   runs -- "a session step's run waits, with its tree, or ended" --> agents
+  events["events: the feed"]
+  events -- "the entries after a seq, without content" --> record
+  events -- "each entry's usage" --> metering
+  events -- "each run's tool, each step's endpoint" --> runs
+  events -- "each step's approval" --> governance
+  events -- "the project's operator, the credential's operator, is this the operator's project?" --> tenancy
 ```
 
 Each module has `domain`, `application`, `ports` and `adapters` folders, but `callers`, which has
@@ -618,6 +625,33 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   never content. Interface: `PgAgents`, `EgressModels`, `SessionTurns`, `serve_turns`, `Streams`,
   the platform API's session routes with the stream and the operation API's sessions and trace.
 
+- **events** owns `event`, `feed_head` and `feed_floor`: the engine's event feed. Every numbered
+  record entry, once it commits, is copied once as a CloudEvents 1.0 event in structured JSON
+  (`specversion`, the entry's id, `source` the platform's `XOR_CONDUCTOR_PUBLIC_URL` and
+  `/v1/projects/<project id>`, `type` `xor.` and the entry's kind, `external_call` and `model_call`
+  becoming `xor.external_call.recorded` and `xor.model_call.recorded`, `time`, `subject` the run,
+  version, approval or revocation it is about, `datacontenttype`, and `seq` and `position` as
+  strings of decimal digits). Its `data` names only ids, kinds, outcomes and refusals, declared
+  names, numbers and the usage metered against the entry, and its schema refuses any other field:
+  record's reader never reads a request's path, a sign-in's issuer or subject, or a content, only
+  its id. Each replica starts the writer beside the turns; a session lock on a connection of its
+  own elects one, and the others try again every 5 seconds. Elected, it copies each project whose
+  chain head is ahead of its place in the feed (`projects_to_feed()`), woken by `xor_record` and by
+  a sweep every second, on that connection, in transactions of at most 500 entries that first take
+  the feed's lock, set the project and its operator, read the entries from the next `seq` with
+  their usage, tools, endpoints and approvals, write them in `seq` order, which gives each its
+  position, move the project's place and tell `xor_feed` the last position, so positions commit in
+  the order they were given. It runs retention at once, then every hour: `expire_events` deletes
+  the events fed before `XOR_CONDUCTOR_EVENTS_RETENTION` ago with every lower position and raises
+  each project's floor, and the writer raises the engine's. An operator reads, with its credential,
+  the events of every project it runs by position and one project's by `seq` (another operator's
+  project is `404`), page by page (`limit` 1 to 500, 100 by default, answering `{events, next}`)
+  or streamed after `Last-Event-ID` (`id: <position>` or `id: <seq>`, woken by `xor_feed`, read
+  again at each 15-second quiet comment, at most 8 streams per operator on a replica, then `429`).
+  Each read sets `xor.operator_id` and reads the floor, the oldest event and the page in one
+  statement: a cursor below its floor is `410 {error: "events.gone", oldest}`, one at it or above is
+  answered even when nothing is kept after it, and no cursor starts at the oldest event kept. What
+  every server-sent stream shares, the session's and the feed's, is in `streams.rs`.
 - **callers** owns no table: it tells the internal APIs' callers apart, before a route reads
   anything of a request or reaches the store. It keeps only the SHA-256 of `sandbox`'s and
   `egress`'s keys to conductor, computed with `sha2` at start and for each key presented, and the
@@ -691,7 +725,9 @@ client secret and deploy credentials, a project's sessions with each one's trace
 usage over a period, per meter and kind and per person who asked, with the operator's credential
 as a bearer token; both APIs name the project and session as `project_id`
 and `session_id` where they share a path) and the
-[deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), on
+[deploy API](../../contracts/external/deploy.openapi.json) (versions, with a deploy credential), and
+the [events API](../../contracts/external/events.openapi.json) (the event feed, with the operator's
+credential, its event's `data` the one published schema closed to fields it does not name), on
 the same listener, the [project format](../../contracts/external/project.schema.json), the
 [work](../../contracts/internal/work.openapi.json) API, its list of projects with work with
 `sandbox`'s key (`sandbox`) and each project's routes with that project's own key (`project`), the
@@ -722,7 +758,7 @@ JSON string in which a byte may take two, beside its signed request. The record 
 request `conductor` did not sign for a connector call within its time, and `201` with the call as
 it recorded it, its endpoint's method and path and its step's facts in canonical form, all of it
 that `egress` sends.
-The module `api` builds the first six documents, the platform API's interface tree schemas and
+The module `api` builds the first seven documents, the platform API's interface tree schemas and
 the project format's schema from the `trees` and `deploys` domains' types with schemars, from the routes' own declarations
 (utoipa and utoipa-axum): each handler declares its path, parameters, body and the statuses it
 answers, so a route and its document cannot differ. Two kinds of answer are not declared: a
@@ -877,6 +913,14 @@ erDiagram
   for a privacy erasure, a function no code calls yet.
 - **chain_head:** each project's last `seq`, which only that project's appends move.
   `xor_conductor` may read, add and update rows.
+- **event, feed_head, feed_floor:** each event of the feed, by its `position`, given as it is
+  written, with its project, `seq`, unique per project, the operator that runs the project, its
+  body without its position, and when it was fed; each project's place in the feed, the last `seq`
+  copied, and its floor, the highest `seq` retention deleted there; and the engine's floor, one row,
+  the highest position retention deleted, 0 at first. `event`'s rows are isolated by
+  `xor.operator_id`, not by project, so an operator reads every project it runs and no other, and
+  `xor_conductor` may only read and add them. `feed_floor` is no project's: only `xor_conductor`
+  reads and raises it.
 - **usage:** what a record entry metered: its entry, meter, kind and quantity, above zero, unique
   per entry, meter and kind, each meter with its own kinds, when it was metered, and the person
   who asked (none for usage metered before usage kept people), kept apart from the record, whose
@@ -892,17 +936,24 @@ erDiagram
 `projects_with_work()` answers which projects have a queued run or a building version, so `sandbox`
 starts a process for each, `projects_with_turns()` which have a working turn, so a replica
 looks for one to take up, and `projects_with_approvals()` which have a pending approval, so the
-sweep expires those past their lifetime. They read across every project, so they run with the rights of
+sweep expires those past their lifetime, and `projects_to_feed()` whose chain head is ahead of its
+place in the feed. They read across every project, so they run with the rights of
 `xor_work`, a role that may log in nowhere and reads only `project_id` and `state` of the rows with
-work through policies of its own; only `xor_conductor` may call them, and they answer only ids.
+work, and `project_id` and `seq` of both heads, through policies of its own; only `xor_conductor` may call them, and they answer only ids.
 Each is called in a transaction set to the nil uuid, which no project has
 (`database::projects_answered`): a pooled connection otherwise keeps an empty project setting from
 its last project's transaction, which the projects' isolation policies cannot read as a uuid.
 
-Every table but `operator_credential` has `project_id` with forced row-level security;
-`operator_credential` is a restricted table that only `xor_conductor` reads, through its own
-policy. `catalog.json` names the roles and the work functions the `catalog` check judges, and
-`database/roles.sql` creates the roles.
+`expire_events(cutoff)`, retention's, runs with the rights of the tables' owner, which reads and
+deletes events and raises each project's floor only through policies of its own; only
+`xor_conductor` may call it, and it answers only how many events it deleted and the highest
+position.
+
+Every table but `operator_credential` and `feed_floor` has `project_id` with forced row-level
+security, by project but for `event`, by its operator; `operator_credential` and `feed_floor` are
+restricted tables that only `xor_conductor` reads, through their own policies. `catalog.json`
+names the roles, the work functions, the table isolated by its operator and the expiry function
+the `catalog` check judges, and `database/roles.sql` creates the roles.
 
 ## Sensitive zones
 
@@ -924,7 +975,13 @@ of a version no longer the newest is refused. The token exchange's and platform 
 have tests named as the attack in `src/identity/tests/exchange.rs`, `end_users.rs` and `apps.rs`,
 with fake providers shaped as Google, believed only for its key set, and as Apple, with its claims
 as strings, whose tokens the tests sign with `jsonwebtoken`, and in `src/agents/tests/stream.rs`
-for the streams a token opened. The agent loop's attacks have tests named as what
+for the streams a token opened. The event feed's, in `src/events/tests/`: organization isolation
+attack 24, an operator reading content or personal data through the events, by
+`no_event_of_the_feed_carries_content_or_personal_data_in_postgres`; another operator's project
+is not found on every route and its events are never shown
+(`another_operators_project_is_not_found_and_its_events_are_never_shown_in_postgres`); and two
+writers at once give each event a position after every one committed before it
+(`two_writers_at_once_give_each_event_a_position_after_every_one_committed_before_it_in_postgres`). The agent loop's attacks have tests named as what
 they defend in `src/agents/tests/attacks.rs`: neither the model nor a tool answers an approval, a
 tool result telling the model to write still leaves the write waiting for approval, each tool call
 of a session acts for its person, never for the agent or the model, each stop of a

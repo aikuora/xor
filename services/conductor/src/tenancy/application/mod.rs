@@ -41,7 +41,8 @@ pub async fn install(store: &impl TenancyStore) -> Result<Option<String>, StoreE
     store.make_first_operator().await
 }
 
-async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId, TenancyError> {
+/// The operator whose credential `secret` is.
+pub async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId, TenancyError> {
     store
         .operator(secret)
         .await?
@@ -50,7 +51,7 @@ async fn operator(store: &impl TenancyStore, secret: &str) -> Result<OperatorId,
 
 /// The operator whose credential `secret` is, once it made `project`; another operator's project is
 /// not found.
-async fn owned(
+pub async fn owned(
     store: &impl TenancyStore,
     secret: &str,
     project: &ProjectId,
@@ -61,16 +62,6 @@ async fn owned(
     } else {
         Err(TenancyError::NotFound)
     }
-}
-
-/// That the operator whose credential `secret` is made `project`, as every operation route about
-/// a project asks; another operator's project is not found.
-pub async fn operated(
-    store: &impl TenancyStore,
-    secret: &str,
-    project: &ProjectId,
-) -> Result<(), TenancyError> {
-    owned(store, secret, project).await.map(drop)
 }
 
 /// Makes a project for the operator whose credential `secret` is, trusting each provider, an

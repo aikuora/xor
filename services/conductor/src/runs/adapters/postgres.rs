@@ -1,7 +1,7 @@
 //! Runs in conductor's PostgreSQL, each query confined to its project; their steps are in `steps`.
 
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::database::{StoreError, Work};
 use crate::governance::ToolName;
@@ -24,6 +24,24 @@ impl PgRuns {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// The tool of each of `runs`, and the declared name of the endpoint each of `steps` calls, read in
+/// the caller's transaction confined to their project, each as `(id, name)`.
+pub async fn names_of(
+    connection: &mut PgConnection,
+    (runs, steps): (&[String], &[String]),
+) -> Result<(Vec<(String, String)>, Vec<(String, String)>), StoreError> {
+    let tools = sqlx::query_as("SELECT id::text, tool FROM run WHERE id = ANY($1::uuid[])")
+        .bind(runs)
+        .fetch_all(&mut *connection)
+        .await?;
+    let endpoints =
+        sqlx::query_as("SELECT id::text, endpoint FROM step WHERE id = ANY($1::uuid[])")
+            .bind(steps)
+            .fetch_all(connection)
+            .await?;
+    Ok((tools, endpoints))
 }
 
 pub(super) fn unknown(what: &str) -> StoreError {

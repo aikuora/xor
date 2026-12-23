@@ -1,0 +1,856 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Events",
+    "description": "What happened in the engine, for the operator that runs it: every entry of each project's action record, once it commits, as a CloudEvents 1.0 event in structured JSON, with the entry's number in its project (`seq`) and its place in the whole engine (`position`), each a string of decimal digits. An event's `data` names only ids, kinds, outcomes, declared names, numbers and usage, never content or personal data, and holds no field its schema does not name. The operator reads the events of every project it runs by position, and one project's by `seq`, page by page or streamed as server-sent events after `Last-Event-ID`, with at most 8 streams open on a replica. Events are kept 30 days unless the operator configured otherwise; a cursor below the highest one retention deleted is answered `410` with the oldest kept, one at or above it is answered even when nothing is kept after it, and no cursor starts at the oldest event kept.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/events": {
+      "get": {
+        "summary": "Reads the events of every project the operator runs after a position, in the order the engine\nkept them.",
+        "operationId": "readEvents",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The cursor: the `position` of the last event read, or its `seq` on a project's routes.\nWithout it, the page starts at the oldest event kept.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "From 1 to 500; 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events after `after`, by position, at most `limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is negative, or `limit` is outside 1 to 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`after` is below the highest position retention deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsGone"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/events/stream": {
+      "get": {
+        "summary": "Streams the events of every project the operator runs, each with `id: <position>` and the\nevent as `data`, from after `Last-Event-ID`, or from the oldest event kept without it. A quiet\nstream sends a comment every 15 seconds. The stream ends once retention passes what it sent; it\nis opened again after `Last-Event-ID`, which then answers `410` with the oldest kept.",
+        "operationId": "streamEvents",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The position of the last event read; the stream starts after it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream, until the client goes away.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`Last-Event-ID` is not a position.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`Last-Event-ID` is below the highest position retention deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsGone"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The operator has 8 streams open on this replica.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/events": {
+      "get": {
+        "summary": "Reads the events of a project the operator runs after a `seq`, in the order its record kept\nthem.",
+        "operationId": "readProjectEvents",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The cursor: the `position` of the last event read, or its `seq` on a project's routes.\nWithout it, the page starts at the oldest event kept.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "From 1 to 500; 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 500,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's events after `after`, by `seq`, at most `limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is negative, or `limit` is outside 1 to 500.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`after` is below the highest `seq` retention deleted in the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsGone"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/events/stream": {
+      "get": {
+        "summary": "Streams the events of a project the operator runs, each with `id: <seq>` and the event as\n`data`, as the operator's stream does; its streams count among the operator's.",
+        "operationId": "streamProjectEvents",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "The `seq` of the last event read; the stream starts after it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream, until the client goes away.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`Last-Event-ID` is not a `seq`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid operator credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project of this operator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`Last-Event-ID` is below the highest `seq` retention deleted in the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsGone"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The operator has 8 streams open on this replica.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "operator": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "What went wrong, in the platform API's own words.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "The refusal's case, where the console draws the cases of one status apart; most refusals name none.",
+            "enum": [
+              "app_listed",
+              "platform_client"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "error": "the approval was already answered"
+          }
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "description": "One entry of a project's record as an event of the engine.",
+        "required": [
+          "specversion",
+          "id",
+          "source",
+          "type",
+          "time",
+          "datacontenttype",
+          "seq",
+          "position",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EventData"
+          },
+          "datacontenttype": {
+            "type": "string",
+            "description": "Always `application/json`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The record entry's id, unique within the engine."
+          },
+          "position": {
+            "type": "string",
+            "description": "The event's place in the whole engine, in decimal digits: each event's is greater than\nthat of every event kept before it.",
+            "pattern": "^[0-9]+$"
+          },
+          "seq": {
+            "type": "string",
+            "description": "The entry's number in its project's record, from 1 with no gap, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          },
+          "source": {
+            "type": "string",
+            "format": "uri",
+            "description": "The project whose record kept the entry: the platform's address, then\n`/v1/projects/<project id>`."
+          },
+          "specversion": {
+            "type": "string",
+            "description": "Always `1.0`."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the run, version, approval or revoked Grant or credential the entry is about,\nwhen it is about one."
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the entry was recorded."
+          },
+          "type": {
+            "type": "string",
+            "description": "`xor.` and the entry's kind, a thing and what happened to it; a call recorded before it\nleaves is `xor.external_call.recorded` or `xor.model_call.recorded`.",
+            "pattern": "^xor\\.[a-z_]+\\.[a-z_]+$"
+          }
+        },
+        "examples": [
+          {
+            "data": {
+              "connector": "notes",
+              "content": "981",
+              "endpoint": "create",
+              "method": "POST",
+              "outcome": "answered",
+              "person": "4b2e8d1c-6a3f-4e9b-8c7d-2f1a0e9b8c7d",
+              "run": "2f1a0e9b-8c7d-4b2e-8d1c-6a3f4e9b8c7d",
+              "sequence": 1,
+              "step": "4e9b8c7d-2f1a-4b2e-8d1c-6a3f0e9b8c7d",
+              "tool": "add_note",
+              "usage": [
+                {
+                  "kind": "external_call",
+                  "meter": "executions",
+                  "quantity": 1
+                }
+              ]
+            },
+            "datacontenttype": "application/json",
+            "id": "412",
+            "position": "1042",
+            "seq": "17",
+            "source": "https://xor.acme.example/v1/projects/7a1c3e5f-0000-4000-8000-000000000001",
+            "specversion": "1.0",
+            "subject": "2f1a0e9b-8c7d-4b2e-8d1c-6a3f4e9b8c7d",
+            "time": "2026-12-23T05:41:36.123456Z",
+            "type": "xor.external_call.answered"
+          }
+        ]
+      },
+      "EventData": {
+        "type": "object",
+        "description": "What the entry names: only ids, kinds, outcomes, declared names, numbers and its usage. Each\nfield is absent when the entry names nothing of it, and no other field is ever sent.",
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The agent, by its declared name."
+          },
+          "approval": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The approval opened for the step's effect."
+          },
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project admin who approved a version's changes."
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person whose approval an answer was asked of."
+          },
+          "connector": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The connector, by its declared name."
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the entry's content, kept apart from the feed, in decimal digits.",
+            "pattern": "^[0-9]+$"
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The connector's endpoint the step calls, by its declared name."
+          },
+          "finish": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a model's answer ended, as its provider named it."
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The HTTP method of the endpoint."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model's id, as the version declares it."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The action node of that tree the approval was answered with."
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The operator who acted."
+          },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How a call or a run ended, by its code."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person the entry is about, by the engine's opaque id."
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EventProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why something was refused, by its code."
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the project's review setting requires a second project admin's approval."
+          },
+          "revocation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The revocation of a Grant or a credential."
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run of a tool call."
+          },
+          "sequence": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The run's call, by its place among the run's calls.",
+            "minimum": 1
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent session."
+          },
+          "session_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model step of the session's turn, as `t<turn>/a<attempt>/<step>`."
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run's step: one call it makes."
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run's tool, by its declared name."
+          },
+          "tree_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the interface tree an approval was answered with.",
+            "minimum": 1
+          },
+          "usage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventUsage"
+            },
+            "description": "What the entry metered, one quantity per meter and kind."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project's version."
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "agent": "assistant",
+            "content": "982",
+            "finish": "stop",
+            "model": "claude-sonnet-4-5",
+            "outcome": "answered",
+            "provider": {
+              "kind": "anthropic",
+              "name": "anthropic"
+            },
+            "session": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+            "session_step": "t1/a1/1",
+            "usage": [
+              {
+                "kind": "input",
+                "meter": "model_tokens",
+                "quantity": 40
+              },
+              {
+                "kind": "output",
+                "meter": "model_tokens",
+                "quantity": 9
+              }
+            ]
+          }
+        ]
+      },
+      "EventPage": {
+        "type": "object",
+        "description": "A page of events, oldest first, and the cursor to read the next one from.",
+        "required": [
+          "events",
+          "next"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "The last event's `position`, or its `seq` on a project's routes, in decimal digits; with no\nevent, the cursor read from.",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "examples": [
+          {
+            "events": [
+              {
+                "data": {
+                  "operator": "5d0c7a52-8e1f-4b3a-9c6d-2e7f1a0b3c94"
+                },
+                "datacontenttype": "application/json",
+                "id": "88",
+                "position": "1041",
+                "seq": "1",
+                "source": "https://xor.acme.example/v1/projects/7a1c3e5f-0000-4000-8000-000000000001",
+                "specversion": "1.0",
+                "time": "2026-12-23T05:40:01.000001Z",
+                "type": "xor.project.created"
+              }
+            ],
+            "next": "1041"
+          }
+        ]
+      },
+      "EventProvider": {
+        "type": "object",
+        "description": "A model provider, by its declared name and the API it speaks.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "kind": "anthropic",
+            "name": "anthropic"
+          }
+        ]
+      },
+      "EventUsage": {
+        "type": "object",
+        "description": "A quantity metered against the entry.",
+        "required": [
+          "meter",
+          "kind",
+          "quantity"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "meter": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "examples": [
+          {
+            "kind": "external_call",
+            "meter": "executions",
+            "quantity": 1
+          }
+        ]
+      },
+      "EventsGone": {
+        "type": "object",
+        "description": "Retention deleted the events after the cursor, which can no longer be read from.",
+        "required": [
+          "error",
+          "oldest"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Always `events.gone`."
+          },
+          "oldest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `position` of the oldest event kept, or its `seq` on a project's routes, in decimal\ndigits; null when none is kept.",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "examples": [
+          {
+            "error": "events.gone",
+            "oldest": "1042"
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "operator": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

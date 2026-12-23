@@ -129,6 +129,13 @@ impl<K: Eq + Hash + Clone, S: Clone> Open<K, S> {
             open.retain(|(_, sender)| sender.try_send(signal.clone()).is_ok());
         }
     }
+
+    /// Tells every open stream, each reader's; one too slow to take it is let go.
+    pub fn tell_all(&self, signal: &S) {
+        for open in self.streams().values_mut() {
+            open.retain(|(_, sender)| sender.try_send(signal.clone()).is_ok());
+        }
+    }
 }
 
 /// A replica's one listening connection for some channels, opened with its first stream.
@@ -209,6 +216,8 @@ mod tests {
         assert_eq!(told.try_recv().unwrap(), 7);
         open.tell(&"reader", &8);
         assert!(told.try_recv().is_err());
+        open.tell_all(&9);
+        assert_eq!(told.try_recv().unwrap(), 9);
     }
 }
 

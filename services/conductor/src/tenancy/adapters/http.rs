@@ -12,10 +12,12 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::http::{PlatformError, bearer, internal, platform_error, vault_status};
-use crate::ids::ProjectId;
+use crate::ids::{OperatorId, ProjectId};
 use crate::platform::Platform;
 
-use super::super::application::{TenancyError, create_project, issue_deploy_credential, operated};
+use super::super::application::{
+    TenancyError, create_project, issue_deploy_credential, operator, owned,
+};
 use super::super::domain::invitation_path;
 use super::providers;
 
@@ -102,6 +104,18 @@ pub async fn operated_project(
     headers: &HeaderMap,
     project: &str,
 ) -> Result<ProjectId, Response> {
+    operated_by(platform, headers, project)
+        .await
+        .map(|(_, project)| project)
+}
+
+/// The operator whose credential `headers` carry and the project `project` names, once that
+/// operator made it; otherwise the answer refusing it.
+pub async fn operated_by(
+    platform: &Platform,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<(OperatorId, ProjectId), Response> {
     let refused = |error: TenancyError| match error {
         TenancyError::Unauthorized => {
             platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential")
@@ -115,10 +129,22 @@ pub async fn operated_project(
         Ok(project) => project,
         Err(error) => return Err(refused(error)),
     };
-    operated(&platform.tenancy, secret, &project)
+    let operator = owned(&platform.tenancy, secret, &project)
         .await
         .map_err(refused)?;
-    Ok(project)
+    Ok((operator, project))
+}
+
+/// The operator whose credential `headers` carry, as every operation route that names no project
+/// asks; otherwise the answer refusing it.
+pub async fn operating(platform: &Platform, headers: &HeaderMap) -> Result<OperatorId, Response> {
+    let secret = bearer(headers).unwrap_or_default();
+    operator(&platform.tenancy, secret)
+        .await
+        .map_err(|error| match error {
+            TenancyError::Store(_) => internal(),
+            _ => platform_error(StatusCode::UNAUTHORIZED, "no valid operator credential"),
+        })
 }
 
 /// Makes a project for the operator, with the invitation of its first project admin.

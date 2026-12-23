@@ -1,5 +1,6 @@
 mod chain;
 pub mod http;
+pub mod logged;
 mod model_calls;
 mod modules;
 pub mod postgres;

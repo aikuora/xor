@@ -1,5 +1,5 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
-//! run's end moves, and what the operator configured for `console`, for the issuers a project may
+//! run's end moves, the open streams of sessions and of the event feed, and what the operator configured for `console`, for the issuers a project may
 //! trust, for platform tokens, for governance clients and their tokens, for signed requests and
 //! for approvals, shared by every request handler.
 
@@ -11,6 +11,7 @@ use crate::agents::{EgressModels, PgAgents, SessionTurns, Streams};
 use crate::callers::Callers;
 use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
+use crate::events::{Feeds, PgEvents};
 use crate::governance::{ApprovalLifetime, PgGovernance};
 use crate::identity::{Console, EgressApi, Governing, PgIdentity, Signing};
 use crate::metering::PgMetering;
@@ -33,8 +34,11 @@ pub struct Platform {
     pub credentials: PgCredentials,
     pub metering: PgMetering,
     pub agents: PgAgents,
+    pub events: PgEvents,
     /// This replica's open session streams.
     pub streams: Streams,
+    /// This replica's open streams of the event feed.
+    pub feeds: Feeds,
     /// Sessions' turns, which the record asks before a model call leaves.
     pub turns: Arc<dyn Turns>,
     /// The sessions a run's end moves.
@@ -95,7 +99,9 @@ impl Platform {
             credentials: PgCredentials::new(pool.clone()),
             metering: PgMetering::new(pool.clone()),
             agents: PgAgents::new(pool.clone()),
+            events: PgEvents::new(pool.clone()),
             streams: Streams::new(pool.clone()),
+            feeds: Feeds::new(pool.clone()),
             turns: Arc::new(SessionTurns),
             sessions: Arc::new(SessionTurns),
             vault: units.vault,

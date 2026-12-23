@@ -3,7 +3,8 @@
   "application_role": "xor_conductor",
   "retention_role": "xor_retention",
   "restricted_tables": {
-    "operator_credential": "xor_conductor"
+    "operator_credential": "xor_conductor",
+    "feed_floor": "xor_conductor"
   },
   "retention_period": "1 year",
   "entry_time_column": "recorded_at",
@@ -34,6 +35,18 @@
         "project_id",
         "state"
       ]
+    },
+    {
+      "name": "projects_to_feed",
+      "owner": "xor_work",
+      "columns": [
+        "project_id",
+        "seq"
+      ]
     }
-  ]
+  ],
+  "operator_tables": {
+    "event": "xor.operator_id"
+  },
+  "expiry_function": "expire_events"
 }

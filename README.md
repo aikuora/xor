@@ -65,6 +65,14 @@ xor login --operator <platform>
 xor projects create <name> --oidc <issuer> --client-id xor-console
 ```
 
+Follow the engine's event feed, every project's action record as it commits, with the operator
+credential `moon run local:up` printed the first time; `curl` resumes after an event with
+`-H "Last-Event-ID: <position>"`:
+
+```sh
+curl -N -H "Authorization: Bearer <operator credential>" <platform>/v1/events/stream
+```
+
 `xor login` asks for the operator credential and `xor projects create` for the client secret. Open
 the invitation link `xor projects create` prints, and sign in at Dex as `admin@xor.example`; after
 that, the project's console address, `<platform>/console/<project id>/`, signs the project admin in
