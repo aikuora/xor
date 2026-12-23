@@ -212,8 +212,8 @@ importers:
   examples/notes/apps/web:
     dependencies:
       '@aikuora/ui':
-        specifier: 0.2.0
-        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.3.0
+        version: 0.3.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@aikuora/xor':
         specifier: workspace:*
         version: link:../../../../sdk/typescript
@@ -339,8 +339,8 @@ importers:
   web/console:
     dependencies:
       '@aikuora/ui':
-        specifier: 0.2.0
-        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.3.0
+        version: 0.3.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: 1.171.0
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -387,8 +387,8 @@ importers:
 
 packages:
 
-  '@aikuora/ui@0.2.0':
-    resolution: {integrity: sha512-fJ1v+HXaSQI55IsJyUhyrkDYQ4ypLi/JOZPQc2J0mX5w961XDJC+8rimTJ1RMaA8sWN9AdPyNpVyOHd+m9eFTQ==}
+  '@aikuora/ui@0.3.0':
+    resolution: {integrity: sha512-+MFw6XRNp9Ed4DW1nDo2q6JlPnQTbd3nwFSl1FQ90ciwC5gZGqNObc3CStOwj7NzS1eJ3jsy17XUR4kUjhJSwQ==}
     peerDependencies:
       react: ^19.0.0
       react-dom: ^19.0.0
@@ -4313,7 +4313,7 @@ packages:
 
 snapshots:
 
-  '@aikuora/ui@0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@aikuora/ui@0.3.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@base-ui/react': 1.9.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@fontsource-variable/hanken-grotesk': 5.3.1
