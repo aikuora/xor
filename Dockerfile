@@ -80,17 +80,16 @@ FROM debian:trixie-slim AS keys
 COPY --from=keys-build /out/keys /usr/local/bin/keys
 ENTRYPOINT ["keys", "/keys"]
 
-# sandbox's builds compile a bundle with ComponentizeJS on Node: its dependencies come from the
-# lockfile, and only the compiler's own reach the image.
+# sandbox's builds compile a bundle with ComponentizeJS on Node: the compiler is a pnpm workspace
+# of its own, so its dependencies come from its own lockfile, with no other package's manifest, and
+# a change to the repository's other packages never installs them again.
 FROM node:26.15.0-trixie-slim AS compiler
-WORKDIR /src
+WORKDIR /src/services/sandbox/compiler
 RUN npm install --global --no-fund --no-audit pnpm@12.29.0
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY services/sandbox/compiler/package.json services/sandbox/compiler/
-COPY sdk/typescript/package.json sdk/typescript/
-COPY cli/tests/deployed/package.json cli/tests/deployed/
-RUN pnpm install --frozen-lockfile --prod --filter compiler
-COPY services/sandbox/compiler/compile.mjs services/sandbox/compiler/
+COPY services/sandbox/compiler/package.json services/sandbox/compiler/pnpm-lock.yaml \
+    services/sandbox/compiler/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile --prod
+COPY services/sandbox/compiler/compile.mjs ./
 
 # The main process runs as root, with only the capabilities Compose leaves it, and starts each
 # project's process under a user of its own, to whom it gives the project's folder of kept compiled

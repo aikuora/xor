@@ -48,10 +48,11 @@ them for secrets; the commit-msg hook validates the message with `committed.toml
 
 ## The end-to-end tests
 
-`moon run repo:e2e` runs two tests, one after the other, each on the local stack in Docker under a
-Compose project of its own, removed when it ends: deploys of the deploy test's own project
-(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`), and a project admin
-governing a deployed project in `console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
+`moon run repo:e2e` runs three tests, one after the other, each on the local stack in Docker under
+a Compose project of its own, removed when it ends: deploys of the deploy test's own project
+(`cli/tests/deployed`) and of every example (`cli/tests/e2e_deploy.rs`); the engine's own deploys
+of its fixtures through the operation and deploy APIs (`services/conductor/tests/e2e`, below); and
+a project admin governing a deployed project in `console` while an app talks to its agent through `@aikuora/xor/client`, at the test model provider,
 and an end user approves and rejects its writes in the notes web app
 (`web/console/tests/e2e/governs.test.ts`, Playwright in Chromium, described in
 [`console`'s README](../web/console/README.md#end-to-end-test)). It first builds `console`, the
@@ -62,3 +63,17 @@ in the notes web app, and on either key it entered, the notes API's or the model
 either app's secret, the key platform tokens are signed with or their header, found in any log,
 container configuration, database row, session event, record content, run input, step, answer or
 prompt the model received.
+
+`services/conductor/tests/e2e` is the pnpm package `e2e`, run by Vitest through Vite+ with no
+SDK, example, CLI or browser. Its clients of the operation and deploy APIs are generated with orval,
+and the project format's types with json-schema-to-typescript, from the contracts
+(`repo:e2e-generate`, never committed). A fixture, in `fixtures/`, is a manifest of the project
+format and the plain JavaScript of one object with a function per tool; the harness (`bundle.ts`)
+writes it as the one ES module the deploy API takes, which imports only the connector's `call`.
+`deploys.test.ts` starts the stack under `xor-e2e-<pid>`: the operator creates a project trusting
+the stack's Dex, sealing Dex's client secret for `vault` itself with HPKE, as `xor projects create`
+does; it gets a deploy credential and uploads the notes fixture, whose version runs with its changes
+waiting and keeps exactly the fixture's manifest, compared in SQL as JSON; and once those changes
+are approved, which the test writes as the Grants an approval writes, an unchanged second deploy has
+nothing waiting. Alone, against a stack it starts itself, it runs with
+`pnpm --filter e2e run e2e` after `moon run repo:e2e-generate`.

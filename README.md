@@ -101,7 +101,7 @@ moon run repo:format
 | Write every generated contract from its unit's code | `moon run repo:contracts` |
 | Check the migrations' catalog, in containers | `moon run repo:catalog` |
 | Run the units' tests against their migrations in PostgreSQL, and against OpenBao, in containers | `moon run repo:integration` |
-| Run the end-to-end tests of deploys, the examples included, and of a project admin governing a project in `console` while an app talks to its agent and an end user approves and rejects its writes in the notes web app, in Docker and Chromium | `moon run repo:e2e` |
+| Run the end-to-end tests of deploys, with the CLI, the examples included, and through the engine's APIs with its fixtures, and of a project admin governing a project in `console` while an app talks to its agent and an end user approves and rejects its writes in the notes web app, in Docker and Chromium | `moon run repo:e2e` |
 | Install the Chromium `console`'s end-to-end test drives | `moon run repo:browsers` |
 | Run the TypeScript SDK's tests | `moon run repo:sdk-test` |
 | Run `console`'s tests, and build it | `moon run repo:console-test repo:console-build` |

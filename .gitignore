@@ -41,3 +41,6 @@ node_modules/
 # console's build, and the platform API's client it generates from the contract
 /web/console/dist/
 /web/console/src/api/generated/
+# The end-to-end test's clients of the operation and deploy APIs and the project format's types,
+# which it generates from the contracts
+/services/conductor/tests/e2e/generated/

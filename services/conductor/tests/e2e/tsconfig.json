@@ -8,9 +8,10 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": false,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["services/**/*.ts"],
-  "exclude": ["cli/tests/deployed"]
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules"]
 }

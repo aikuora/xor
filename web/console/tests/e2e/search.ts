@@ -9,7 +9,7 @@ import { createHash, createHmac, createPrivateKey, createPublicKey } from "node:
 
 import { expect } from "vite-plus/test";
 
-import type { Stack } from "./stack.ts";
+import type { Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
 
 /** Where text was kept, each place by its name, with its texts. */
 export type Places = ReadonlyMap<string, string[]>;

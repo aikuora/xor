@@ -10,7 +10,7 @@ import { expect } from "vite-plus/test";
 import { POLICY, TOKEN, atDex, readable } from "./browser.ts";
 import type { DexUser, Person } from "./browser.ts";
 import { notesIn, notesWith } from "./calls.ts";
-import type { Stack } from "./stack.ts";
+import type { Stack } from "../../../../services/conductor/tests/e2e/stack.ts";
 
 /** How long a page may take to reach a state, a round trip through Dex included. */
 const STEP_MS = 30_000;

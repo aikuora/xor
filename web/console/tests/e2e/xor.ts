@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ROOT } from "./stack.ts";
+import { ROOT } from "../../../../services/conductor/tests/e2e/stack.ts";
 
 const BINARY = join(ROOT, "target", "debug", "xor");
 
