@@ -20,7 +20,7 @@ use crate::credentials;
 use crate::http::{
     PlatformError, RevocationBody, internal, no_revocation, platform_error, revocation_answer,
 };
-use crate::identity::{EmptyBody, ProjectAdmin, console_admin};
+use crate::identity::{EmptyBody, Governor, governed};
 use crate::ids::{CredentialId, GrantId};
 use crate::platform::Platform;
 
@@ -105,18 +105,15 @@ fn no_grant() -> Response {
     get,
     path = "/v1/projects/{project_id}/grants",
     operation_id = "listGrants",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The Grants not revoked.", body = GrantsBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
-async fn grants_handler(
-    State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
-) -> Response {
+async fn grants_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
     match grants(&platform.governance, &platform.deploys, &admin.project).await {
         Ok(views) => Json(GrantsBody {
             grants: views.into_iter().map(GrantBody::from).collect(),
@@ -132,7 +129,7 @@ async fn grants_handler(
     post,
     path = "/v1/projects/{project_id}/grants/{grant_id}/revoke",
     operation_id = "revokeGrant",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(
         ("project_id" = String, Path, format = "uuid"),
         ("grant_id" = String, Path, format = "uuid"),
@@ -141,7 +138,7 @@ async fn grants_handler(
     responses(
         (status = 200, description = "Revoked; the revocation, pending until confirmed.", body = RevocationBody),
         (status = 400, description = "Not one such request.", body = PlatformError),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "Not from the platform's own console, or not a project admin.", body = PlatformError),
         (status = 404, description = "No such Grant, or it was already revoked.", body = PlatformError),
         (status = 415, description = "The body is not JSON.", body = PlatformError),
@@ -153,7 +150,7 @@ async fn revoke_handler(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let admin = match console_admin::<EmptyBody>(&platform, &headers, &project, body).await {
+    let admin = match governed::<EmptyBody>(&platform, &headers, &project, body).await {
         Ok((admin, _)) => admin,
         Err(refused) => return refused,
     };
@@ -175,21 +172,21 @@ async fn revoke_handler(
     get,
     path = "/v1/projects/{project_id}/revocations/{revocation_id}",
     operation_id = "readRevocation",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(
         ("project_id" = String, Path, format = "uuid"),
         ("revocation_id" = String, Path, format = "uuid"),
     ),
     responses(
         (status = 200, description = "The revocation.", body = RevocationBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
         (status = 404, description = "No such revocation.", body = PlatformError),
     ),
 )]
 async fn revocation_handler(
     State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
+    Governor(admin): Governor,
     Path((_, revoked)): Path<(String, String)>,
 ) -> Response {
     let (Ok(grant), Ok(credential)) = (GrantId::parse(&revoked), CredentialId::parse(&revoked))

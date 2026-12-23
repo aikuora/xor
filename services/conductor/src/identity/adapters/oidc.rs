@@ -12,12 +12,15 @@ use openidconnect::core::{
     CoreJsonWebKeySet,
 };
 use openidconnect::{
-    AuthUrl, ClaimsVerificationError, ClientId, CsrfToken, IssuerUrl, Nonce, PkceCodeChallenge,
-    RedirectUrl, SignatureVerificationError,
+    AuthUrl, ClaimsVerificationError, ClientId, CsrfToken, IssuerUrl, LoginHint, Nonce,
+    PkceCodeChallenge, RedirectUrl, SignatureVerificationError,
 };
 use serde_json::Value;
 
 use super::super::ports::{Authorization, Expected, RelyingParty, Request, Unverified, Verified};
+
+/// How many random bytes a governance client's one-time code holds.
+const CODE_BYTES: u32 = 32;
 
 /// The relying party; it holds nothing, since every request names its provider.
 #[derive(Debug, Clone, Copy, Default)]
@@ -56,6 +59,9 @@ impl RelyingParty for Oidc {
                 .add_prompt(CoreAuthPrompt::Login)
                 .set_max_age(Duration::ZERO);
         }
+        if let Some(hint) = request.login_hint {
+            asked = asked.set_login_hint(LoginHint::new(hint.to_owned()));
+        }
         let (url, state, nonce) = asked.url();
         Ok(Authorization {
             url: url.to_string(),
@@ -90,6 +96,10 @@ impl RelyingParty for Oidc {
             Err(_) => Err(Unverified::Refused),
         }
     }
+
+    fn code(&self) -> String {
+        CsrfToken::new_random_len(CODE_BYTES).secret().clone()
+    }
 }
 
 #[cfg(test)]
@@ -97,12 +107,17 @@ mod tests {
     use super::*;
 
     fn request(reauthenticate: bool) -> Authorization {
+        hinted(reauthenticate, None)
+    }
+
+    fn hinted(reauthenticate: bool, login_hint: Option<&str>) -> Authorization {
         let request = Request {
             issuer: "https://accounts.acme.example",
             client_id: "xor-acme",
             authorization_endpoint: "https://accounts.acme.example/authorize",
             redirect_uri: "https://xor.acme.example/v1/sign-in/callback",
             reauthenticate,
+            login_hint,
         };
         Oidc.authorization(&request).unwrap()
     }
@@ -145,6 +160,20 @@ mod tests {
         assert_eq!(value(&pairs, "max_age"), None);
         assert!(!made.url.contains(&made.verifier));
         assert_ne!(request(false).state, made.state, "each one is random");
+    }
+
+    #[test]
+    fn a_login_hint_is_forwarded_to_the_provider() {
+        let pairs = query(&hinted(false, Some("ada@acme.example")).url);
+        assert_eq!(value(&pairs, "login_hint"), Some("ada@acme.example"));
+        assert_eq!(value(&query(&request(false).url), "login_hint"), None);
+    }
+
+    #[test]
+    fn a_code_is_32_random_bytes_in_base64url() {
+        let code = Oidc.code();
+        assert_eq!(URL_SAFE_NO_PAD.decode(&code).unwrap().len(), 32);
+        assert_ne!(Oidc.code(), code, "each one is random");
     }
 
     #[test]

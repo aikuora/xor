@@ -1,5 +1,5 @@
-//! How identity's rows in PostgreSQL read into its domain: a sign-in's purpose, a session, an
-//! act.
+//! How identity's rows in PostgreSQL read into its domain: a sign-in and its purpose, a session,
+//! an act.
 
 use protocol::ProviderKind;
 use sqlx::Row;
@@ -9,10 +9,62 @@ use crate::database::{StoreError, unknown};
 use crate::ids::{ActId, InvitationId, PersonId, SessionId, VersionId};
 
 use super::super::domain::{Act, ActKind, ActState, Purpose, Target};
-use super::super::ports::{Person, Session};
+use super::super::ports::{Binding, Person, Session, SignIn};
 
 /// A session's columns, then its person's, with its expiry in RFC 3339.
 pub type SessionRow = (String, String, String, String, String);
+
+/// A sign-in's columns: its id, provider and authorization request, its purpose's, then its
+/// client's, all or none.
+pub type SignInRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The sign-in a row keeps.
+pub fn sign_in(row: SignInRow) -> Result<SignIn, StoreError> {
+    let (
+        id,
+        issuer,
+        nonce,
+        verifier,
+        name,
+        invitation,
+        session,
+        act,
+        client_id,
+        redirect,
+        state,
+        challenge,
+    ) = row;
+    let client = match (client_id, redirect, state, challenge) {
+        (Some(client_id), Some(redirect_uri), Some(state), Some(challenge)) => Some(Binding {
+            client_id,
+            redirect_uri,
+            state,
+            challenge,
+        }),
+        _ => None,
+    };
+    Ok(SignIn {
+        id,
+        issuer,
+        nonce,
+        verifier,
+        purpose: purpose(&name, invitation, session, act)?,
+        client,
+    })
+}
 
 /// The id a column holds, which must be there.
 fn id<T>(
@@ -23,21 +75,23 @@ fn id<T>(
     parse(&text).map_err(|error| unknown(&error.0))
 }
 
-/// The purpose a sign-in's columns name.
-pub fn purpose(
+/// The purpose a sign-in's columns name: reauthenticating names the act, and the session that
+/// asked it unless a governance token did.
+fn purpose(
     name: &str,
     invitation: Option<String>,
     session: Option<String>,
     act: Option<String>,
 ) -> Result<Purpose, StoreError> {
-    match name {
-        "redeem" => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
-        "sign_in" => Ok(Purpose::SignIn),
-        "reauthenticate" => Ok(Purpose::Reauthenticate {
+    match (name, session) {
+        ("redeem", _) => Ok(Purpose::Redeem(id(invitation, InvitationId::parse)?)),
+        ("sign_in", _) => Ok(Purpose::SignIn),
+        ("reauthenticate", None) => Ok(Purpose::Act(id(act, ActId::parse)?)),
+        ("reauthenticate", session) => Ok(Purpose::Reauthenticate {
             session: id(session, SessionId::parse)?,
             act: id(act, ActId::parse)?,
         }),
-        other => Err(unknown(other)),
+        (other, _) => Err(unknown(other)),
     }
 }
 

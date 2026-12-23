@@ -12,7 +12,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::http::{PlatformError, internal};
-use crate::identity::ProjectAdmin;
+use crate::identity::Governor;
 use crate::platform::Platform;
 
 use super::super::application::{apps, trusted_issuers};
@@ -77,17 +77,17 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/apps",
     operation_id = "listApps",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The trusted issuers and their apps.", body = AppsBody),
-        (status = 401, description = "No session of this project, or a bearer token in its place.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project, or both.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn apps_handler(
     State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
+    Governor(admin): Governor,
 ) -> Result<Json<AppsBody>, Response> {
     let project = &admin.project;
     let issuers = trusted_issuers(&platform.tenancy, project)

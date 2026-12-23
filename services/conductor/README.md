@@ -6,7 +6,8 @@ providers they trust, passes each provider's client secret, sealed by the operat
 `vault` unopened, makes the credentials that let a builder deploy a project, keeps each version a
 builder deploys with the manifest its build read, and answers what waits for a project admin. It
 signs a project's admins in to `console` at the project's OIDC providers, through `egress`, keeps
-their sessions, and serves `console`'s files. A project admin governs there: they approve a
+their sessions, and serves `console`'s files; a governance client the installer registers signs
+them in the same way for a short-lived governance token. A project admin governs there: they approve a
 version's changes, which writes the Grants, enter each connector's credential, sealed in the
 browser and passed to `vault` unopened, and revoke a Grant or a credential, after which no call
 they allowed is recorded or sent. It keeps an app's sessions with the agents of a project's newest
@@ -58,7 +59,16 @@ thumbprint, valid for 120 seconds. Its first key signs and each checks the reque
 routes take again; it rotates in three deploys too: the new public key is added to `egress` and
 `vault`, the new key then signs first here, and the old one leaves all three once 150 seconds,
 a request's lifetime and its leeway, have passed. `XOR_CONDUCTOR_TOKEN_LIFETIME` is how long a
-platform token lasts, positive and at most `1h`, `15m` by default. `XOR_CONDUCTOR_APPROVAL_LIFETIME`
+platform token lasts, positive and at most `1h`, `15m` by default.
+`XOR_CONDUCTOR_GOVERNANCE_CLIENTS` lists the governance clients, which only the installer
+registers, as JSON: `[{"id": "xor-cli", "redirect_uris": ["http://127.0.0.1/callback"]}, {"id":
+"admin-web", "redirect_uris": ["https://admin.acme.example/signed-in"], "origins":
+["https://admin.acme.example"]}]`. Each id is 1 to 64 of `a-z`, `0-9` and `-`, listed once; each
+client has a redirect address, https, or http on `127.0.0.1` or `[::1]`, which then matches on any
+port, never with a fragment; each origin a browser client calls from is an https origin, or an http
+one on this machine. Anything else refuses to start; unset, no client is registered.
+`XOR_CONDUCTOR_GOVERNANCE_TOKEN_LIFETIME` is how long a governance token lasts, positive and at
+most `1h`, `15m` by default. `XOR_CONDUCTOR_APPROVAL_LIFETIME`
 is how long the approval of a write's step waits for the person who asked, positive and at most
 `168h`, `24h` by default; a sweep every minute, and every read or answer of it, expires it once
 past that. `XOR_CONDUCTOR_MODEL_CALL_TIME`
@@ -95,7 +105,7 @@ flowchart LR
   metering -- "is this the operator's project?" --> tenancy
   tenancy["tenancy: operator, projects, providers, apps, project admins, deploy credentials"]
   deploys["deploys: versions, builds, what waits"]
-  identity["identity: people, sign-ins, sessions, acts, platform tokens"]
+  identity["identity: people, sign-ins, sessions, governance tokens, acts, platform tokens"]
   credentials["credentials: each connector's credential and model provider's key, live or revoked"]
   vault(["vault"])
   egress(["egress"])
@@ -431,7 +441,7 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   tools it offers, in its order, `kept_component`, the SHA-256 of a version's component, read in
   another module's transaction, and the
   work routes for builds, their components and the projects with work.
-- **identity** owns `person`, `sign_in`, `console_session` and `act`. A sign-in starts at one of
+- **identity** owns `person`, `sign_in`, `console_session`, `governance_token` and `act`. A sign-in starts at one of
   the project's providers whose client secret is stored: `egress` answers the provider's
   authorization endpoint and key set, and a provider it answers without an authorization endpoint,
   one it believes only for its key set, is refused as one it cannot believe; `openidconnect`,
@@ -460,11 +470,36 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   effect succeeded, so a refused effect leaves it to perform again and none is performed twice.
   Entering a credential carries exactly one sealed credential naming the act's ticket. A redemption
   names the person a project admin, keeps them as a person, and records it with them in one
-  transaction. Every route of `console`, its own and the other
-  modules', checks the session and the project-admin role again (`ProjectAdmin`), and every one
-  that changes something the `Origin` and a JSON body (`console_admin`); a request with an
-  `Authorization` header is refused there. Adding and removing an app are acts too, naming its
-  issuer and client id, and adding one answers its secret.
+  transaction. A governance client starts a sign-in with `authorize`, a top-level navigation naming
+  the client, one of its redirect addresses, its `state`, its PKCE `S256` challenge and, optionally,
+  the issuer (the project's only one otherwise), a `login_hint` passed on to the provider, an
+  invitation or an act; an unknown client or an address it did not register is answered 400 and
+  the browser is sent nowhere. The sign-in is made as console's, and its row also keeps the client,
+  the address, the `state` and the challenge. Once its person is admitted, the callback sends the
+  browser back to that address with a one-time code, 32 random bytes kept only as their SHA-256,
+  for 60 seconds, and the client's `state`; a refusal goes back with `error=access_denied`, its
+  `reason` and the `state`. The client trades the code at `governance/token`, a form with its
+  verifier and no other credential, once, for its client and address, while its person is still a
+  project admin, for a governance token: a JWT access token like a platform token, signed by the
+  same keys, with `<origin>/v1/projects/<project>/governance` as audience, the client's id, the
+  person's `auth_time`, and a random id naming its row in `governance_token`, which keeps whom it
+  names, through which client, when it was issued and expires by the database's clock, and when a
+  sign-out ended it, never a token; each new token deletes the project's rows expired over a day
+  ago. Every failure of the trade answers `invalid_grant`. Every governance route takes the project
+  admin a governance token names (`Governor`): signed by a key kept, of the kind `at+jwt`, of this
+  platform for the path's project's governance API, its row unexpired and not ended, its client
+  still registered and its person still a project admin, checked again on every request; any other
+  token answers the same 401, and someone no longer a project admin 403. Without `Authorization`
+  the session cookie is taken, checked as before, and every one of its requests that changes
+  something needs the `Origin` too (`governed`); a request with both is refused. Every body but the
+  trade's is JSON. `governance` reads the token's person, and `governance/sign-out` ends that token
+  or, with `{"all": true}`, every governance token of the person in the project. An act asked with
+  a governance token keeps it, and is answered without a sign-in: the client sends its person to
+  `authorize` with the act, which only that client may, and the sign-in is made at the act's
+  person's issuer with `prompt=login` and `max_age=0`; the code it sends back is never traded, and
+  performing the act spends it, with its verifier, through a governance token of the same person
+  and client, then as any act. Adding and removing an app are acts too, naming its issuer and
+  client id, and adding one answers its secret.
   An app trades its end user's ID token for a platform token at the token exchange (RFC 8693),
   authenticating with HTTP Basic (RFC 6749, section 2.3.1) as an app the project lists. The ID
   token is checked with `jsonwebtoken`: RS256 only, whatever its header says, with the key its key
@@ -495,9 +530,9 @@ no I/O to port and only `domain` and `adapters`, and its `mod.rs` is its public 
   answers the same `401`, also once a check of a later transaction of the route fails, and a
   request with `console`'s cookie is refused there. Interface:
   `platform_router`, `governance_router`, `PgIdentity`, `EgressApi`, `Console`, `Address`,
-  `Lifetime`, `ProjectAdmin`,
-  `console_admin`, `EmptyBody`, `Bearer`, `Acting`, `Caller`, `ActingError`, `EndUser`,
-  `token_counts`, `Signing`, `TokenKeys` and `TokenLifetime`.
+  `Lifetime`, `Governor`, `governed`, `Governing`, `Clients`, `read_clients`, `EmptyBody`,
+  `Bearer`, `Acting`, `Caller`, `ActingError`, `EndUser`, `token_counts`, `Signing`, `TokenKeys`
+  and `TokenLifetime`.
 - **credentials** owns `connector_credential`: whether a live credential is entered for each
   connector of a project, by the connector's name, so it outlives versions, who entered it and
   when, and once revoked, who revoked it, when, and when `vault` deleted it; never its bytes. An

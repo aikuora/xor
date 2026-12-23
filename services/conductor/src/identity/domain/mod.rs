@@ -1,12 +1,19 @@
 //! Identity's rules, without I/O: what a browser's cookie holds, what a sign-in is for, how long a
 //! sign-in and a session last, how many refused sign-ins a person may leave in the record, when
-//! an admin act may be performed and what it is about, and what the token exchange trades and
-//! issues.
+//! an admin act may be performed and what it is about, what the token exchange trades and issues,
+//! the governance clients the installer registered, and what a client's sign-in carries and
+//! trades.
 
 mod acts;
+mod clients;
+mod codes;
 mod tokens;
 
 pub use acts::{Act, ActKind, ActRefusal, ActState, Target};
+pub use clients::{Client, Clients, Redirect, Requested};
+pub use codes::{
+    CODE_SECONDS, challenge_of, code_grant, governance_audience, is_challenge, is_state,
+};
 pub use tokens::{
     ACCESS_TOKEN_TYPE, AppCredentials, GRANT_TYPE, ID_TOKEN_TYPE, OAuthError, PLATFORM_TOKEN_TYPE,
     PlatformClaims, ProviderClaims, Standing, TokenLifetime, after_sign_out, audience, expiry,
@@ -109,6 +116,9 @@ pub enum Purpose {
     SignIn,
     /// Signing a session's person in again for one act of that session.
     Reauthenticate { session: SessionId, act: ActId },
+    /// Signing the person who asked an act with a governance token in again for it, through the
+    /// client that asked.
+    Act(ActId),
 }
 
 impl Purpose {
@@ -116,8 +126,13 @@ impl Purpose {
         match self {
             Self::Redeem(_) => "redeem",
             Self::SignIn => "sign_in",
-            Self::Reauthenticate { .. } => "reauthenticate",
+            Self::Reauthenticate { .. } | Self::Act(_) => "reauthenticate",
         }
+    }
+
+    /// Whether the person must authenticate again now, whatever session the provider holds.
+    pub fn reauthenticates(&self) -> bool {
+        matches!(self, Self::Reauthenticate { .. } | Self::Act(_))
     }
 }
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Governance",
-    "description": "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every route that needs a person checks the session and the project-admin role again and refuses a bearer token, and every request that changes something comes from the platform's own origin with a JSON body.",
+    "description": "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. A governance client the installer registered sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token or a session cookie, never both, and checks it and the project-admin role again; every request with a session cookie that changes something comes from the platform's own origin, and every body but the code trade's is JSON.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -12,7 +12,7 @@
   "paths": {
     "/v1/projects/{project_id}/acts": {
       "post": {
-        "summary": "Asks for an act, answered with the sign-in to make for it at the session person's provider,\nwhich asks them to authenticate again now.",
+        "summary": "Asks for an act. In a session, it is answered with the sign-in to make for it at the session\nperson's provider, which asks them to authenticate again now; with a governance token, its\nclient sends its person to `authorize` with the act.",
         "operationId": "askAct",
         "parameters": [
           {
@@ -43,7 +43,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "`__Host-xor_sign_in`, for 10 minutes."
+                "description": "`__Host-xor_sign_in`, for 10 minutes, when a session asked it."
               }
             },
             "content": {
@@ -65,7 +65,7 @@
             }
           },
           "401": {
-            "description": "No session of this project's console.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -75,7 +75,7 @@
             }
           },
           "403": {
-            "description": "Not from the platform's own console, or the session's person is not a project admin.",
+            "description": "A session's request not from the platform's own console, or its person is not a project admin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -107,6 +107,9 @@
         },
         "security": [
           {
+            "governance": []
+          },
+          {
             "session": []
           }
         ]
@@ -114,7 +117,7 @@
     },
     "/v1/projects/{project_id}/acts/{act_id}/perform": {
       "post": {
-        "summary": "Performs an act of this session, once, within 5 minutes of the sign-in made for it.",
+        "summary": "Performs an act once, within 5 minutes of the sign-in made for it: a session's act by the same\nsession, a governance token's by a governance token of its person, with the code of the\nsign-in made for it through that token's client and the verifier of its challenge.",
         "operationId": "performAct",
         "parameters": [
           {
@@ -168,7 +171,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -178,7 +181,7 @@
             }
           },
           "403": {
-            "description": "Not from the platform's own console, not a project admin, or without a sign-in made for the act after it was asked for in the last 5 minutes.",
+            "description": "A session's request not from the platform's own console, not a project admin, without a sign-in made for the act after it was asked for in the last 5 minutes, or, for a governance token's act, without the unspent code of that sign-in through the token's client and its verifier.",
             "content": {
               "application/json": {
                 "schema": {
@@ -188,7 +191,7 @@
             }
           },
           "404": {
-            "description": "No such act of this session; for revoking, the connector or the model provider has no live credential; for adding an app, the project does not trust its issuer; for removing one, the project does not list it.",
+            "description": "No such act of this session, or of this person's governance tokens; for revoking, the connector or the model provider has no live credential; for adding an app, the project does not trust its issuer; for removing one, the project does not list it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -250,6 +253,9 @@
         },
         "security": [
           {
+            "governance": []
+          },
+          {
             "session": []
           }
         ]
@@ -282,7 +288,7 @@
             }
           },
           "401": {
-            "description": "No session of this project, or a bearer token in its place.",
+            "description": "No governance token or session of this project, or both.",
             "content": {
               "application/json": {
                 "schema": {
@@ -304,9 +310,153 @@
         },
         "security": [
           {
+            "governance": []
+          },
+          {
             "session": []
           }
         ]
+      }
+    },
+    "/v1/projects/{project_id}/authorize": {
+      "get": {
+        "summary": "Starts the sign-in a registered governance client asks for: the browser goes to the provider\nwith the sign-in cookie set, and the callback sends it back to the client's redirect address\nwith a one-time code and the client's `state`. With `act`, the act's person signs in again now,\nat their own provider. An unknown client, or a redirect address it did not register, is\nrefused here and the browser is sent nowhere.",
+        "operationId": "authorize",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "The client, as the installer registered it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "description": "One of the client's redirect addresses; one on the loopback matches on any port.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Sent back to the redirect address as it came.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "The SHA-256 of the client's verifier, in unpadded base64url.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 43,
+              "minLength": 43
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The one PKCE method a client may use (RFC 7636, section 4.2).",
+              "enum": [
+                "S256"
+              ]
+            }
+          },
+          {
+            "name": "issuer",
+            "in": "query",
+            "description": "The provider to sign in at; the project's only one when not named. An act's sign-in is\nmade at its person's own, whatever this says.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "login_hint",
+            "in": "query",
+            "description": "Whom the provider should sign in, passed to it as it came.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          },
+          {
+            "name": "invitation",
+            "in": "query",
+            "description": "The token of an invitation the sign-in redeems.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "act",
+            "in": "query",
+            "description": "The act, asked with a governance token of this client, the sign-in is made for.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the provider, with the sign-in cookie set; or, when the sign-in cannot start, back to the redirect address with `error=access_denied`, a `reason` (`sign-in` for no such invitation, `act` for no act of this client waiting, `provider` otherwise) and the client's `state`.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The provider's authorization endpoint, or the client's redirect address."
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`__Host-xor_sign_in`, for 10 minutes, when the sign-in started."
+              }
+            }
+          },
+          "400": {
+            "description": "No such client, a redirect address it did not register, or not one such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{project_id}/changes": {
@@ -336,7 +486,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -367,6 +517,9 @@
           }
         },
         "security": [
+          {
+            "governance": []
+          },
           {
             "session": []
           }
@@ -400,7 +553,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -421,6 +574,9 @@
           }
         },
         "security": [
+          {
+            "governance": []
+          },
           {
             "session": []
           }
@@ -454,7 +610,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -476,9 +632,192 @@
         },
         "security": [
           {
+            "governance": []
+          },
+          {
             "session": []
           }
         ]
+      }
+    },
+    "/v1/projects/{project_id}/governance": {
+      "get": {
+        "summary": "The governance token's person and project, and the client it was issued to.",
+        "operationId": "readGovernor",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The token's person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Governor"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No governance token of this project that counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's person is no longer a project admin of the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "governance": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/governance/sign-out": {
+      "post": {
+        "summary": "Ends the governance token it comes with or, with `all`, every governance token of its person in\nthe project, through any client: none of them governs afterwards. Platform tokens and console\nsessions stay.",
+        "operationId": "signOutGovernance",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceSignOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed out."
+          },
+          "400": {
+            "description": "Not one such request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No governance token of this project that counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token's person is no longer a project admin of the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "governance": []
+          }
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/governance/token": {
+      "post": {
+        "summary": "Trades a sign-in's one-time code for a governance token of its person in the project, once,\nwithin 60 seconds, with the redirect address and client it was sent to and the verifier of the\nsign-in's challenge. It takes no credential of a browser or an app: the code and its verifier\nare the proof. An act's code is never traded; its act is performed with it.",
+        "operationId": "tradeCode",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeTrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A governance token of the person; no cache keeps it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not the trade's form, or a code that trades for nothing: unknown, spent, expired, sent to another client or address, an act's, without its verifier, or of someone no longer a project admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{project_id}/grants": {
@@ -508,7 +847,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -529,6 +868,9 @@
           }
         },
         "security": [
+          {
+            "governance": []
+          },
           {
             "session": []
           }
@@ -591,7 +933,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -633,6 +975,9 @@
         },
         "security": [
           {
+            "governance": []
+          },
+          {
             "session": []
           }
         ]
@@ -665,7 +1010,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -686,6 +1031,9 @@
           }
         },
         "security": [
+          {
+            "governance": []
+          },
           {
             "session": []
           }
@@ -767,7 +1115,7 @@
             }
           },
           "401": {
-            "description": "No session of this project.",
+            "description": "No governance token or session of this project.",
             "content": {
               "application/json": {
                 "schema": {
@@ -798,6 +1146,9 @@
           }
         },
         "security": [
+          {
+            "governance": []
+          },
           {
             "session": []
           }
@@ -1052,7 +1403,7 @@
     },
     "/v1/sign-in/callback": {
       "get": {
-        "summary": "Where the provider sends the browser back: the sign-in the browser's sign-in cookie holds is\ncompleted, and the browser goes on to the project's console, with a session cookie when one\nopened, or the reason it was refused.",
+        "summary": "Where the provider sends the browser back: the sign-in the browser's sign-in cookie holds is\ncompleted, and the browser goes on to the project's console, with a session cookie when one\nopened, or the reason it was refused; a governance client's sign-in goes back to the client.",
         "operationId": "completeSignIn",
         "parameters": [
           {
@@ -1074,13 +1425,13 @@
         ],
         "responses": {
           "303": {
-            "description": "Completed or refused: to `/console/{project}/`, with `?act=<id>` once an act's sign-in counted, or `?refused=<reason>`.",
+            "description": "Completed or refused: to `/console/{project}/`, with `?act=<id>` once an act's sign-in counted, or `?refused=<reason>`; for a governance client's sign-in, to its redirect address with `code` and its `state`, or with `error=access_denied`, `reason` and its `state`. A reason is `sign-in`, `provider`, `not-admin`, `limited` or `act`.",
             "headers": {
               "Location": {
                 "schema": {
                   "type": "string"
                 },
-                "description": "The project's console."
+                "description": "The project's console, or the governance client's redirect address."
               },
               "Set-Cookie": {
                 "schema": {
@@ -1108,19 +1459,22 @@
     "schemas": {
       "Act": {
         "type": "object",
-        "description": "An act just asked for, with the sign-in to make for it; entering a credential carries the\nticket the sealed credential must name, and the project's public key to seal it for, with its\nid. The answer also sets the sign-in cookie.",
+        "description": "An act just asked for; entering a credential carries the ticket the sealed credential must\nname, and the project's public key to seal it for, with its id. Asked in a session, it carries\nthe sign-in to make for it, and the answer also sets the sign-in cookie; asked with a\ngovernance token, the client sends its person to the governance API's `authorize` with the act.",
         "required": [
           "id",
           "kind",
           "ticket",
           "key",
-          "public_key",
-          "authorization_url"
+          "public_key"
         ],
         "properties": {
           "authorization_url": {
-            "type": "string",
-            "format": "uri"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Where to sign in again for the act, only when a session asked it."
           },
           "id": {
             "type": "string",
@@ -1180,8 +1534,25 @@
       },
       "ActPayload": {
         "type": "object",
-        "description": "What performing an act carries: the sealed credential for `enter_credential`, and nothing for\nany other act.",
+        "description": "What performing an act carries: the sealed credential for `enter_credential`, and nothing for\nany other act; for an act asked with a governance token, also the one-time code of the sign-in\nits client made for it, and the verifier of that sign-in's challenge.",
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code the act's sign-in sent back to the client's redirect address.",
+            "minLength": 1
+          },
+          "code_verifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The verifier of the challenge the client sent with the act's sign-in.",
+            "maxLength": 128,
+            "minLength": 43
+          },
           "sealed": {
             "$ref": "../external/sealed.schema.json"
           }
@@ -1197,12 +1568,16 @@
               "key": "00000000-0000-4000-8000-000000000001",
               "ticket": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
             }
+          },
+          {
+            "code": "Zk3pV0b8Jq1cX2mY7tR4wL9sN6dE5aH0uI3oP8gF2kA",
+            "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
           }
         ]
       },
       "ActRequest": {
         "type": "object",
-        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a connector's credential names the connector,\nentering or revoking a model provider's key names the purpose `model` and the provider's name\nand kind, and adding or removing an app names it. Any other field, an issuer among them, is\nignored: its sign-in is always made at the issuer the session's person signed in through.",
+        "description": "An act to ask for, with what it is about: approving a version's changes names the version and\nits manifest's hash as shown, entering or revoking a connector's credential names the connector,\nentering or revoking a model provider's key names the purpose `model` and the provider's name\nand kind, and adding or removing an app names it. Any other field, an issuer among them, is\nignored: its sign-in is always made at the issuer its person signed in through.",
         "required": [
           "kind"
         ],
@@ -1472,6 +1847,52 @@
             "uses": [
               "notes.create"
             ]
+          }
+        ]
+      },
+      "CodeTrade": {
+        "type": "object",
+        "description": "The trade of a sign-in's one-time code (RFC 6749, section 4.1.3), with the verifier of its\nchallenge (RFC 7636, section 4.5), and nothing else.",
+        "required": [
+          "grant_type",
+          "code",
+          "redirect_uri",
+          "client_id",
+          "code_verifier"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "code_verifier": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 43
+          },
+          "grant_type": {
+            "type": "string",
+            "enum": [
+              "authorization_code"
+            ]
+          },
+          "redirect_uri": {
+            "type": "string",
+            "format": "uri",
+            "description": "The redirect address the code was sent to, as the sign-in named it."
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "client_id": "xor-cli",
+            "code": "Zk3pV0b8Jq1cX2mY7tR4wL9sN6dE5aH0uI3oP8gF2kA",
+            "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            "grant_type": "authorization_code",
+            "redirect_uri": "http://127.0.0.1:53114/callback"
           }
         ]
       },
@@ -1777,6 +2198,108 @@
           }
         ]
       },
+      "GovernanceSignOut": {
+        "type": "object",
+        "description": "A governance sign-out: of the token it comes with, or with `all` of every governance token of\nits person in the project.",
+        "properties": {
+          "all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {
+            "all": true
+          }
+        ]
+      },
+      "GovernanceToken": {
+        "type": "object",
+        "description": "A governance token, answered once and kept nowhere, and the seconds it lasts.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 1
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "access_token": "header.claims.signature",
+            "expires_in": 900,
+            "token_type": "Bearer"
+          }
+        ]
+      },
+      "Governor": {
+        "type": "object",
+        "description": "The governance token's person, as their provider vouched for them and as the project knows\nthem, the project with the name its operator gave it, the client the token was issued to, and\nwhen it expires.",
+        "required": [
+          "project_id",
+          "project_name",
+          "person_id",
+          "issuer",
+          "subject",
+          "client_id",
+          "expires_at"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "examples": [
+          {
+            "client_id": "xor-cli",
+            "expires_at": "2026-12-18T23:00:00Z",
+            "issuer": "https://accounts.acme.example",
+            "person_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "project_name": "notes",
+            "subject": "248289761001"
+          }
+        ]
+      },
       "Grant": {
         "type": "object",
         "description": "One Grant not revoked: what its tool may call, with the values a project admin approved, and\nwhether it applies to the project's newest version.",
@@ -1859,6 +2382,26 @@
             "method": "POST",
             "path": "/notes",
             "tool": "add_note"
+          }
+        ]
+      },
+      "GrantError": {
+        "type": "object",
+        "description": "Why a code traded for nothing, never saying more (RFC 6749, section 5.2).",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "invalid_grant"
+            ]
+          }
+        },
+        "examples": [
+          {
+            "error": "invalid_grant"
           }
         ]
       },
@@ -2291,6 +2834,12 @@
       }
     },
     "securitySchemes": {
+      "governance": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A governance token of one project admin in one project (RFC 9068), which a governance client the installer registered trades a sign-in's one-time code for at `tradeCode`."
+      },
       "session": {
         "type": "apiKey",
         "in": "cookie",

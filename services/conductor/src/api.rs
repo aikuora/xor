@@ -44,6 +44,32 @@ impl Modify for SessionCookie {
     }
 }
 
+/// Declares the governance token a governance client holds, which the governance API's operations
+/// name beside the session cookie.
+struct GovernanceTokens;
+
+impl Modify for GovernanceTokens {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "governance",
+            signed_token(
+                "A governance token of one project admin in one project (RFC 9068), which a governance client the installer registered trades a sign-in's one-time code for at `tradeCode`.",
+            ),
+        );
+    }
+}
+
+/// A JWT conductor signs, sent as `Authorization: Bearer`.
+fn signed_token(description: &str) -> SecurityScheme {
+    let token = HttpBuilder::new()
+        .scheme(HttpAuthScheme::Bearer)
+        .bearer_format("JWT")
+        .description(Some(description))
+        .build();
+    SecurityScheme::Http(token)
+}
+
 /// Declares the end user's platform token, which the end user's operations name, and the app's
 /// HTTP Basic, which the token exchange's operations name.
 struct EndUsers;
@@ -51,14 +77,12 @@ struct EndUsers;
 impl Modify for EndUsers {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         let components = openapi.components.get_or_insert_with(Default::default);
-        let token = HttpBuilder::new()
-            .scheme(HttpAuthScheme::Bearer)
-            .bearer_format("JWT")
-            .description(Some(
+        components.add_security_scheme(
+            "bearer",
+            signed_token(
                 "A platform token of one person in one project, which the token exchange answers.",
-            ))
-            .build();
-        components.add_security_scheme("bearer", SecurityScheme::Http(token));
+            ),
+        );
         let app = HttpBuilder::new()
             .scheme(HttpAuthScheme::Basic)
             .description(Some(
@@ -138,9 +162,9 @@ struct PlatformDocument;
     info(
         title = "Governance",
         version = "0.1.0",
-        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. Every route that needs a person checks the session and the project-admin role again and refuses a bearer token, and every request that changes something comes from the platform's own origin with a JSON body."
+        description = "What a project's admins govern: the sign-in at the project's OIDC providers and its sessions, with the session's person and project; the version that waits with its changes, the project's versions with who approved each, the Grants, each connector's credential, each declared model provider's key, the apps the project trusts, the admin acts a project admin signs in again for (approving a version's changes, entering and revoking a connector's credential or a model provider's key, adding and removing an app), revoking a Grant, and where each revocation stands. A governance client the installer registered sends a person to `authorize`, gets a one-time code back at its redirect address, and trades it with its PKCE verifier at `tradeCode` for a short-lived governance token, read at `readGovernor` and ended at `signOutGovernance`; an act asked with one is performed with the code of a sign-in its client made for that act. Every route that needs a person takes a governance token or a session cookie, never both, and checks it and the project-admin role again; every request with a session cookie that changes something comes from the platform's own origin, and every body but the code trade's is JSON."
     ),
-    modifiers(&SessionCookie)
+    modifiers(&SessionCookie, &GovernanceTokens)
 )]
 struct GovernanceDocument;
 

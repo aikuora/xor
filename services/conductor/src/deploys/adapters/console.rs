@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::http::{PlatformError, internal, platform_error};
-use crate::identity::{self, ApprovalMade, ProjectAdmin};
+use crate::identity::{self, ApprovalMade, Governor};
 use crate::platform::Platform;
 
 use super::super::application::{Listed, WaitingView, versions, waiting_changes};
@@ -149,18 +149,15 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/deployed-versions",
     operation_id = "listVersions",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The project's newest versions, at most 100.", body = DeployedVersionsBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
-async fn versions_handler(
-    State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
-) -> Response {
+async fn versions_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
     let project = &admin.project;
     let (Ok(listed), Ok(approvals)) = (
         versions(&platform.deploys, project).await,
@@ -182,19 +179,16 @@ async fn versions_handler(
     get,
     path = "/v1/projects/{project_id}/changes",
     operation_id = "readWaitingChanges",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The newest version and what of it waits.", body = WaitingBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
         (status = 404, description = "The project has no running version.", body = PlatformError),
     ),
 )]
-async fn waiting_handler(
-    State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
-) -> Response {
+async fn waiting_handler(State(platform): State<Platform>, Governor(admin): Governor) -> Response {
     let found = waiting_changes(&platform.deploys, &platform.governance, &admin.project).await;
     match found {
         Ok(Some(view)) => Json(WaitingBody::from(view)).into_response(),

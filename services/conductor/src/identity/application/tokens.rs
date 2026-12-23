@@ -156,6 +156,7 @@ pub async fn exchange<S: EndUserStore, P: Providers, J: IdTokens, K: Signer, A: 
             id: stamp.id,
             issued: stamp.issued,
             expires,
+            auth_time: None,
         })
         .map_err(|_| ExchangeError::Unsigned)?;
     work.commit().await?;

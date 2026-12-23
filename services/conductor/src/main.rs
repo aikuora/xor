@@ -144,6 +144,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
         console: config.console,
         issuers: config.issuers,
         signing: config.signing,
+        governing: config.governing,
         requests,
         approvals: config.approvals,
         callers: config.callers,

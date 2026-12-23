@@ -66,7 +66,10 @@ impl Default for TokenLifetime {
 }
 
 /// The value of the one field `name` of `fields`; an error when it is there twice.
-fn field<'a>(fields: &'a [(String, String)], name: &str) -> Result<Option<&'a str>, OAuthError> {
+pub(super) fn field<'a>(
+    fields: &'a [(String, String)],
+    name: &str,
+) -> Result<Option<&'a str>, OAuthError> {
     let mut found = fields.iter().filter(|(key, _)| key == name);
     let first = found.next().map(|(_, value)| value.as_str());
     match found.next() {
@@ -76,7 +79,7 @@ fn field<'a>(fields: &'a [(String, String)], name: &str) -> Result<Option<&'a st
 }
 
 /// Refuses a form holding any field but `names`.
-fn only(fields: &[(String, String)], names: &[&str]) -> Result<(), OAuthError> {
+pub(super) fn only(fields: &[(String, String)], names: &[&str]) -> Result<(), OAuthError> {
     if fields
         .iter()
         .any(|(name, _)| !names.contains(&name.as_str()))
@@ -241,9 +244,10 @@ pub fn audience(origin: &str, project: &str) -> String {
     format!("{origin}/v1/projects/{project}")
 }
 
-/// A platform token's claims (RFC 9068): the platform as issuer, the project's address as
-/// audience, the person's id there as subject, the app it was traded through, a random id, and
-/// when it was issued and expires.
+/// The claims of a token the platform signs (RFC 9068): the platform as issuer, the project's
+/// address as audience, the person's id there as subject, the app or governance client it was
+/// issued to, a random id, and when it was issued and expires; a governance token also says when
+/// its person authenticated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformClaims {
     pub issuer: String,
@@ -253,6 +257,7 @@ pub struct PlatformClaims {
     pub id: String,
     pub issued: i64,
     pub expires: i64,
+    pub auth_time: Option<i64>,
 }
 
 /// What the database holds that a platform token is checked against at `now`: the whole second

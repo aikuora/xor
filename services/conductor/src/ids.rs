@@ -1,7 +1,7 @@
 //! Identifiers of projects, runs, approvals, operators, versions, invitations, people, console
-//! sessions, admin acts, Grants, credentials and model keys, agents' sessions, their messages and
-//! revocations: UUIDs in their textual form, checked where they enter, so the rest of the code never
-//! handles a malformed one.
+//! sessions, governance tokens, admin acts, Grants, credentials and model keys, agents' sessions,
+//! their messages and revocations: UUIDs in their textual form, checked where they enter, so the
+//! rest of the code never handles a malformed one.
 
 use std::fmt;
 
@@ -80,6 +80,10 @@ identifier!(
 identifier!(
     /// One admin act a person asked for in console.
     ActId
+);
+identifier!(
+    /// One governance token a governance client was issued, by its `jti`.
+    GovernanceTokenId
 );
 identifier!(
     /// One Grant: what a tool may call at one endpoint, as a project admin approved it.

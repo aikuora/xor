@@ -1,7 +1,7 @@
 //! The stores of conductor's modules, `vault` and `egress`, sessions' turns and the sessions a
 //! run's end moves, and what the operator configured for `console`, for the issuers a project may
-//! trust, for platform tokens, for signed requests and for approvals, shared by every request
-//! handler.
+//! trust, for platform tokens, for governance clients and their tokens, for signed requests and
+//! for approvals, shared by every request handler.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use crate::callers::Callers;
 use crate::credentials::PgCredentials;
 use crate::deploys::PgDeploys;
 use crate::governance::{ApprovalLifetime, PgGovernance};
-use crate::identity::{Console, EgressApi, PgIdentity, Signing};
+use crate::identity::{Console, EgressApi, Governing, PgIdentity, Signing};
 use crate::metering::PgMetering;
 use crate::record::{PgRecord, Turns};
 use crate::requests::Requests;
@@ -51,6 +51,9 @@ pub struct Platform {
     pub issuers: Issuers,
     /// The keys platform tokens are signed with, and how long each lasts.
     pub signing: Signing,
+    /// The governance clients the installer registered, and how long each governance token lasts;
+    /// the platform tokens' keys sign them.
+    pub governing: Governing,
     /// The keys signed requests are signed and checked with.
     pub requests: Requests,
     /// How long an approval waits for its answer.
@@ -67,12 +70,13 @@ pub struct Units {
 }
 
 /// What the operator configured: where `console` is served, the issuers a project may trust, how
-/// platform tokens and signed requests are signed, how long an approval waits, and the keys of the
-/// internal APIs' callers.
+/// platform tokens and signed requests are signed, the governance clients and how long their
+/// tokens last, how long an approval waits, and the keys of the internal APIs' callers.
 pub struct Configured {
     pub console: Console,
     pub issuers: Issuers,
     pub signing: Signing,
+    pub governing: Governing,
     pub requests: Requests,
     pub approvals: ApprovalLifetime,
     pub callers: Callers,
@@ -100,6 +104,7 @@ impl Platform {
             console: configured.console,
             issuers: configured.issuers,
             signing: configured.signing,
+            governing: configured.governing,
             requests: configured.requests,
             approvals: configured.approvals,
             callers: configured.callers,
@@ -122,7 +127,9 @@ pub mod testing {
     use crate::agents::EgressModels;
     use crate::governance::ApprovalLifetime;
     use crate::identity::testing::key_line;
-    use crate::identity::{Address, Console, EgressApi, Lifetime, Signing, TokenKeys};
+    use crate::identity::{
+        Address, Console, EgressApi, Governing, Lifetime, Signing, TokenKeys, read_clients,
+    };
     use crate::record::ModelCallTime;
     use crate::requests::Requests;
     use crate::tenancy::Issuers;
@@ -132,6 +139,13 @@ pub mod testing {
 
     /// The platform's address in tests.
     pub const ORIGIN: &str = "https://xor.acme.example";
+    /// The governance clients tests sign in through: a browser's at its own origin, and a native
+    /// one listening on the loopback.
+    pub const CLIENTS: &str = r#"[
+        {"id": "admin-web", "redirect_uris": ["https://admin.acme.example/signed-in"],
+         "origins": ["https://admin.acme.example"]},
+        {"id": "xor-cli", "redirect_uris": ["http://127.0.0.1/callback"]}
+    ]"#;
     /// An address nothing listens at.
     const NOWHERE: &str = "http://127.0.0.1:1";
     /// The key of conductor's pair with `egress` in tests, which a fake `egress` checks.
@@ -176,11 +190,20 @@ pub mod testing {
             console: console(Lifetime::default()),
             issuers: Issuers::Https,
             signing: signing(),
+            governing: governing(),
             requests,
             approvals: ApprovalLifetime::default(),
             callers: crate::callers::testing::callers(),
         };
         Platform::new(pool, units, configured)
+    }
+
+    /// The tests' governance clients, whose tokens last the default lifetime.
+    pub fn governing() -> Governing {
+        Governing {
+            clients: read_clients(CLIENTS).unwrap(),
+            lifetime: crate::identity::TokenLifetime::default(),
+        }
     }
 
     /// Platform tokens signed with a key made for one test, lasting the default lifetime.

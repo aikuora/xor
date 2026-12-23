@@ -234,6 +234,15 @@ pub fn from_console(headers: &HeaderMap, origin: &str) -> Result<(), Response> {
             "the request does not come from the platform's own console",
         ));
     }
+    json_typed(headers)
+}
+
+/// That a request's body is JSON, which no plain form can send.
+///
+/// # Errors
+///
+/// 415 when its body is not JSON.
+pub fn json_typed(headers: &HeaderMap) -> Result<(), Response> {
     let json = headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

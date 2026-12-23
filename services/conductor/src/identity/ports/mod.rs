@@ -2,40 +2,52 @@
 //! which reaches each OIDC provider; the OIDC relying party, which builds the authorization request
 //! and verifies ID tokens; tenancy, which knows each project's providers and project admins; the
 //! record, which keeps every refused sign-in and redemption; the modules each act's effect is
-//! performed by; and, in `tokens`, what the token exchange and every end user's route need.
+//! performed by; in `tokens`, what the token exchange and every end user's route need; and, in
+//! `clients`, where a governance client's codes and tokens are kept.
 
 use std::future::Future;
 
 use serde_json::{Map, Value};
 
 use crate::database::{StoreError, Work};
-use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId, VersionId};
+use crate::ids::{
+    ActId, GovernanceTokenId, InvitationId, PersonId, ProjectId, SessionId, VersionId,
+};
 
 use super::domain::{Act, ActState, Cookie, Purpose};
 
+mod clients;
 mod effects;
 mod tokens;
 
+pub use clients::{
+    AskedAct, Binding, Counting, GovernanceStore, KeptToken, NewCode, NewToken, Spend, Spent,
+};
 pub use effects::{EffectRefusal, Effects};
 pub use tokens::{
     AppFound, Apps, EndUserRow, EndUserStore, IdTokens, PersonTokens, Signer, Stamp, Unsigned,
 };
 
-/// A sign-in about to start: the provider, what the authorization request made, and its purpose.
+/// A sign-in about to start: the provider, what the authorization request made, its purpose, and
+/// the governance client it ends at, when one asked for it.
 pub struct NewSignIn<'a> {
     pub issuer: &'a str,
     pub state: &'a str,
     pub nonce: &'a str,
     pub verifier: &'a str,
     pub purpose: &'a Purpose,
+    pub client: Option<&'a Binding>,
 }
 
-/// A sign-in whose callback came back to the browser that started it, now used.
+/// A sign-in whose callback came back to the browser that started it, now used: its row, and what
+/// it was started with.
 pub struct SignIn {
+    pub id: String,
     pub issuer: String,
     pub nonce: String,
     pub verifier: String,
     pub purpose: Purpose,
+    pub client: Option<Binding>,
 }
 
 /// Someone a project knows, by the issuer that vouched for them and their subject there.
@@ -71,6 +83,21 @@ pub struct ApprovalMade {
     pub at: String,
 }
 
+/// Who asks an act: a console session, or a governance token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker<'a> {
+    Session(&'a SessionId),
+    Token(&'a GovernanceTokenId),
+}
+
+/// Whose act is looked up: one a console session asked, or one a governance token of this person
+/// asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActOf<'a> {
+    Session(&'a SessionId),
+    Person(&'a PersonId),
+}
+
 /// An act just asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewAct {
@@ -88,6 +115,13 @@ pub trait ActClaim: Send {
 
     /// Marks the act performed.
     fn perform(self) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Spends the code of a sign-in made for this act, unexpired and unspent, for the client and
+    /// with the verifier `spend` names; whether there was one.
+    fn spend_code(
+        &mut self,
+        spend: &Spend<'_>,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 pub trait IdentityStore: Sync {
@@ -151,11 +185,11 @@ pub trait IdentityStore: Sync {
         id: &SessionId,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Keeps `act`, which `session`'s person asks for, with a ticket when its kind has one.
+    /// Keeps `act`, which `person` asks for as `asker`, with a ticket when its kind has one.
     fn create_act(
         &self,
         project: &ProjectId,
-        session: &Session,
+        asker: (Asker<'_>, &PersonId),
         act: &Act,
     ) -> impl Future<Output = Result<NewAct, StoreError>> + Send;
 
@@ -165,11 +199,11 @@ pub trait IdentityStore: Sync {
         project: &ProjectId,
     ) -> impl Future<Output = Result<Vec<ApprovalMade>, StoreError>> + Send;
 
-    /// The act `act` of `session`, held until the claim ends; `None` for another session's.
+    /// The act `act` of `of`, held until the claim ends; `None` for anyone else's.
     fn act(
         &self,
         project: &ProjectId,
-        session: &SessionId,
+        of: ActOf<'_>,
         act: &ActId,
     ) -> impl Future<Output = Result<Option<(ActState, Self::Claim)>, StoreError>> + Send;
 }
@@ -228,6 +262,9 @@ pub struct Request<'a> {
     pub redirect_uri: &'a str,
     /// Whether the person must authenticate again now, whatever session the provider holds.
     pub reauthenticate: bool,
+    /// Whom the provider should sign in, as a governance client named them (`OpenID` Connect
+    /// Core, section 3.1.2.1).
+    pub login_hint: Option<&'a str>,
 }
 
 /// Where to send the browser, and the random values the request carries, which the sign-in keeps.
@@ -279,6 +316,9 @@ pub trait RelyingParty: Sync {
     ///
     /// When it is not, naming the key id it carries when the key set lacks it.
     fn verify(&self, id_token: &str, expected: &Expected<'_>) -> Result<Verified, Unverified>;
+
+    /// A one-time code for a governance client: 32 random bytes, in unpadded base64url.
+    fn code(&self) -> String;
 }
 
 /// Why a project's provider is not one to sign in through.

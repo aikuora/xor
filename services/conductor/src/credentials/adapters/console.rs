@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::http::{PlatformError, internal};
-use crate::identity::ProjectAdmin;
+use crate::identity::Governor;
 use crate::platform::Platform;
 
 use protocol::{ModelProvider, ProviderKind};
@@ -165,17 +165,17 @@ pub fn router() -> OpenApiRouter<Platform> {
     get,
     path = "/v1/projects/{project_id}/connectors",
     operation_id = "listConnectorCredentials",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The connectors.", body = ConnectorsBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn connectors_handler(
     State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
+    Governor(admin): Governor,
 ) -> Response {
     let Ok(found) = connectors(&platform.credentials, &platform.deploys, &admin.project).await
     else {
@@ -193,17 +193,17 @@ async fn connectors_handler(
     get,
     path = "/v1/projects/{project_id}/model-providers",
     operation_id = "listModelProviders",
-    security(("session" = [])),
+    security(("governance" = []), ("session" = [])),
     params(("project_id" = String, Path, format = "uuid")),
     responses(
         (status = 200, description = "The model providers.", body = ModelProvidersBody),
-        (status = 401, description = "No session of this project.", body = PlatformError),
+        (status = 401, description = "No governance token or session of this project.", body = PlatformError),
         (status = 403, description = "The session's person is not a project admin of the project.", body = PlatformError),
     ),
 )]
 async fn model_providers_handler(
     State(platform): State<Platform>,
-    ProjectAdmin(admin): ProjectAdmin,
+    Governor(admin): Governor,
 ) -> Response {
     let found = model_providers(&platform.credentials, &platform.deploys, &admin.project).await;
     let Ok(found) = found else {

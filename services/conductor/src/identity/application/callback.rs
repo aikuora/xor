@@ -1,14 +1,14 @@
 //! The provider's callback: the sign-in the browser's cookie holds, the code exchanged through
-//! `egress`, the ID token verified, and then the invitation redeemed, the session opened, the
-//! person refused and recorded, or the act reauthenticated.
+//! `egress`, the ID token verified, and then the invitation redeemed, the session opened or the
+//! governance client's code issued, the person refused and recorded, or the act reauthenticated.
 
 use crate::database::StoreError;
-use crate::ids::{ActId, InvitationId, ProjectId, SessionId};
+use crate::ids::{ActId, InvitationId, PersonId, ProjectId, SessionId};
 
 use super::super::domain::{ActRefusal, Cookie, Purpose, REFUSAL_PERIOD_SECONDS, refusal_recorded};
 use super::super::ports::{
-    ActClaim, Exchange, Expected, IdentityStore, Providers, Refusals, RelyingParty, Session,
-    SignIn, Tenants, Tokens, Unverified, Verified,
+    ActClaim, ActOf, Binding, Exchange, Expected, GovernanceStore, IdentityStore, NewCode, Person,
+    Providers, Refusals, RelyingParty, Session, SignIn, Tenants, Tokens, Unverified, Verified,
 };
 use super::{Console, Ports};
 
@@ -26,6 +26,16 @@ pub enum Landing {
     Session(Cookie),
     /// The act was reauthenticated, and may be performed now.
     Act(ActId),
+    /// The one-time code a governance client trades, or performs its act with.
+    Code(String),
+}
+
+/// What a callback did: the governance client its sign-in ends at, when one started it, and where
+/// it leads, or why it opened nothing.
+#[derive(Debug)]
+pub struct Completed {
+    pub client: Option<Binding>,
+    pub landing: Result<Landing, CallbackRefusal>,
 }
 
 /// Why a callback opened nothing.
@@ -43,41 +53,89 @@ pub enum CallbackRefusal {
     Limited,
     #[error("the sign-in made for the act does not count: {0}")]
     Act(#[from] ActRefusal),
-    #[error("the act's session ended, or someone else signed in for it")]
+    #[error("the act's session or token ended, or someone else signed in for it")]
     Session,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 /// Completes the sign-in `cookie` holds, which only the browser that started it has.
-pub async fn callback<S: IdentityStore, P: Providers, R: RelyingParty, T: Tenants, F: Refusals>(
+pub async fn callback<S, P, R, T, F>(
     ports: &Ports<'_, S, P, R, T, F>,
     console: &Console,
     cookie: &Cookie,
     returned: &Returned<'_>,
-) -> Result<Landing, CallbackRefusal> {
-    let sign_in = ports
-        .store
-        .use_sign_in(cookie, returned.state)
-        .await?
-        .ok_or(CallbackRefusal::SignIn)?;
-    let code = returned.code.ok_or(CallbackRefusal::Provider)?;
-    let project = &cookie.project;
-    let (tokens, verified) = exchanged(ports, console, project, &sign_in, code).await?;
+) -> Completed
+where
+    S: IdentityStore + GovernanceStore,
+    P: Providers,
+    R: RelyingParty,
+    T: Tenants,
+    F: Refusals,
+{
+    let sign_in = match ports.store.use_sign_in(cookie, returned.state).await {
+        Ok(Some(sign_in)) => sign_in,
+        Ok(None) => return refused(CallbackRefusal::SignIn),
+        Err(error) => return refused(error.into()),
+    };
+    let landing = complete(ports, console, (&cookie.project, &sign_in), returned.code).await;
+    Completed {
+        client: sign_in.client,
+        landing,
+    }
+}
+
+/// A callback that found no sign-in, so no client either.
+fn refused(refusal: CallbackRefusal) -> Completed {
+    Completed {
+        client: None,
+        landing: Err(refusal),
+    }
+}
+
+/// The sign-in completed for its purpose, once the provider's code trades for an ID token.
+async fn complete<S, P, R, T, F>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    console: &Console,
+    (project, sign_in): (&ProjectId, &SignIn),
+    code: Option<&str>,
+) -> Result<Landing, CallbackRefusal>
+where
+    S: IdentityStore + GovernanceStore,
+    P: Providers,
+    R: RelyingParty,
+    T: Tenants,
+    F: Refusals,
+{
+    let code = code.ok_or(CallbackRefusal::Provider)?;
+    let (tokens, verified) = exchanged(ports, console, project, sign_in, code).await?;
     let person = (sign_in.issuer.as_str(), verified.subject.as_str());
+    let admitted = (project, person);
     match &sign_in.purpose {
         Purpose::Reauthenticate { session, act } => {
             reauthenticated(ports, project, (session, act), &sign_in.issuer, &verified).await
         }
-        Purpose::Redeem(invitation) => {
-            if redeem(ports, project, invitation, person).await? {
-                open(ports, console, project, person, &tokens).await
-            } else {
-                admit(ports, console, project, person, &tokens).await
-            }
+        Purpose::Act(act) => act_code(ports, (project, sign_in), act, &verified).await,
+        Purpose::Redeem(_) | Purpose::SignIn => {
+            entered(ports, admitted, &sign_in.purpose).await?;
+            land(ports, console, (admitted, sign_in), (&tokens, &verified)).await
         }
-        Purpose::SignIn => admit(ports, console, project, person, &tokens).await,
     }
+}
+
+/// Names the person a project admin when `purpose` redeems an invitation no one has redeemed yet,
+/// and admits them only as one otherwise.
+async fn entered<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    (project, person): (&ProjectId, (&str, &str)),
+    purpose: &Purpose,
+) -> Result<(), CallbackRefusal> {
+    if let Purpose::Redeem(invitation) = purpose
+        && redeem(ports, project, invitation, person).await?
+    {
+        return Ok(());
+    }
+    admit(ports, (project, person)).await
 }
 
 /// The provider's tokens for `code`, which `egress` exchanges with the sign-in's verifier, and
@@ -149,17 +207,14 @@ async fn verify<S, P: Providers, R: RelyingParty, T, F>(
     }
 }
 
-/// A session for someone who already is a project admin; anyone else is refused, and recorded by
-/// issuer and subject until the period's refusals are spent, without becoming a person.
-async fn admit<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
+/// Someone who already is a project admin; anyone else is refused, and recorded by issuer and
+/// subject until the period's refusals are spent, without becoming a person.
+async fn admit<S, P, R, T: Tenants, F: Refusals>(
     ports: &Ports<'_, S, P, R, T, F>,
-    console: &Console,
-    project: &ProjectId,
-    person: (&str, &str),
-    tokens: &Tokens,
-) -> Result<Landing, CallbackRefusal> {
+    (project, person): (&ProjectId, (&str, &str)),
+) -> Result<(), CallbackRefusal> {
     if ports.tenants.is_admin(project, person).await? {
-        return open(ports, console, project, person, tokens).await;
+        return Ok(());
     }
     let recorded = ports
         .refusals
@@ -198,17 +253,21 @@ async fn redeem<S: IdentityStore, P, R, T: Tenants, F: Refusals>(
     Ok(true)
 }
 
-/// Opens a session of the person, keeping the provider's tokens.
-async fn open<S: IdentityStore, P, R, T, F>(
+/// The admitted person, as a person of the project: a session of theirs opened, keeping the
+/// provider's tokens, or, for a governance client, the code it trades for a governance token,
+/// which keeps none.
+async fn land<S: IdentityStore + GovernanceStore, P, R: RelyingParty, T, F>(
     ports: &Ports<'_, S, P, R, T, F>,
     console: &Console,
-    project: &ProjectId,
-    person: (&str, &str),
-    tokens: &Tokens,
+    ((project, person), sign_in): ((&ProjectId, (&str, &str)), &SignIn),
+    (tokens, verified): (&Tokens, &Verified),
 ) -> Result<Landing, CallbackRefusal> {
     let mut work = ports.store.begin(project).await?;
     let person = ports.store.person(&mut work, project, person).await?;
     work.commit().await?;
+    if sign_in.client.is_some() {
+        return coded(ports, (project, sign_in), &person.id, verified.auth_time).await;
+    }
     let secret = ports
         .store
         .open_session(project, &person.id, tokens, console.lifetime.seconds())
@@ -217,6 +276,24 @@ async fn open<S: IdentityStore, P, R, T, F>(
         project: project.clone(),
         secret,
     }))
+}
+
+/// A one-time code for the client of `sign_in`, kept bound to it for `person`.
+async fn coded<S: GovernanceStore, P, R: RelyingParty, T, F>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    (project, sign_in): (&ProjectId, &SignIn),
+    person: &PersonId,
+    auth_time: Option<i64>,
+) -> Result<Landing, CallbackRefusal> {
+    let code = ports.relying.code();
+    let kept = NewCode {
+        sign_in: &sign_in.id,
+        person,
+        auth_time,
+        code: &code,
+    };
+    ports.store.issue_code(project, kept).await?;
+    Ok(Landing::Code(code))
 }
 
 /// The act's session, once the person who signed in for it is its own, still a project admin.
@@ -256,10 +333,66 @@ async fn reauthenticated<S: IdentityStore, P, R, T: Tenants, F>(
         .ok_or(CallbackRefusal::Act(ActRefusal::NotReauthenticated))?;
     let (state, claim) = ports
         .store
-        .act(project, &session.id, act)
+        .act(project, ActOf::Session(&session.id), act)
         .await?
         .ok_or(CallbackRefusal::Session)?;
     state.accepts(auth_time)?;
     claim.reauthenticated(auth_time).await?;
     Ok(Landing::Act(act.clone()))
+}
+
+/// Keeps when the person who asked the act with a governance token authenticated for it, once it
+/// is after the act was asked for, and issues the code its client performs it with.
+async fn act_code<S: IdentityStore + GovernanceStore, P, R: RelyingParty, T: Tenants, F>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    (project, sign_in): (&ProjectId, &SignIn),
+    act: &ActId,
+    verified: &Verified,
+) -> Result<Landing, CallbackRefusal> {
+    let person = act_asker(ports, (project, sign_in), act, &verified.subject).await?;
+    let auth_time = verified
+        .auth_time
+        .ok_or(CallbackRefusal::Act(ActRefusal::NotReauthenticated))?;
+    let (state, claim) = ports
+        .store
+        .act(project, ActOf::Person(&person.id), act)
+        .await?
+        .ok_or(CallbackRefusal::Session)?;
+    state.accepts(auth_time)?;
+    claim.reauthenticated(auth_time).await?;
+    coded(ports, (project, sign_in), &person.id, Some(auth_time)).await
+}
+
+/// The person who asked `act` with a governance token, once `subject` is them, signed in at their
+/// own issuer through the client whose token asked it, and they are still a project admin; only
+/// that client, and that person, sign in for it.
+async fn act_asker<S: GovernanceStore, P, R, T: Tenants, F>(
+    ports: &Ports<'_, S, P, R, T, F>,
+    (project, sign_in): (&ProjectId, &SignIn),
+    act: &ActId,
+    subject: &str,
+) -> Result<Person, CallbackRefusal> {
+    let asked = ports
+        .store
+        .asked_act(project, act)
+        .await?
+        .ok_or(CallbackRefusal::Session)?;
+    let client = sign_in
+        .client
+        .as_ref()
+        .map(|client| client.client_id.as_str());
+    let person = asked.person;
+    let own = person.issuer == sign_in.issuer && person.subject == subject;
+    if !own || client != Some(asked.client_id.as_str()) {
+        return Err(CallbackRefusal::Session);
+    }
+    if ports
+        .tenants
+        .is_admin(project, (&person.issuer, &person.subject))
+        .await?
+    {
+        Ok(person)
+    } else {
+        Err(CallbackRefusal::NotAdmin)
+    }
 }
