@@ -23,21 +23,22 @@ impl Call {
     /// The call as it leaves: its request, with its request's facts as its body, once its body
     /// holds exactly those facts in canonical form; an empty body for a call without facts.
     pub fn leaving(&self) -> Result<Self, NotItsFacts> {
-        let declared = self.request.declaration.as_ref();
+        let named = &self.request.call;
+        let declared = named.declaration.as_ref();
         let read = canonical(&self.body, declared.map(|declared| &declared.body))?;
-        if read != self.request.facts {
+        if read != named.facts {
             return Err(NotItsFacts::Other);
         }
         Ok(Self {
             request: self.request.clone(),
-            body: self.request.facts.clone(),
+            body: named.facts.clone(),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use protocol::Declaration;
+    use protocol::{CallClaims, Declaration};
 
     use super::super::Request;
     use super::*;
@@ -53,16 +54,19 @@ mod tests {
         };
         Call {
             request: Request {
+                signed: "signed".to_owned(),
                 project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-                run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
-                step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
-                sequence: 1,
-                connector: "notes".to_owned(),
-                endpoint: "create".to_owned(),
-                method: "POST".to_owned(),
-                path: "/notes".to_owned(),
-                declaration: Some(declaration),
-                facts: APPROVED.to_owned(),
+                call: CallClaims {
+                    run_id: "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22".to_owned(),
+                    step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
+                    sequence: 1,
+                    connector: "notes".to_owned(),
+                    endpoint: "create".to_owned(),
+                    method: "POST".to_owned(),
+                    path: "/notes".to_owned(),
+                    declaration: Some(declaration),
+                    facts: APPROVED.to_owned(),
+                },
             },
             body: body.to_owned(),
         }
@@ -82,7 +86,7 @@ mod tests {
             );
         }
         let mut empty = call("");
-        empty.request.facts = String::new();
+        empty.request.call.facts = String::new();
         assert_eq!(empty.leaving().map(|left| left.body), Ok(String::new()));
     }
 
@@ -139,13 +143,13 @@ mod tests {
             assert_eq!(call(body).leaving(), Err(undeclared), "{body}");
         }
         let mut spaced = call(APPROVED);
-        spaced.request.facts = r#"{"count": 180, "text": "hello"}"#.to_owned();
+        spaced.request.call.facts = r#"{"count": 180, "text": "hello"}"#.to_owned();
         assert_eq!(spaced.leaving(), Err(NotItsFacts::Other));
         let mut more = call(APPROVED);
-        more.request.facts = r#"{"count":180,"tags":["a"],"text":"hello"}"#.to_owned();
+        more.request.call.facts = r#"{"count":180,"tags":["a"],"text":"hello"}"#.to_owned();
         assert_eq!(more.leaving(), Err(NotItsFacts::Other));
         let mut undeclaring = call(r#"{"Text":"other","count":180,"text":"hello"}"#);
-        undeclaring.request.declaration = None;
+        undeclaring.request.call.declaration = None;
         assert_eq!(undeclaring.leaving(), Err(NotItsFacts::Other));
     }
 

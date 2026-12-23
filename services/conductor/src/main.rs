@@ -18,6 +18,7 @@ mod ids;
 mod metering;
 mod platform;
 mod record;
+mod requests;
 mod runs;
 mod tenancy;
 mod trees;
@@ -109,7 +110,10 @@ fn internal_api(platform: Platform) -> Router {
 
 /// `vault` and `egress`, each reached through one client trusting only the installation's
 /// authority, whose connections and TLS sessions its callers share.
-fn units(config: &ServeConfig) -> Result<platform::Units, ServeError> {
+fn units(
+    config: &ServeConfig,
+    requests: &requests::Requests,
+) -> Result<platform::Units, ServeError> {
     let authority = Authority::read(&config.tls.authority)?;
     let egress = Link::internal(&config.egress_url, &authority)?.with_key(&config.outbound_key);
     Ok(platform::Units {
@@ -117,14 +121,15 @@ fn units(config: &ServeConfig) -> Result<platform::Units, ServeError> {
             Link::internal(&config.vault_url, &authority)?,
             &config.vault_key,
         ),
-        egress: identity::EgressApi::new(egress.clone()),
-        models: agents::EgressModels::new(egress, config.model_calls),
+        egress: identity::EgressApi::new(egress.clone(), requests.clone()),
+        models: agents::EgressModels::new(egress, config.model_calls, requests.clone()),
     })
 }
 
 /// Serves both APIs, the internal ones over TLS; the container's init process stops it.
 async fn serve(config: ServeConfig) -> Result<(), ServeError> {
-    let units = units(&config)?;
+    let requests = requests::Requests::new(config.requests.clone());
+    let units = units(&config, &requests)?;
     let internal = &config.tls.internal;
     let identity = Identity::read(&internal.certificate, &internal.key)?;
     let files = config
@@ -137,6 +142,7 @@ async fn serve(config: ServeConfig) -> Result<(), ServeError> {
         console: config.console,
         issuers: config.issuers,
         signing: config.signing,
+        requests,
         approvals: config.approvals,
         callers: config.callers,
     };

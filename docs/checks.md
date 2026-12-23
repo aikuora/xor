@@ -22,7 +22,7 @@ what its row says.
 | `layers` | in a module of a unit or of `cli`, `domain` using another layer or doing I/O, `application` using `adapters`, `ports` using `application` or `adapters`, or a module using another module's layers instead of its `mod.rs` |
 | `published` | an example in `examples/` without a version of its own, or whose range of `@aikuora/xor` neither a published version, as the registry answers, nor the SDK's next release, worked out from git's history and tags as release-please will, satisfies. A range may so ask for a version not published yet, and a fresh copy cannot install until a maintainer merges the release pull request and that version is published ([how](releases.md#examples-written-for-the-next-release)). It cannot run on a shallow clone or one without the SDK's tags |
 | `osv` | a known vulnerability in a lockfile |
-| `secrets` | a secret anywhere in the history (betterleaks) |
+| `secrets` | a secret anywhere in the history (betterleaks, by `betterleaks.toml`'s rules: its own, except an example signed request whose signature is all zero bytes) |
 | `links`, `diagrams` | a broken link between files, or a Mermaid diagram that does not compile |
 | `workflows` | a workflow file actionlint rejects |
 

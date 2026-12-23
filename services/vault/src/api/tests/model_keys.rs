@@ -5,13 +5,13 @@
 
 use protocol::ProviderKind::{self, Anthropic, Openai};
 use protocol::Purpose;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::database::testing::{OTHER_PROJECT, PROJECT};
 
 use super::{
     CONDUCTOR_KEY, DELETE, EGRESS_KEY, For, Key, OPEN, STORE, Stack, connector, key, model, notes,
-    open, sealed, stack, store, ticket,
+    open, open_with, sealed, signed, stack, store, ticket,
 };
 
 const MAIN: [&str; 3] = [PROJECT, "model", "main"];
@@ -89,7 +89,7 @@ async fn only_egress_opens_a_model_key_in_postgres() {
     let key = key(&stack.vault, PROJECT).await;
     let body = model_key(&key, PROJECT, "main", Anthropic, 1);
     assert_eq!(store(&stack.vault, MAIN, &body).await, 201);
-    let asked = model(PROJECT, "main", Anthropic);
+    let asked = json!({"request": signed(&model(PROJECT, "main", Anthropic))});
     let hidden = secret("main", Anthropic, 1);
     for (bearer, status) in [
         (Some(CONDUCTOR_KEY), 403),
@@ -104,7 +104,7 @@ async fn only_egress_opens_a_model_key_in_postgres() {
         assert_eq!(answer.status, status, "{bearer:?}");
         assert!(!String::from_utf8_lossy(&answer.body).contains(&hidden));
     }
-    assert_eq!(open(&stack.vault, &asked).await.1, Some(hidden));
+    assert_eq!(open_with(&stack.vault, &asked).await.1, Some(hidden));
 }
 
 /// Attack 2: only `conductor` stores or deletes a model key; `egress`, a guessed key and an

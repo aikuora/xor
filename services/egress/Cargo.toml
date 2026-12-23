@@ -18,7 +18,7 @@ link = { workspace = true, features = ["tls", "serve"] }
 rig-core.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-protocol.workspace = true
+protocol = { workspace = true, features = ["signing"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
@@ -27,6 +27,7 @@ utoipa-axum.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+protocol = { workspace = true, features = ["testing"] }
 model = { package = "test-model", path = "../../tools/model" }
 schema = { path = "../../tools/schema" }
 

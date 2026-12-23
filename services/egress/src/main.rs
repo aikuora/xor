@@ -10,6 +10,8 @@ mod calls;
 mod config;
 mod models;
 mod oidc;
+#[cfg(test)]
+mod testing;
 
 use std::sync::Arc;
 
@@ -52,6 +54,7 @@ struct Units {
 /// limits and read for as long as the operator set.
 fn model_ports(config: &Config, units: &Units) -> anyhow::Result<ModelPorts> {
     Ok(CallModel::new(models::Ports {
+        requests: config.requests.clone(),
         records: ConductorRecords::new(units.conductor.clone()),
         keys: VaultKeys::new(units.vault.clone(), &config.vault_key),
         providers: RigProviders::new(&config.model_providers, ANSWER_LIMITS)?,
@@ -75,11 +78,13 @@ async fn main() -> anyhow::Result<()> {
     let identity = Identity::read(&config.tls.certificate, &config.tls.key)?;
     let units = units(&config)?;
     let ports = calls::Ports {
+        requests: config.requests.clone(),
         recorder: ConductorRecorder::new(units.conductor.clone()),
         credentials: VaultCredentials::new(units.vault.clone(), &config.vault_key),
         external: Connectors::new(&config.connectors)?,
     };
     let oidc_ports = oidc::Ports {
+        requests: config.requests.clone(),
         sites: ProviderLinks::new(&config.providers)?,
         secrets: VaultSecrets::new(units.vault.clone(), &config.vault_key),
         clock: Box::new(SystemClock::new()) as Box<dyn oidc::Clock>,

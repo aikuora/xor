@@ -26,6 +26,7 @@ use super::model_calls::{CALL_MODEL, unreached};
 use super::{OUTBOUND_KEY, RECORD_KEY, caller};
 use crate::oidc::{self, Clock, Moment, Oidc, Ports, ProviderLinks, Reach, VaultSecrets};
 use crate::outbound_api;
+use crate::testing::{claims, oidc_request};
 
 const OUTBOUND: &str = "internal/outbound.openapi.json";
 
@@ -161,10 +162,11 @@ async fn secret(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode, Js
     let bearer = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    if bearer != Some(&format!("Bearer {VAULT_KEY}")) || asked["purpose"] != "oidc-client" {
+    let named = claims(&asked["request"]);
+    if bearer != Some(&format!("Bearer {VAULT_KEY}")) || named["purpose"] != "oidc-client" {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "not egress"})));
     }
-    if asked["project_id"] != PROJECT || asked["issuer"] != ISSUER {
+    if named["project_id"] != PROJECT || named["issuer"] != ISSUER {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "none"})));
     }
     (StatusCode::OK, Json(json!({"secret": SECRET})))
@@ -213,6 +215,7 @@ pub async fn reached(reaches: BTreeMap<String, Reach>, vault: &str, clock: &Fake
 async fn unkeyed(reaches: BTreeMap<String, Reach>, vault: &str, clock: &FakeClock) -> Served {
     let providers = oidc::providers(&reaches).unwrap();
     let ports = Ports {
+        requests: crate::testing::checkers(),
         sites: ProviderLinks::new(&providers).unwrap(),
         secrets: VaultSecrets::new(super::local(vault), VAULT_KEY),
         clock: Box::new(clock.clone()) as Box<dyn Clock>,
@@ -263,14 +266,21 @@ pub fn paths(fake: &Fake) -> Vec<String> {
     fake.seen().into_iter().map(|seen| seen.path).collect()
 }
 
+/// The code exchange of `project` with `ISSUER`, with the request `conductor` signed for it.
 pub fn exchange(project: &str) -> Value {
+    exchange_with(project, ISSUER)
+}
+
+/// The code exchange of `project` with `issuer`, with the request `conductor` signed for it.
+pub fn exchange_with(project: &str, issuer: &str) -> Value {
     json!({
         "project_id": project,
-        "issuer": ISSUER,
+        "issuer": issuer,
         "client_id": CLIENT,
         "code": "the-code",
         "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
-        "redirect_uri": "https://xor.acme.example/v1/sign-in/callback"
+        "redirect_uri": "https://xor.acme.example/v1/sign-in/callback",
+        "request": oidc_request(project, issuer)
     })
 }
 
@@ -353,8 +363,7 @@ async fn an_issuer_not_configured_is_refused_as_declared() {
     let other = json!({"issuer": "https://other.example"});
     let answer = egress.call(&PROVIDER, &[], Some(&other)).await.unwrap();
     assert_eq!(answer.status, 404);
-    let mut asked = exchange(PROJECT);
-    asked["issuer"] = "https://other.example".into();
+    let asked = exchange_with(PROJECT, "https://other.example");
     assert_eq!(
         egress.call(&TOKEN, &[], Some(&asked)).await.unwrap().status,
         404

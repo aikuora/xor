@@ -3,7 +3,7 @@
 //! as it comes; an answer that broke is waited for without holding the turn, and one `egress` can
 //! no longer answer is marked uncertain and asked again.
 
-use protocol::{ModelCallRequest, ModelLine};
+use protocol::{ModelCallRequest, ModelClaims, ModelLine};
 
 use super::super::domain::{
     Answer, Attempt, Event, INPUT_TOO_LONG, KeptAttempt, MAX_ATTEMPTS, ModelStep, Next, Seen, Stop,
@@ -228,6 +228,16 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             &turn.done,
             trim,
         );
+        let claims = ModelClaims {
+            session_id: held.session.to_string(),
+            session_step: step.to_string(),
+            provider: agent.provider.clone(),
+            model: agent.model.clone(),
+        };
+        let signed = match self.models.sign(&held.project, claims) {
+            Ok(signed) => signed,
+            Err(error) => return Ok(refused(error)),
+        };
         let request = ModelCallRequest {
             project_id: held.project.to_string(),
             session_id: held.session.to_string(),
@@ -235,6 +245,7 @@ impl<S: Stores, P: Modules, M: Models, C: Clock> Loop<'_, S, P, M, C> {
             agent: turn.agent.clone(),
             provider: agent.provider,
             model: agent.model,
+            request: signed,
             call,
         };
         match self.models.ask(&request).await {

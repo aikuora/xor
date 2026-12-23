@@ -1,13 +1,14 @@
 //! A credential, which never shows itself where it could be logged or printed; the entry a sealed
-//! credential fills in its project, and what `egress` asks of one; and the checks a sealed
-//! credential passes before vault tries to open it.
+//! credential fills in its project, what `egress` asks of one, and the signed request an opening
+//! spends; and the checks a sealed credential passes before vault tries to open it.
 
 use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use protocol::{
-    ISSUER_MAX_CHARS, ProviderKind, Purpose, SEALED_FORMAT, SEALED_MAX_BYTES, Sealed, sealed_info,
+    ISSUER_MAX_CHARS, ProviderKind, Purpose, REQUEST_LEEWAY_SECONDS, SEALED_FORMAT,
+    SEALED_MAX_BYTES, Sealed, sealed_info,
 };
 
 use crate::ids::{ProjectId, lowercase_uuid};
@@ -105,6 +106,25 @@ impl Wanted {
     /// the same name is not this one.
     pub fn fits(&self, envelope: &Envelope) -> bool {
         envelope.kind == self.kind
+    }
+}
+
+/// The signed request an opening spends: its id, and the moment, in seconds since the Unix epoch,
+/// past which no check accepts it, its expiry and the checks' leeway, after which vault forgets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spending {
+    /// The request's `jti`, in lowercase.
+    pub jti: String,
+    pub until: i64,
+}
+
+impl Spending {
+    /// `None` when `jti` is not a UUID.
+    pub fn new(jti: &str, expires: i64) -> Option<Self> {
+        lowercase_uuid(jti).map(|jti| Self {
+            jti,
+            until: expires.saturating_add(REQUEST_LEEWAY_SECONDS),
+        })
     }
 }
 

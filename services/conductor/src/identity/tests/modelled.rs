@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::record::testing::FakeTurns;
+use crate::requests::testing::model_request;
 
 use super::governed::{ADMIN, notes};
 use super::vault::sealed_model;
@@ -119,9 +120,14 @@ impl Platformed {
         self.act(session, &body, |_| json!({})).await
     }
 
-    /// `egress`'s request to record the model call `body`.
+    /// `egress`'s request to record the model call `body`, with the request conductor signed for
+    /// it unless it carries one.
     pub async fn model_call(&self, body: &Value) -> Answer {
-        let call = Call::new("POST", "/internal/v1/model-calls", &[]).json(body);
+        let mut body = body.clone();
+        if body.get("request").is_none() {
+            body["request"] = json!(model_request(&self.platform.requests, &body));
+        }
+        let call = Call::new("POST", "/internal/v1/model-calls", &[]).json(&body);
         self.send_to(&self.internal, RECORD, call).await
     }
 

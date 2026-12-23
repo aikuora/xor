@@ -2,17 +2,11 @@
 
 use super::super::domain::{Answer, Call};
 
+/// The call as the record reads it: its signed request as it came, and its body.
 pub fn call_to_wire(call: &Call) -> protocol::Call {
     protocol::Call {
-        request: call.request.clone(),
+        request: call.request.signed.clone(),
         body: call.body.clone(),
-    }
-}
-
-pub fn call_from_wire(call: protocol::Call) -> Call {
-    Call {
-        request: call.request,
-        body: call.body,
     }
 }
 

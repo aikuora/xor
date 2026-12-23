@@ -1,6 +1,7 @@
 //! The APIs egress serves and their `OpenAPI` documents, built from their routes' own declarations,
 //! so a document cannot differ from the code that answers it. The request the call API carries is
-//! `protocol`'s, the one `conductor` issues with a run's work.
+//! `protocol`'s, the one `conductor` signs with a run's work, whose header and claims the document
+//! gives.
 
 use std::sync::Arc;
 
@@ -20,11 +21,14 @@ use crate::models::{self, ModelPorts};
 use crate::oidc::{self, OidcPorts};
 
 #[derive(OpenApi)]
-#[openapi(info(
-    title = "Signed request",
-    version = "0.3.0",
-    description = "The request for one exact call of a run, naming its sequence within the run, issued by conductor when the run asks for the call, carried by sandbox to egress and by egress to the record and to vault. Not signed yet. Also egress's endpoint that receives a run's call with its request."
-))]
+#[openapi(
+    info(
+        title = "Signed request",
+        version = "0.4.0",
+        description = "The request conductor signs for each call that opens a credential: a run's call, naming its step and its sequence within the run, signed when the run asks for the call and carried by sandbox to egress and by egress to the record and to vault; a session's model call; and a sign-in's code exchange. It is a compact JWS signed with EdDSA under a key egress and vault know by its RFC 7638 thumbprint, typed `request+jwt`, valid 120 seconds from conductor's clock, and checked with 30 seconds of leeway for the checking unit's clock. Also egress's endpoint that receives a run's call with its request."
+    ),
+    components(schemas(protocol::RequestHeader, protocol::RequestClaims))
+)]
 struct SignedRequestDocument;
 
 /// The call API, for `sandbox`: `contracts/internal/signed-request.openapi.json`.
@@ -50,8 +54,8 @@ impl Modify for ConductorKey {
 #[openapi(
     info(
         title = "Outbound requests",
-        version = "0.4.0",
-        description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress; not signed yet."
+        version = "0.5.0",
+        description = "egress's requests to the outside for conductor: a trusted OIDC provider's key set, with its authorization endpoint when a project admin may sign in through it, and the exchange of an authorization code with the project's client secret, which egress opens from vault and which never leaves egress; and a session's model call, recorded through conductor before it leaves, sent with the key vault opens for its provider's name and kind, and answered as the model writes it. Each OIDC provider is reached only at the base URL the operator configured for its issuer, and a key set the operator placed at another origin only at that origin, and each model provider only at its kind's official address or the one the operator set for that kind. Only conductor asks, with the key of its pair with egress. Each code exchange and model call carries the request conductor signed for it, which egress checks before anything else, refusing one whose project, provider, model or issuer differs from the body's."
     ),
     modifiers(&ConductorKey)
 )]

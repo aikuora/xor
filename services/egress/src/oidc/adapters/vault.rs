@@ -25,14 +25,9 @@ impl VaultSecrets {
 }
 
 impl SecretStore for VaultSecrets {
-    async fn client_secret(
-        &self,
-        project_id: &str,
-        issuer: &str,
-    ) -> Result<ClientSecret, PortError> {
-        let asked = protocol::CredentialRequest::OidcClient {
-            project_id: project_id.to_owned(),
-            issuer: issuer.to_owned(),
+    async fn client_secret(&self, request: &str) -> Result<ClientSecret, PortError> {
+        let asked = protocol::CredentialRequest {
+            request: request.to_owned(),
         };
         let body = serde_json::to_vec(&asked).map_err(|_| PortError::Unavailable)?;
         let answer = self

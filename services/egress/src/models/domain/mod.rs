@@ -13,7 +13,7 @@ pub use fingerprint::fingerprint;
 pub use lines::Lines;
 pub use protocol::{
     Choice, FailureCode, Finish, ModelCall, ModelCallRequest, ModelFailure, ModelLine,
-    ModelProvider, ProviderKind, Usage,
+    ProviderKind, Usage,
 };
 use serde_json::Value;
 

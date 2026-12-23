@@ -160,6 +160,7 @@ mod tests {
             "agent": "assistant",
             "provider": {"name": "main", "kind": "anthropic"},
             "model": "claude-sonnet-4-5",
+            "request": "a.signed.request",
         });
         request["call"] = call;
         request

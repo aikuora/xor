@@ -16,7 +16,7 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 
 use crate::governance::{TOOL_NAME_MAX, ToolName};
-use crate::http::{PlatformError, Sent, error, internal, json_body, platform_error, request};
+use crate::http::{PlatformError, Sent, call_claims, error, internal, json_body, platform_error};
 use crate::identity::{Acting, Bearer};
 use crate::ids::{ProjectId, RunId};
 use crate::platform::Platform;
@@ -316,18 +316,16 @@ async fn call_handler(
         endpoint: &asked.endpoint,
         body: &asked.body,
     };
-    let stores = (
-        &platform.runs,
-        &platform,
-        &platform,
-        platform.sessions.as_ref(),
-    );
+    let sessions = platform.sessions.as_ref();
+    let stores = (&platform.runs, &platform, &platform, sessions);
     let decision = match ask_call(stores, (&project, &run), call).await {
         Ok(Decided::Send(sending)) => {
-            let ids = (&project, &run, &sending.step);
             let facts = (sending.body_facts.as_ref(), sending.facts.as_str());
-            let request = request(ids, &sending.endpoint, asked.sequence, facts);
-            protocol::CallDecision::send(request)
+            let named = ((&run, &sending.step), &sending.endpoint, asked.sequence);
+            match platform.requests.sign(&project, call_claims(named, facts)) {
+                Ok(request) => protocol::CallDecision::send(request),
+                Err(_) => return internal(),
+            }
         }
         Ok(Decided::Replay(answer)) => protocol::CallDecision::replay(answer),
         Ok(Decided::Wait) => protocol::CallDecision::wait(),

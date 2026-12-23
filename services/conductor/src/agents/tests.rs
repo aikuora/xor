@@ -33,6 +33,8 @@ use crate::identity::tests::{Answer, Call, Platformed, platformed_with};
 use crate::platform::Platform;
 use crate::platform::testing::OUTBOUND_KEY;
 use crate::record::ModelCallTime;
+use crate::requests::Requests;
+use crate::requests::testing::model_request;
 
 use super::adapters::egress::EgressModels;
 use super::application::{Loop, Taken, claim_turn, take_up};
@@ -110,6 +112,8 @@ struct Script {
 pub struct FakeModels {
     script: Arc<Mutex<Script>>,
     internal: Arc<OnceLock<Router>>,
+    /// conductor's request keys, which sign a call the fake changes as conductor would have.
+    requests: Arc<OnceLock<Requests>>,
 }
 
 async fn send_internal(internal: &Router, path: &str, body: &Value) -> (u16, Value) {
@@ -190,12 +194,14 @@ async fn model_call(State(models): State<FakeModels>, Json(asked): Json<Value>) 
     let mut record = json!({
         "project_id": asked["project_id"], "session_id": asked["session_id"],
         "session_step": asked["session_step"], "agent": asked["agent"],
-        "provider": asked["provider"], "model": asked["model"],
+        "provider": asked["provider"], "model": asked["model"], "request": asked["request"],
         "fingerprint": {"tools": "a".repeat(64), "instructions": "b".repeat(64),
                         "messages": ["c".repeat(64)]}
     });
     if matches!(reply, Reply::Stale) {
         record["model"] = json!("claude-opus-4-1");
+        let requests = models.requests.get().unwrap();
+        record["request"] = json!(model_request(requests, &record));
     }
     let (status, recorded) = send_internal(internal, "/internal/v1/model-calls", &record).await;
     if status != 201 {
@@ -262,6 +268,7 @@ pub async fn agents_platform() -> Agents {
             models: EgressModels::new(
                 crate::platform::testing::local(&base).with_key(OUTBOUND_KEY),
                 ModelCallTime::default(),
+                platform.requests.clone(),
             ),
             streams,
             ..platform
@@ -273,6 +280,10 @@ pub async fn agents_platform() -> Agents {
     models
         .internal
         .set(platformed.internal.clone())
+        .unwrap_or_default();
+    models
+        .requests
+        .set(platformed.platform.requests.clone())
         .unwrap_or_default();
     let admin = platformed.admin(ADMIN).await;
     platformed.deploy(&agents()).await;
@@ -428,13 +439,14 @@ impl Agents {
     /// Records `step`'s model call and its answer, `Recorded.`, as `egress` does.
     pub async fn answered_as_egress(&self, session: &str, step: &str) {
         let internal = self.models.internal.get().unwrap();
-        let record = json!({
+        let mut record = json!({
             "project_id": self.project(), "session_id": session, "session_step": step,
             "agent": "assistant", "provider": {"name": "anthropic", "kind": "anthropic"},
             "model": "claude-sonnet-4-5",
             "fingerprint": {"tools": "a".repeat(64), "instructions": "b".repeat(64),
                             "messages": ["c".repeat(64)]}
         });
+        record["request"] = json!(model_request(&self.platform.requests, &record));
         let (status, recorded) = send_internal(internal, "/internal/v1/model-calls", &record).await;
         assert_eq!(status, 201, "{recorded}");
         let entry = recorded["entry_id"].as_i64().unwrap();

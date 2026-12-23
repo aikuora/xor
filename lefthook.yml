@@ -26,7 +26,7 @@ pre-commit:
 
     # Only the staged changes, with the secret redacted from the output.
     - name: secrets
-      run: betterleaks git --pre-commit --staged --redact --no-banner
+      run: betterleaks git --pre-commit --staged --config betterleaks.toml --redact --no-banner
 
 commit-msg:
   jobs:

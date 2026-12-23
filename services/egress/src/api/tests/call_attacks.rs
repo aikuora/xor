@@ -22,6 +22,7 @@ use tokio::net::TcpListener;
 use super::{RECORD_KEY, SEND_CALL, VAULT_KEY, local};
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
+use crate::testing::signed_call;
 
 /// The notes connector's credential, with characters every encoding writes differently.
 const KEY: &str = "s3cr3t/key+with space&more="; // betterleaks:allow -- this test's made-up key
@@ -145,6 +146,7 @@ async fn egress() -> (EgressPorts, Shared, String) {
     let notes = serve(notes(&seen)).await;
     let connectors = BTreeMap::from([("notes".to_owned(), notes.clone())]);
     let ports = Ports {
+        requests: crate::testing::checkers(),
         recorder: ConductorRecorder::new(local(&platform).with_key(RECORD_KEY)),
         credentials: VaultCredentials::new(local(&platform), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
@@ -152,9 +154,9 @@ async fn egress() -> (EgressPorts, Shared, String) {
     (ports, seen, notes)
 }
 
-/// The call of a tool whose body is `body`, its request naming `APPROVED` as its facts with the
-/// endpoint's declaration of `count` and `text` in the body.
-fn call(body: &str) -> Value {
+/// The call of a tool whose body is `body`, its request, written as its claims, naming `APPROVED`
+/// as its facts with the endpoint's declaration of `count` and `text` in the body.
+fn named_call(body: &str) -> Value {
     json!({
         "request": {
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
@@ -170,6 +172,12 @@ fn call(body: &str) -> Value {
         },
         "body": body
     })
+}
+
+/// The call of a tool whose body is `body`, with the request `conductor` signed for it, naming
+/// `APPROVED` as its facts with the endpoint's declaration of `count` and `text` in the body.
+fn call(body: &str) -> Value {
+    signed_call(&named_call(body))
 }
 
 /// Sends each of `calls` to egress, and checks it is refused with nothing recorded, no credential
@@ -212,11 +220,12 @@ async fn the_approved_fact_beside_another_value_elsewhere_sends_nothing() {
         r#"{"count":180,"text":"hello","text[]":"other"}"#,
         r#"{"count":180,"text":"hello","note":{"text":"other"}}"#,
     ];
-    let mut undeclared = call(r#"{"Text":"other","count":180,"text":"hello"}"#);
+    let mut undeclared = named_call(r#"{"Text":"other","count":180,"text":"hello"}"#);
     undeclared["request"]
         .as_object_mut()
         .unwrap()
         .remove("declaration");
+    let undeclared = signed_call(&undeclared);
     each_sends_nothing(bodies.map(call).into_iter().chain([undeclared])).await;
 }
 

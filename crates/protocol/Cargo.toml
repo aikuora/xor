@@ -6,7 +6,16 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Signing and checking signed requests, for conductor, which signs them, and egress and vault, which
+# check them; sandbox only carries them.
+signing = ["dep:base64", "dep:jsonwebtoken"]
+# Keys for the tests of the units that sign and check requests.
+testing = ["signing"]
+
 [dependencies]
+base64 = { workspace = true, optional = true }
+jsonwebtoken = { workspace = true, optional = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -14,6 +23,8 @@ thiserror.workspace = true
 utoipa.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+jsonwebtoken.workspace = true
 schema = { path = "../../tools/schema" }
 
 [lints]

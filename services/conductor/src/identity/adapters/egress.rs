@@ -1,10 +1,15 @@
 //! `egress`'s outbound requests API, the only way conductor reaches an OIDC provider: a provider's
 //! key set, with its authorization endpoint when one may sign in through it, and the code exchange
-//! with the project's client secret, which `egress` opens and conductor never sees.
+//! with the project's client secret, which `egress` opens and conductor never sees, asked with the
+//! request conductor signs for that exchange.
 
 use link::Link;
-use protocol::{OidcProvider, OidcProviderRequest, OidcToken, OidcTokenRequest};
+use protocol::{
+    OidcClaims, OidcProvider, OidcProviderRequest, OidcToken, OidcTokenRequest, RequestPurpose,
+};
 use serde_json::Value;
+
+use crate::requests::Requests;
 
 use super::super::ports::{Discovered, EgressError, Exchange, Providers, Tokens};
 
@@ -19,12 +24,13 @@ const REFUSED: u16 = 422;
 #[derive(Clone)]
 pub struct EgressApi {
     client: Link,
+    requests: Requests,
 }
 
 impl EgressApi {
-    /// `egress` through `client`.
-    pub fn new(client: Link) -> Self {
-        Self { client }
+    /// `egress` through `client`, each code exchange asked with a request signed by `requests`.
+    pub fn new(client: Link, requests: Requests) -> Self {
+        Self { client, requests }
     }
 }
 
@@ -72,6 +78,13 @@ impl Providers for EgressApi {
     }
 
     async fn exchange(&self, exchange: &Exchange<'_>) -> Result<Tokens, EgressError> {
+        let purpose = RequestPurpose::OidcClient(OidcClaims {
+            issuer: exchange.issuer.to_owned(),
+        });
+        let request = self
+            .requests
+            .sign(exchange.project, purpose)
+            .map_err(|_| EgressError::Unavailable)?;
         let asked = OidcTokenRequest {
             project_id: exchange.project.to_string(),
             issuer: exchange.issuer.to_owned(),
@@ -79,6 +92,7 @@ impl Providers for EgressApi {
             code: exchange.code.to_owned(),
             verifier: exchange.verifier.to_owned(),
             redirect_uri: exchange.redirect_uri.to_owned(),
+            request,
         };
         let answer = self
             .client

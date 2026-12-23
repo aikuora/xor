@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Work",
-    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key.",
+    "description": "sandbox asks conductor which projects have work, then for a project's next run or build, asks before each call a run makes whether it may leave and with which request, signed by conductor, which sandbox carries to egress as it is, and returns how each run and build ended. A build sends the component it compiled, then its result, which names that component's SHA-256; a run names its version and that SHA-256, and sandbox reads the version's component when it has not kept it compiled. Only sandbox's main process, with its key, reads which projects have work, and each project's routes answer only that project's process, with the project's own key.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/internal/v1/projects/{project_id}/builds/next": {
@@ -789,36 +789,17 @@
             ]
           },
           "request": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Request"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "string",
+            "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
+            "maxLength": 197632,
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           }
         },
         "additionalProperties": false,
         "examples": [
           {
             "decision": "send",
-            "request": {
-              "connector": "notes",
-              "declaration": {
-                "body": [
-                  "text"
-                ]
-              },
-              "endpoint": "create",
-              "facts": "{\"text\":\"hello\"}",
-              "method": "POST",
-              "path": "/notes",
-              "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-              "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-              "sequence": 1,
-              "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
-            }
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyIsImRlY2xhcmF0aW9uIjp7ImJvZHkiOlsidGV4dCJdfSwiZmFjdHMiOiJ7XCJ0ZXh0XCI6XCJoZWxsb1wifSJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           },
           {
             "answer": {
@@ -833,32 +814,6 @@
           {
             "decision": "refused",
             "reason": "diverged"
-          }
-        ]
-      },
-      "Declaration": {
-        "type": "object",
-        "description": "What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with\nit: the facts that travel in the body, the one place a run's call carries facts.",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The name of each fact the endpoint declares in the body, the only fields a body may hold; at\nmost 64, as many as an endpoint may declare.",
-            "maxItems": 64,
-            "uniqueItems": true
-          }
-        },
-        "additionalProperties": false,
-        "examples": [
-          {
-            "body": [
-              "text"
-            ]
           }
         ]
       },
@@ -900,103 +855,6 @@
             "projects": [
               "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01"
             ]
-          }
-        ]
-      },
-      "Request": {
-        "type": "object",
-        "description": "The request for one exact call of a run, issued by `conductor` when the run asks for it, naming\nthe step `conductor` saved for it, the call's sequence within the run, the endpoint's\ndeclaration and the call's facts. Not signed yet.",
-        "required": [
-          "project_id",
-          "run_id",
-          "step_id",
-          "sequence",
-          "connector",
-          "endpoint",
-          "method",
-          "path",
-          "facts"
-        ],
-        "properties": {
-          "connector": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1
-          },
-          "declaration": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Declaration",
-                "description": "The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant\nkept without one, which takes any field of the body as a fact."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "endpoint": {
-            "type": "string",
-            "description": "The endpoint's name within its connector, by which the tool calls it.",
-            "maxLength": 64,
-            "minLength": 1
-          },
-          "facts": {
-            "type": "string",
-            "description": "The call's facts in canonical form, as its step keeps them, the empty text when it has none:\nfor a write, the facts its person approved. Its body holds exactly these, and the body that\nleaves is built from them alone. At most 65,536 bytes of UTF-8, as its body.",
-            "maxLength": 65536
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "GET",
-              "POST",
-              "PUT",
-              "PATCH",
-              "DELETE"
-            ]
-          },
-          "path": {
-            "type": "string",
-            "maxLength": 1024,
-            "minLength": 1
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "run_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "sequence": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The call's place among the run's calls, from 1.",
-            "minimum": 1
-          },
-          "step_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The step the call is: the run's call of this sequence, as `conductor` saved it when the run\nfirst asked for it."
-          }
-        },
-        "additionalProperties": false,
-        "examples": [
-          {
-            "connector": "notes",
-            "declaration": {
-              "body": [
-                "text"
-              ]
-            },
-            "endpoint": "create",
-            "facts": "{\"text\":\"hello\"}",
-            "method": "POST",
-            "path": "/notes",
-            "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
-            "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
-            "sequence": 1,
-            "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b"
           }
         ]
       },

@@ -5,14 +5,14 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use protocol::{CALL_BODY_MAX_BYTES, CALL_MAX_BYTES, Purpose, SEALED_MAX_BYTES};
+use protocol::{CALL_BODY_MAX_BYTES, Purpose, SEALED_MAX_BYTES, SIGNED_REQUEST_MAX_CHARS};
 use serde_json::{Value, json};
 
 use crate::database::testing::{OTHER_PROJECT, PROJECT};
 
 use super::{
-    CONDUCTOR_KEY, DELETE, For, ISSUER, ISSUER_SEGMENT, Stack, connector, key, notes, open, sealed,
-    stack, store, ticket,
+    CONDUCTOR_KEY, DELETE, For, ISSUER, ISSUER_SEGMENT, Stack, connector, key, notes, open,
+    open_with, sealed, signed, stack, store, ticket,
 };
 
 const NOTES: [&str; 3] = [PROJECT, "connector", "notes"];
@@ -37,8 +37,11 @@ async fn several_credentials_at_once_are_refused_in_postgres() {
     let mut doubled = notes(&key, PROJECT, &ticket(3), "first-key");
     doubled["also"] = notes(&key, PROJECT, &ticket(4), "second-key");
     assert_eq!(store(&stack.vault, NOTES, &doubled).await, 400);
-    let asked = json!([connector(PROJECT, "notes"), connector(PROJECT, "billing")]);
-    assert_eq!(open(&stack.vault, &asked).await.0, 400);
+    let asked = json!([
+        {"request": signed(&connector(PROJECT, "notes"))},
+        {"request": signed(&connector(PROJECT, "billing"))}
+    ]);
+    assert_eq!(open_with(&stack.vault, &asked).await.0, 400);
     assert_eq!(kept(&stack).await, 0);
 }
 
@@ -184,10 +187,13 @@ async fn a_malformed_sealed_credential_is_refused_in_postgres() {
     ] {
         assert_eq!(store(&stack.vault, path, &body).await, 400, "{path:?}");
     }
-    assert_eq!(
-        open(&stack.vault, &json!({"purpose": "connector"})).await.0,
-        400
-    );
+    for asked in [
+        json!({"purpose": "connector"}),
+        json!({}),
+        json!({"request": 1}),
+    ] {
+        assert_eq!(open_with(&stack.vault, &asked).await.0, 400, "{asked}");
+    }
     assert_eq!(kept(&stack).await, 0);
 }
 
@@ -203,13 +209,13 @@ async fn an_oversized_sealed_credential_is_refused_in_postgres() {
     );
     assert_eq!(store(&stack.vault, NOTES, &oversized).await, 413);
     let mut asked = connector(PROJECT, "notes");
-    asked["request"]["facts"] = "\\".repeat(CALL_BODY_MAX_BYTES).into();
+    asked["facts"] = "\\".repeat(CALL_BODY_MAX_BYTES).into();
     assert_eq!(
         open(&stack.vault, &asked).await.0,
         404,
-        "the longest facts are read, and find nothing sealed"
+        "the longest request is read, and finds nothing sealed"
     );
-    asked["request"]["path"] = "A".repeat(CALL_MAX_BYTES).into();
-    assert_eq!(open(&stack.vault, &asked).await.0, 413);
+    let over = json!({"request": "A".repeat(SIGNED_REQUEST_MAX_CHARS + 1024)});
+    assert_eq!(open_with(&stack.vault, &over).await.0, 413);
     assert_eq!(kept(&stack).await, 0);
 }

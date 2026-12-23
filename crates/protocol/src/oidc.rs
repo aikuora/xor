@@ -70,7 +70,8 @@ pub struct OidcProvider {
 }
 
 /// A code exchange `conductor` asks for: the project whose client secret `egress` opens from
-/// `vault`, the provider, the client id, and what the sign-in's callback brought.
+/// `vault`, the provider, the client id, what the sign-in's callback brought, and the request
+/// `conductor` signed for it.
 // It never derives `Debug`, so its code and verifier cannot be printed.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +81,8 @@ pub struct OidcProvider {
     "client_id": "xor-console",
     "code": "example-authorization-code",
     "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
-    "redirect_uri": "https://xor.acme.example/v1/sign-in/callback"
+    "redirect_uri": "https://xor.acme.example/v1/sign-in/callback",
+    "request": crate::requests::OIDC_REQUEST_EXAMPLE
 })))]
 pub struct OidcTokenRequest {
     #[schema(format = "uuid")]
@@ -96,6 +98,18 @@ pub struct OidcTokenRequest {
     pub verifier: String,
     #[schema(min_length = 1, max_length = 2048, format = "uri")]
     pub redirect_uri: String,
+    /// The request `conductor` signed for this exchange, whose claims name its project and issuer.
+    #[schema(schema_with = crate::signed_request)]
+    pub request: String,
+}
+
+impl OidcTokenRequest {
+    /// Whether `claims` name this exchange: its project and issuer.
+    #[must_use]
+    pub fn is_named_by(&self, claims: &crate::RequestClaims) -> bool {
+        claims.project_id == self.project_id
+            && claims.oidc().is_some_and(|oidc| oidc.issuer == self.issuer)
+    }
 }
 
 /// The provider's token response, as it answered it.

@@ -251,11 +251,11 @@ pub mod testing {
     //! Keys made at test time, never written anywhere.
 
     use base64::Engine;
-    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use jsonwebtoken::{Algorithm, EncodingKey, Header};
     use rsa::RsaPrivateKey;
     use rsa::pkcs1::EncodeRsaPrivateKey;
-    use rsa::rand_core::{OsRng, RngCore};
+    use rsa::rand_core::OsRng;
     use rsa::traits::PublicKeyParts;
     use serde_json::{Value, json};
 
@@ -263,19 +263,10 @@ pub mod testing {
 
     const RSA_BITS: usize = 2048;
 
-    /// The fixed start of an Ed25519 private key in PKCS#8 (RFC 8410), before its 32 bytes.
-    const PKCS8_ED25519: [u8; 16] = [
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
-        0x20,
-    ];
-
-    /// A line of the key file: a fresh Ed25519 private key in PKCS#8, in base64.
+    /// A line of the key file: a fresh Ed25519 private key in PKCS#8, in base64, the form request
+    /// keys share.
     pub fn key_line() -> String {
-        let mut der = PKCS8_ED25519.to_vec();
-        let mut seed = [0_u8; 32];
-        OsRng.fill_bytes(&mut seed);
-        der.extend_from_slice(&seed);
-        STANDARD.encode(der)
+        protocol::testing::key_line().unwrap()
     }
 
     /// The keys of `lines`, as a key file lists them.

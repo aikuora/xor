@@ -2,7 +2,10 @@
 //! one they declare. Answers that need the store run against conductor's own migrations in
 //! PostgreSQL 18, in tests whose names end in `in_postgres`; the others reach no store.
 
+use std::sync::OnceLock;
+
 use link::Answer;
+use protocol::{CallClaims, RequestPurpose};
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 
@@ -12,6 +15,8 @@ use crate::identity::tests::exchange::END_USER;
 use crate::identity::tests::platformed;
 use crate::ids::RunId;
 use crate::platform::{self, Platform};
+use crate::requests::Requests;
+use crate::requests::testing::{model_request, signed};
 use crate::{internal_api, platform_api};
 
 use super::{deploy, operation, platform, record, work};
@@ -102,12 +107,24 @@ async fn serve(platform: Platform) -> (Served, Served) {
     (public, internal)
 }
 
+/// The request keys every platform here signs and checks with, so a test plays `egress` with
+/// the requests conductor signed.
+fn requests() -> &'static Requests {
+    static REQUESTS: OnceLock<Requests> = OnceLock::new();
+    REQUESTS.get_or_init(crate::requests::testing::requests)
+}
+
+/// conductor's stores in `pool`, with a `vault` and an `egress` nothing reaches.
+fn platform_of(pool: &sqlx::PgPool) -> Platform {
+    platform::testing::with_requests(pool, (None, None), requests().clone())
+}
+
 /// Stores that are never reached: every answer below comes before a query.
 async fn without_store() -> (Served, Served) {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://nobody@127.0.0.1:1/none")
         .unwrap();
-    serve(platform::without_vault(&pool)).await
+    serve(platform_of(&pool)).await
 }
 
 async fn status(
@@ -126,22 +143,22 @@ fn tool_call(tool: &str, input: &Value) -> Value {
     json!({"tool": tool, "input": input})
 }
 
-/// The call of `run` to the notes connector's one endpoint, as its step `step`.
+/// The call of `run` to the notes connector's one endpoint, as its step `step`, with the request
+/// conductor signed for it.
 fn notes_call(run: &str, step: &str) -> Value {
-    json!({
-        "request": {
-            "project_id": PROJECT,
-            "run_id": run,
-            "step_id": step,
-            "sequence": 1,
-            "connector": "notes",
-            "endpoint": "create",
-            "method": "POST",
-            "path": "/notes",
-            "facts": "{\"text\":\"hello\"}"
-        },
-        "body": "{\"text\":\"hello\"}"
-    })
+    let call = CallClaims {
+        run_id: run.to_owned(),
+        step_id: step.to_owned(),
+        sequence: 1,
+        connector: "notes".to_owned(),
+        endpoint: "create".to_owned(),
+        method: "POST".to_owned(),
+        path: "/notes".to_owned(),
+        declaration: None,
+        facts: "{\"text\":\"hello\"}".to_owned(),
+    };
+    let request = signed(requests(), PROJECT, RequestPurpose::Connector(call));
+    json!({"request": request, "body": "{\"text\":\"hello\"}"})
 }
 
 fn answer(version: u64, node: &str) -> Value {
@@ -194,6 +211,12 @@ async fn work_and_record_refusals_are_declared() {
     );
     let malformed = Some(notes_call("nope", NOTHING));
     assert_eq!(status(&internal, &RECORD_CALL, &[], malformed).await, 409);
+    let mut unsigned = notes_call(NOTHING, NOTHING);
+    unsigned["request"] = json!(protocol::SIGNED_REQUEST_EXAMPLE);
+    assert_eq!(
+        status(&internal, &RECORD_CALL, &[], Some(unsigned)).await,
+        403
+    );
     let asked = Some(asked_call(1, "notes.create"));
     assert_eq!(
         status(&internal, &ASK_CALL, &[PROJECT, "nope"], asked).await,
@@ -217,15 +240,22 @@ fn answer_choosing(project: &str, tool: &str) -> Value {
 #[tokio::test]
 async fn model_call_and_outcome_refusals_are_declared() {
     let (_, internal) = without_store().await;
-    let call = json!({
+    let mut call = json!({
         "project_id": PROJECT, "session_id": NOTHING, "session_step": "t1/a1",
         "agent": "assistant", "provider": {"name": "anthropic", "kind": "anthropic"},
         "model": "claude-sonnet-4-5",
         "fingerprint": {"tools": "a".repeat(64), "instructions": "b".repeat(64), "messages": []}
     });
+    call["request"] = json!(model_request(requests(), &call));
     assert_eq!(
-        status(&internal, &RECORD_MODEL_CALL, &[], Some(call)).await,
+        status(&internal, &RECORD_MODEL_CALL, &[], Some(call.clone())).await,
         400
+    );
+    let mut elsewhere = call;
+    elsewhere["model"] = json!("claude-opus-4-1");
+    assert_eq!(
+        status(&internal, &RECORD_MODEL_CALL, &[], Some(elsewhere)).await,
+        403
     );
     let malformed = Some(answer_choosing(PROJECT, "Add Note"));
     assert_eq!(
@@ -370,7 +400,7 @@ async fn approval_answers_are_declared(platform: &EndUserApi, waits: [&str; 2]) 
 #[tokio::test]
 async fn internal_answers_are_declared_in_postgres() {
     let database = database().await;
-    let (_, internal) = serve(platform::without_vault(&database.app)).await;
+    let (_, internal) = serve(platform_of(&database.app)).await;
     let queued = run(&database, PROJECT, "queued").await;
     assert_eq!(
         status(&internal, &HAND_OUT_WORK, &[PROJECT], None).await,

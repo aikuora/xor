@@ -46,11 +46,11 @@ pub trait ProviderSites: Send + Sync {
 
 /// `vault`.
 pub trait SecretStore: Send + Sync {
-    /// The client secret of `project_id` for the provider `issuer`; `Refused` when it has none.
+    /// The client secret of the project for the provider the signed `request` names; `Refused`
+    /// when it has none.
     fn client_secret(
         &self,
-        project_id: &str,
-        issuer: &str,
+        request: &str,
     ) -> impl Future<Output = Result<ClientSecret, PortError>> + Send;
 }
 

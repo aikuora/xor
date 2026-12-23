@@ -26,6 +26,7 @@ use crate::models::{
 };
 use crate::oidc::{self, Clock, Oidc, ProviderLinks, SystemClock, VaultSecrets};
 use crate::outbound_api;
+use crate::testing::{claims, model_request};
 
 pub const CALL_MODEL: Operation = Operation {
     contract: "internal/outbound.openapi.json",
@@ -96,10 +97,11 @@ async fn credential(
     let bearer = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    if bearer != Some(&format!("Bearer {VAULT_KEY}")) || asked["purpose"] != "model" {
+    let named = claims(&asked["request"]);
+    if bearer != Some(&format!("Bearer {VAULT_KEY}")) || named["purpose"] != "model" {
         return (StatusCode::NOT_FOUND, Json(json!({"error": "none"})));
     }
-    let provider = &asked["provider"];
+    let provider = &named["provider"];
     let key = match (provider["name"].as_str(), provider["kind"].as_str()) {
         (Some("main"), Some("anthropic")) | (Some("openai"), Some("openai")) => KEY,
         (Some("second"), Some("anthropic")) => SECOND_KEY,
@@ -138,6 +140,7 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
         .map(|(kind, base)| ((*kind).to_owned(), (*base).to_owned()))
         .collect();
     CallModel::new(models::Ports {
+        requests: crate::testing::checkers(),
         records: ConductorRecords::new(local(platform).with_key(RECORD_KEY)),
         keys: VaultKeys::new(local(platform), VAULT_KEY),
         providers: RigProviders::new(&Addresses::replaced(&bases).unwrap(), limits).unwrap(),
@@ -147,6 +150,7 @@ pub fn model_ports(platform: &str, bases: &[(&str, &str)], limits: StreamLimits)
 /// Model calls that reach nothing, for the tests of the other outbound routes.
 pub fn unreached() -> ModelPorts {
     CallModel::new(models::Ports {
+        requests: crate::testing::checkers(),
         records: ConductorRecords::new(local(NOWHERE).with_key(RECORD_KEY)),
         keys: VaultKeys::new(local(NOWHERE), VAULT_KEY),
         providers: RigProviders::new(&Addresses::official(), ANSWER_LIMITS).unwrap(),
@@ -157,6 +161,7 @@ pub fn unreached() -> ModelPorts {
 pub async fn egress(models: ModelPorts) -> Served {
     let providers = oidc::providers(&BTreeMap::new()).unwrap();
     let ports = oidc::Ports {
+        requests: crate::testing::checkers(),
         sites: ProviderLinks::new(&providers).unwrap(),
         secrets: VaultSecrets::new(local(NOWHERE), VAULT_KEY),
         clock: Box::new(SystemClock::new()) as Box<dyn Clock>,
@@ -181,9 +186,17 @@ pub async fn served(limits: StreamLimits) -> (Served, Running, Arc<Mutex<Asked>>
     (served, running, asked)
 }
 
-/// A model call of `provider` of `kind` to `model`, asking `text`.
+/// `asked` with the request `conductor` signed for the model call it names, so a test that
+/// changes what it names signs it again as `conductor` would.
+pub fn signed(mut asked: Value) -> Value {
+    asked["request"] = json!(model_request(&asked));
+    asked
+}
+
+/// A model call of `provider` of `kind` to `model`, asking `text`, with the request `conductor`
+/// signed for it.
 pub fn call(provider: &str, kind: &str, model: &str, text: &str) -> Value {
-    json!({
+    signed(json!({
         "project_id": PROJECT,
         "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
         "session_step": "t1/a1/1",
@@ -201,7 +214,7 @@ pub fn call(provider: &str, kind: &str, model: &str, text: &str) -> Value {
             ],
             "output": 1024
         }
-    })
+    }))
 }
 
 /// The lines of an answer's body.

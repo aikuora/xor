@@ -37,7 +37,7 @@ impl ExternalSystem for Connectors {
     /// idempotency key, beside the host and length `link` writes from its address and its body;
     /// a call with no facts carries no body.
     async fn send(&self, call: &Call, secret: &Secret) -> Result<Answer, PortError> {
-        let request = &call.request;
+        let request = &call.request.call;
         let client = self
             .clients
             .get(&request.connector)

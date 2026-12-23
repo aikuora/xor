@@ -2,11 +2,17 @@
 //! it, strike the credential, and have how it ended recorded as its run's step's answer before
 //! answering.
 
-use super::domain::{Answer, Call, NotItsFacts, Outcome};
+use protocol::{Purpose, RequestCheckers};
+
+use super::domain::{Answer, Call, NotItsFacts, Outcome, Request};
 use super::ports::{CredentialStore, ExternalSystem, PortError, Recorder};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
+    /// The request is not one `conductor` signed for a connector call, within its time; nothing
+    /// was recorded or sent.
+    #[error("refused: not a request conductor signed for this call")]
+    NotSigned,
     /// The tool's body is not exactly its request's facts; nothing was recorded or sent.
     #[error(transparent)]
     NotItsFacts(NotItsFacts),
@@ -26,22 +32,31 @@ pub enum SendError {
     NotTaken,
 }
 
-/// The ports sending needs, apart so the use case takes them as one.
+/// The ports sending needs, apart so the use case takes them as one, with the keys requests are
+/// checked with.
 pub struct Ports<R, C, E> {
+    pub requests: RequestCheckers,
     pub recorder: R,
     pub credentials: C,
     pub external: E,
 }
 
-/// Sends `call` as its request's facts alone, once its body holds exactly those, and only once
-/// `conductor` recorded it so; answers with the credential struck only once `conductor` took
-/// that answer as the call's outcome. A call the external system did not answer is reported
-/// uncertain, so it is never sent again.
+/// Sends the call of `request` with the tool's `body` as its request's facts alone, once the
+/// request checks, at `now`, as one `conductor` signed for a connector call, and its body holds
+/// exactly those facts, and only once `conductor` recorded it so; answers with the credential
+/// struck only once `conductor` took that answer as the call's outcome. A call the external system
+/// did not answer is reported uncertain, so it is never sent again.
 pub async fn send_call<R: Recorder, C: CredentialStore, E: ExternalSystem>(
     ports: &Ports<R, C, E>,
-    call: &Call,
+    (request, body): (&str, String),
+    now: i64,
 ) -> Result<Answer, SendError> {
-    let call = &call.leaving().map_err(SendError::NotItsFacts)?;
+    let request = (ports.requests.check(request, Purpose::Connector, now).ok())
+        .and_then(|claims| Request::of(request, claims))
+        .ok_or(SendError::NotSigned)?;
+    let call = &Call { request, body }
+        .leaving()
+        .map_err(SendError::NotItsFacts)?;
     let entry = ports
         .recorder
         .record(call)

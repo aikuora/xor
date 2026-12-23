@@ -99,7 +99,7 @@ impl Platformed {
         let (decided, recorded) = self.asked_and_recorded(run, asked, &json!({})).await;
         assert_eq!(decided["decision"], "send", "{asked:?}: {decided}");
         assert_eq!(recorded, 201, "{asked:?}");
-        decided["request"].clone()
+        self.claims_of(&decided["request"])
     }
 
     pub(super) async fn external_calls(&self, run: &str) -> i64 {
@@ -286,7 +286,10 @@ async fn a_call_with_the_longest_body_is_let_out_and_recorded_beside_its_facts_i
         .await
         .json();
     assert_eq!(decided["decision"], "send");
-    assert_eq!(decided["request"]["facts"], longest.as_str());
+    assert_eq!(
+        platform.claims_of(&decided["request"])["facts"],
+        longest.as_str()
+    );
     let recorded = platform
         .record_body(&run, &decided["request"], &longest)
         .await;

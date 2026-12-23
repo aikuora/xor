@@ -108,10 +108,10 @@ impl Platformed {
     /// `egress`'s record of the running `run`'s call `request` and `sandbox`'s report of its
     /// attempt's end, each sent as the project `other`'s: each refused.
     async fn misdirected(&self, other: &str, run: &str, request: &Value) {
-        let mut theirs = request.clone();
+        let mut theirs = self.claims_of(request);
         theirs["project_id"] = json!(other);
         let record = Call::new("POST", "/internal/v1/records", &[])
-            .json(&json!({"request": theirs, "body": BODY}));
+            .json(&json!({"request": self.signed(&theirs), "body": BODY}));
         let recorded = self.send_to(&self.internal, RECORD, record).await;
         assert_eq!(recorded.status, 409);
         let ended = json!({"outcome": "succeeded", "output": "", "startup_micros": 1,

@@ -2,13 +2,14 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::{Choice, FailureCode, Finish, ModelCallOutcome, ModelProvider, Usage};
+use protocol::{Choice, FailureCode, Finish, ModelCallOutcome, Usage};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::*;
 use crate::models::domain::{Ended, Key, ProviderKind};
 use crate::models::ports::{Asking, Listener};
+use crate::testing::{checkers, claims, model_request};
 
 const KEY: &str = "sk-ant-test-0123456789";
 
@@ -73,12 +74,9 @@ struct FakeKeys {
 }
 
 impl Keys for FakeKeys {
-    fn key(
-        &self,
-        _project_id: &str,
-        provider: &ModelProvider,
-    ) -> impl Future<Output = Result<Key, PortError>> {
-        self.log.push(format!("key {}", provider.name));
+    fn key(&self, request: &str) -> impl Future<Output = Result<Key, PortError>> {
+        let provider = &claims(&json!(request))["provider"]["name"];
+        self.log.push(format!("key {}", provider.as_str().unwrap()));
         ready(if self.opens {
             Ok(Key::new(KEY.to_owned()).unwrap())
         } else {
@@ -138,6 +136,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
     let away = Arc::new(Mutex::new(0));
     let has_it = Arc::new(Mutex::new(false));
     let call = CallModel::new(Ports {
+        requests: checkers(),
         records: FakeRecords {
             log: log.clone(),
             refuses,
@@ -168,7 +167,7 @@ fn setup(refuses: bool, opens: bool, provider: (Vec<Said>, Result<Ended, ModelFa
 }
 
 fn asked(kind: &str) -> ModelCallRequest {
-    serde_json::from_value(json!({
+    let mut asked = json!({
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
         "session_step": "t1/a1/1",
@@ -181,8 +180,9 @@ fn asked(kind: &str) -> ModelCallRequest {
             "tools": [],
             "output": 1024
         }
-    }))
-    .unwrap()
+    });
+    asked["request"] = json!(model_request(&asked));
+    serde_json::from_value(asked).unwrap()
 }
 
 async fn all(mut answering: Answering) -> Vec<ModelLine> {
@@ -204,7 +204,12 @@ async fn a_call_is_recorded_before_it_leaves_and_its_outcome_before_its_end_line
         }),
     ];
     let setup = setup(false, true, (said, Ok(ended())));
-    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(setup
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(
         lines.last(),
         Some(&ModelLine::End(Recorded { entry_id: 42 }))
@@ -234,7 +239,12 @@ async fn an_outcome_conductor_is_away_for_is_posted_again_until_it_is_recorded()
     let said = vec![Said::Text("Hello.".to_owned())];
     let setup = setup(false, true, (said, Ok(ended())));
     *setup.away.lock().unwrap() = 3;
-    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(setup
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(
         lines.last(),
         Some(&ModelLine::End(Recorded { entry_id: 42 }))
@@ -256,7 +266,11 @@ async fn an_outcome_conductor_stays_away_for_is_given_up_at_the_calls_limit_and_
     *setup.away.lock().unwrap() = usize::MAX;
     let lines = tokio::time::timeout(
         Duration::from_secs(5),
-        all(setup.call.run(asked("anthropic")).await.unwrap()),
+        all(setup
+            .call
+            .run(asked("anthropic"), protocol::unix_now())
+            .await
+            .unwrap()),
     )
     .await
     .expect("the call ended within its limit");
@@ -274,7 +288,12 @@ async fn an_outcome_conductor_refuses_is_not_posted_again_and_the_end_line_is_to
     let said = vec![Said::Text("Hello.".to_owned())];
     let setup = setup(false, true, (said, Ok(ended())));
     *setup.has_it.lock().unwrap() = true;
-    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(setup
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(
         lines.last(),
         Some(&ModelLine::End(Recorded { entry_id: 42 }))
@@ -286,14 +305,58 @@ async fn an_outcome_conductor_refuses_is_not_posted_again_and_the_end_line_is_to
     );
 }
 
+/// Signed requests: a model call whose request is not one `conductor` signed, within its time, or
+/// names another project, session step, provider or model than its body, is refused before
+/// anything is recorded, opened or sent; a body naming another provider cannot open its key.
+#[tokio::test]
+async fn a_model_call_its_signed_request_does_not_name_records_opens_and_sends_nothing() {
+    let others: [(&str, Value); 6] = [
+        ("project_id", json!("6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55")),
+        ("session_id", json!("6b1d2f0c-9a01-4c4e-9d55-0b0e7f4e7c55")),
+        ("session_step", json!("t1/a1/2")),
+        ("provider", json!({"name": "other", "kind": "anthropic"})),
+        ("provider", json!({"name": "main", "kind": "openai"})),
+        ("model", json!("claude-opus-4-1")),
+    ];
+    let mut refused: Vec<ModelCallRequest> = others
+        .into_iter()
+        .map(|(field, value)| {
+            let mut other = serde_json::to_value(asked("anthropic")).unwrap();
+            other[field] = value;
+            serde_json::from_value(other).unwrap()
+        })
+        .collect();
+    let mut unsigned = asked("anthropic");
+    unsigned.request = protocol::SIGNED_REQUEST_EXAMPLE.to_owned();
+    refused.push(unsigned);
+    let expired = asked("anthropic");
+    for asked in refused {
+        let setup = setup(false, true, (Vec::new(), Ok(ended())));
+        let outcome = setup.call.run(asked, protocol::unix_now()).await;
+        assert!(matches!(outcome, Err(CallError::NotSigned)));
+        assert_eq!(setup.log.events(), [] as [String; 0]);
+    }
+    let setup = setup(false, true, (Vec::new(), Ok(ended())));
+    let late = protocol::unix_now() + 151;
+    let outcome = setup.call.run(expired, late).await;
+    assert!(matches!(outcome, Err(CallError::NotSigned)));
+    assert_eq!(setup.log.events(), [] as [String; 0]);
+}
+
 #[tokio::test]
 async fn a_call_conductor_does_not_record_or_of_a_kind_with_no_address_sends_nothing() {
     let refused = setup(true, true, (Vec::new(), Ok(ended())));
-    let outcome = refused.call.run(asked("anthropic")).await;
+    let outcome = refused
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await;
     assert!(matches!(outcome, Err(CallError::Refused(_))));
     assert_eq!(refused.log.events(), ["record"]);
     let unreached = setup(false, true, (Vec::new(), Ok(ended())));
-    let outcome = unreached.call.run(asked("openai")).await;
+    let outcome = unreached
+        .call
+        .run(asked("openai"), protocol::unix_now())
+        .await;
     assert!(matches!(outcome, Err(CallError::NoAddress)));
     assert_eq!(unreached.log.events(), [] as [String; 0]);
 }
@@ -301,7 +364,12 @@ async fn a_call_conductor_does_not_record_or_of_a_kind_with_no_address_sends_not
 #[tokio::test]
 async fn a_key_vault_does_not_open_ends_the_call_as_key_refused_with_nothing_sent() {
     let setup = setup(false, false, (Vec::new(), Ok(ended())));
-    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(setup
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(lines, [ModelLine::Failed(failure(FailureCode::KeyRefused))]);
     assert_eq!(setup.log.events(), ["record", "key main", "outcome 42"]);
 }
@@ -312,7 +380,11 @@ async fn an_answer_past_its_time_ends_as_answer_too_slow() {
     let ports = Arc::get_mut(&mut setup.call.ports).unwrap();
     ports.providers.delay = Duration::from_secs(5);
     let call = setup.call.with_answer_time(Duration::from_millis(50));
-    let lines = all(call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(
         lines,
         [ModelLine::Failed(failure(FailureCode::AnswerTooSlow))]
@@ -323,7 +395,12 @@ async fn an_answer_past_its_time_ends_as_answer_too_slow() {
 async fn an_answer_over_what_conductor_records_ends_as_answer_too_large() {
     let long = "a".repeat(OUTCOME_MAX_BYTES);
     let setup = setup(false, true, (vec![Said::Text(long)], Ok(ended())));
-    let lines = all(setup.call.run(asked("anthropic")).await.unwrap()).await;
+    let lines = all(setup
+        .call
+        .run(asked("anthropic"), protocol::unix_now())
+        .await
+        .unwrap())
+    .await;
     assert_eq!(
         lines.last(),
         Some(&ModelLine::Failed(failure(FailureCode::AnswerTooLarge)))
@@ -337,7 +414,13 @@ async fn the_answer_goes_on_to_its_outcome_when_nobody_reads_it() {
         true,
         (vec![Said::Text("hello".to_owned())], Ok(ended())),
     );
-    drop(setup.call.run(asked("anthropic")).await.unwrap());
+    drop(
+        setup
+            .call
+            .run(asked("anthropic"), protocol::unix_now())
+            .await
+            .unwrap(),
+    );
     tokio::time::timeout(Duration::from_secs(5), setup.posted.notified())
         .await
         .unwrap();

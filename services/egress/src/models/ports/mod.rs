@@ -4,7 +4,7 @@ use std::future::Future;
 
 use protocol::{ModelCallRecord, Outcome};
 
-use super::domain::{Ended, Key, ModelCall, ModelFailure, ModelProvider, ProviderKind, Said};
+use super::domain::{Ended, Key, ModelCall, ModelFailure, ProviderKind, Said};
 
 /// Why a port could not do its part: the same two ways a call's ports fail.
 pub use crate::calls::PortError;
@@ -25,12 +25,8 @@ pub trait Records: Send + Sync + 'static {
 
 /// `vault`'s model keys.
 pub trait Keys: Send + Sync + 'static {
-    /// The key of the project's provider of that name and kind.
-    fn key(
-        &self,
-        project_id: &str,
-        provider: &ModelProvider,
-    ) -> impl Future<Output = Result<Key, PortError>> + Send;
+    /// The key of the project's provider of the name and kind the signed `request` names.
+    fn key(&self, request: &str) -> impl Future<Output = Result<Key, PortError>> + Send;
 }
 
 /// One call to a provider: its kind, the model, the key it carries, and the call.

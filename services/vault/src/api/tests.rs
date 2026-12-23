@@ -5,13 +5,16 @@
 
 mod attacks;
 mod model_keys;
+mod requests;
+
+use std::sync::OnceLock;
 
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use protocol::{ProviderKind, Purpose, sealed_info};
+use protocol::{ProviderKind, Purpose, RequestKeys, RequestPurpose, sealed_info};
 use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -142,6 +145,7 @@ pub async fn stack() -> Stack {
         openbao_token: TRANSIT_TOKEN,
         conductor_key: CONDUCTOR_KEY,
         egress_key: EGRESS_KEY,
+        requests: conductors_keys().checkers(),
     };
     let vault = Vault::start(&database.app, &start).await.unwrap();
     let vault = Served::start(credential_api(vault)).await.unwrap();
@@ -227,10 +231,41 @@ pub async fn store(vault: &Served, path: [&str; 3], body: &Value) -> u16 {
         .status
 }
 
-/// Opens a credential as `egress` would: the status, and the secret when it answered one.
-pub async fn open(vault: &Served, request: &Value) -> (u16, Option<String>) {
+/// The request key `conductor` signs every test's requests with, whose public half vault checks.
+pub fn conductors_keys() -> &'static RequestKeys {
+    static KEYS: OnceLock<RequestKeys> = OnceLock::new();
+    KEYS.get_or_init(|| RequestKeys::read(&protocol::testing::key_line().unwrap()).unwrap())
+}
+
+/// The request `keys` sign for what `asked` names, its project and its purpose's claims, issued at
+/// `now` under an id of its own.
+pub fn signed_by(keys: &RequestKeys, asked: &Value, now: i64) -> String {
+    let mut purpose = asked.clone();
+    let project = purpose
+        .as_object_mut()
+        .unwrap()
+        .remove("project_id")
+        .unwrap();
+    let purpose: RequestPurpose = serde_json::from_value(purpose).unwrap();
+    keys.issue(project.as_str().unwrap(), purpose, now).unwrap()
+}
+
+/// The request `conductor` signs now for what `asked` names.
+pub fn signed(asked: &Value) -> String {
+    signed_by(conductors_keys(), asked, protocol::unix_now())
+}
+
+/// Opens the credential `asked` names as `egress` would, with a request `conductor` signed for it
+/// now: the status, and the secret when it answered one.
+pub async fn open(vault: &Served, asked: &Value) -> (u16, Option<String>) {
+    open_with(vault, &json!({"request": signed(asked)})).await
+}
+
+/// Asks vault to open a credential with `body`, as `egress` would: the status, and the secret when
+/// it answered one.
+pub async fn open_with(vault: &Served, body: &Value) -> (u16, Option<String>) {
     let answer = vault
-        .call_as(&OPEN, &[], Some(EGRESS_KEY), Some(request))
+        .call_as(&OPEN, &[], Some(EGRESS_KEY), Some(body))
         .await
         .unwrap();
     let secret = (answer.status == 200).then(|| {
@@ -242,9 +277,10 @@ pub async fn open(vault: &Served, request: &Value) -> (u16, Option<String>) {
     (answer.status, secret)
 }
 
-/// The request of a call through `connector` of `project`.
+/// What the request of a call through `connector` of `project` names.
 pub fn connector(project: &str, connector: &str) -> Value {
-    json!({"purpose": "connector", "request": {
+    json!({
+        "purpose": "connector",
         "project_id": project,
         "run_id": "5f3c2a10-9b1e-4d3a-8f61-2c7e9d4b8a22",
         "step_id": "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b",
@@ -254,19 +290,23 @@ pub fn connector(project: &str, connector: &str) -> Value {
         "method": "POST",
         "path": "/notes",
         "facts": "{\"text\":\"hello\"}"
-    }})
+    })
 }
 
+/// What the request of a code exchange of `project` with `issuer` names.
 pub fn oidc_client(project: &str, issuer: &str) -> Value {
     json!({"purpose": "oidc-client", "project_id": project, "issuer": issuer})
 }
 
-/// The request for the key of the model provider `name` of `project`, of `kind`.
+/// What the request of a model call to the provider `name` of `project`, of `kind`, names.
 pub fn model(project: &str, name: &str, kind: ProviderKind) -> Value {
     json!({
         "purpose": "model",
         "project_id": project,
-        "provider": {"name": name, "kind": kind.as_str()}
+        "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
+        "session_step": "t1/a1/1",
+        "provider": {"name": name, "kind": kind.as_str()},
+        "model": "claude-sonnet-4-5"
     })
 }
 
@@ -382,7 +422,7 @@ async fn only_conductor_reads_keys_and_stores_or_deletes_credentials_in_postgres
 }
 
 /// Attack 2: only `egress` opens a credential; `conductor`, a guessed key and an anonymous caller
-/// are refused, the credential unseen.
+/// are refused, the credential unseen and the request not spent.
 #[tokio::test]
 async fn only_egress_opens_a_credential_in_postgres() {
     let Stack {
@@ -395,7 +435,7 @@ async fn only_egress_opens_a_credential_in_postgres() {
         store(&vault, [PROJECT, "connector", "notes"], &sealed).await,
         201
     );
-    let request = connector(PROJECT, "notes");
+    let request = json!({"request": signed(&connector(PROJECT, "notes"))});
     for (bearer, status) in [
         (Some(CONDUCTOR_KEY), 403),
         (Some("a-guess"), 401),
@@ -408,5 +448,5 @@ async fn only_egress_opens_a_credential_in_postgres() {
         assert_eq!(answer.status, status, "{bearer:?}");
         assert!(!String::from_utf8_lossy(&answer.body).contains("sealed-key"));
     }
-    assert_eq!(open(&vault, &request).await.0, 200);
+    assert_eq!(open_with(&vault, &request).await.0, 200);
 }

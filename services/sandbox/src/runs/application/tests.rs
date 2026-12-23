@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::{Barrier, Semaphore};
 
+use super::super::domain::testing::signed;
 use super::super::domain::{
     Answer, Asked, Decision, Ended, Outcome, RUN_LIMITS, Request, ToolRun, Tools, Work,
 };
@@ -138,18 +139,11 @@ impl CallRoute for FakeCalls {
         run_id: &str,
         asked: &Asked,
     ) -> impl Future<Output = Result<Decision, String>> + Send {
-        ready(Ok(Decision::Send(Request {
-            project_id: "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01".to_owned(),
-            run_id: run_id.to_owned(),
-            step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
-            sequence: asked.sequence,
-            connector: "notes".to_owned(),
-            endpoint: "create".to_owned(),
-            method: "POST".to_owned(),
-            path: "/notes".to_owned(),
-            declaration: None,
-            facts: String::new(),
-        })))
+        ready(Ok(Decision::Send(signed(
+            run_id,
+            asked.sequence,
+            ("notes", "create"),
+        ))))
     }
 }
 

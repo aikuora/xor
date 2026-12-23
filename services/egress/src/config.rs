@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
+use protocol::RequestCheckers;
 
 use crate::api::Caller;
 use crate::models::{ANSWER_TIME, Addresses};
@@ -24,6 +25,9 @@ const MODEL_CALL_TIME: &str = "XOR_EGRESS_MODEL_CALL_TIME";
 const TLS_CERT_FILE: &str = "XOR_EGRESS_TLS_CERT_FILE";
 const TLS_KEY_FILE: &str = "XOR_EGRESS_TLS_KEY_FILE";
 const CA_FILE: &str = "XOR_EGRESS_CA_FILE";
+const REQUEST_KEYS_FILE: &str = "XOR_EGRESS_REQUEST_KEYS_FILE";
+const REQUEST_KEYS: &str =
+    "a file of one or two lines, each an Ed25519 public key's SubjectPublicKeyInfo, in base64";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
 const OWN_KEY: &str =
     "the path of a file holding the key of conductor's pair with egress, which is no other pair's";
@@ -63,6 +67,8 @@ pub struct Config {
     /// How long a model's answer is read, from asking it: `ANSWER_TIME` unless the operator
     /// shortens it, in `conductor` too.
     pub model_call_time: Duration,
+    /// The public keys of `conductor`'s request keys, which every signed request is checked with.
+    pub requests: RequestCheckers,
 }
 
 impl Config {
@@ -75,6 +81,7 @@ impl Config {
             conductor_key,
             vault_key,
             caller,
+            requests,
         } = keys(settings)?;
         Ok(Self {
             address: settings.address(ADDRESS, DEFAULT_ADDRESS)?,
@@ -89,6 +96,7 @@ impl Config {
             providers: providers(settings)?,
             model_providers: model_providers(settings)?,
             model_call_time: model_call_time(settings)?,
+            requests,
         })
     }
 }
@@ -114,15 +122,17 @@ fn connectors(
     Ok(connectors)
 }
 
-/// The keys of egress's pairs, each from its file.
+/// The keys of egress's pairs, and the public keys it checks `conductor`'s requests with, each from
+/// its file.
 struct Keys {
     conductor_key: String,
     vault_key: String,
     caller: Caller,
+    requests: RequestCheckers,
 }
 
-/// Egress's keys to `conductor` and to `vault`, and `conductor` known by its key to egress, which
-/// is neither of them.
+/// Egress's keys to `conductor` and to `vault`, `conductor` known by its key to egress, which is
+/// neither of them, and the public keys of `conductor`'s requests.
 fn keys(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Keys, SettingError> {
     let conductor_key = settings.secret_file(CONDUCTOR_KEY_FILE)?;
     let vault_key = settings.secret_file(VAULT_KEY_FILE)?;
@@ -133,6 +143,11 @@ fn keys(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Keys, Se
         conductor_key,
         vault_key,
         caller,
+        requests: settings.secret_file_of(
+            REQUEST_KEYS_FILE,
+            REQUEST_KEYS,
+            RequestCheckers::read,
+        )?,
     })
 }
 
@@ -184,6 +199,11 @@ mod tests {
         file("key", &format!("{key}\n"))
     }
 
+    /// A file of this test process holding `text`.
+    fn file_of(text: &str) -> String {
+        file("file", text)
+    }
+
     /// A file named after `name` holding `text`, one per call.
     fn file(name: &str, text: &str) -> String {
         static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -194,6 +214,10 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         path.display().to_string()
     }
+
+    /// RFC 8037's example Ed25519 public key, appendix A.1, as its `SubjectPublicKeyInfo` in
+    /// base64: a published test vector.
+    const EXAMPLE_PUBLIC_KEY: &str = "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
 
     fn complete() -> Vec<(&'static str, String)> {
         vec![
@@ -206,7 +230,35 @@ mod tests {
             (TLS_CERT_FILE, file("egress.pem", "a certificate")),
             (TLS_KEY_FILE, file("egress.key", "a key")),
             (CA_FILE, file("ca.pem", "the authority")),
+            (
+                REQUEST_KEYS_FILE,
+                file_of(&format!("{EXAMPLE_PUBLIC_KEY}\n")),
+            ),
         ]
+    }
+
+    #[test]
+    fn egress_refuses_to_start_without_one_or_two_request_public_keys() {
+        let two = file_of(&format!("{EXAMPLE_PUBLIC_KEY}\n{EXAMPLE_PUBLIC_KEY}\n"));
+        assert!(read(with(REQUEST_KEYS_FILE, &two)).is_ok());
+        let private = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
+        for refused in [
+            file_of(&[EXAMPLE_PUBLIC_KEY; 3].join("\n")),
+            file_of(private),
+            file_of("\n"),
+        ] {
+            assert_eq!(
+                read(with(REQUEST_KEYS_FILE, &refused)).err(),
+                Some(invalid(REQUEST_KEYS_FILE, REQUEST_KEYS))
+            );
+        }
+        assert!(read(with(REQUEST_KEYS_FILE, "/nowhere/request-public-keys")).is_err());
+        let mut unset = complete();
+        unset.retain(|(name, _)| *name != REQUEST_KEYS_FILE);
+        assert_eq!(
+            read(unset).err(),
+            Some(SettingError::Missing(REQUEST_KEYS_FILE.to_owned()))
+        );
     }
 
     fn read(pairs: Vec<(&'static str, String)>) -> Result<Config, SettingError> {

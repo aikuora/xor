@@ -3344,6 +3344,8 @@ dependencies = [
 name = "protocol"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
+ "jsonwebtoken",
  "schema",
  "schemars 1.2.3",
  "serde",

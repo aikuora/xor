@@ -23,6 +23,8 @@ wasmtime.workspace = true
 protocol.workspace = true
 
 [dev-dependencies]
+# Requests signed as `conductor` signs them, under a key made for the tests.
+protocol = { workspace = true, features = ["testing"] }
 # A fake `conductor`, which sees what a build sends it.
 axum.workspace = true
 # The tests hold runs at a barrier or a semaphore to see them in flight at once, and serve the fake

@@ -6,9 +6,11 @@ use std::time::Duration;
 use axum::http::HeaderValue;
 use axum::http::header::CONTENT_TYPE;
 use link::{HeaderMap, Link, StreamLimits, StreamRequest, Streamed};
-use protocol::{ModelCallRequest, ModelLine};
+use protocol::{ModelCallRequest, ModelClaims, ModelLine, RequestPurpose};
 
+use crate::ids::ProjectId;
 use crate::record::{ModelCallTime, model_call_limit};
+use crate::requests::Requests;
 
 use super::super::ports::{AskError, Lines, Models};
 
@@ -24,14 +26,17 @@ const SILENCE: Duration = Duration::from_secs(150);
 pub struct EgressModels {
     link: Link,
     time: ModelCallTime,
+    requests: Requests,
 }
 
 impl EgressModels {
-    /// `egress`'s model calls through `client`, where it reads each answer for `time`.
-    pub fn new(client: Link, time: ModelCallTime) -> Self {
+    /// `egress`'s model calls through `client`, where it reads each answer for `time`, each asked
+    /// with a request signed by `requests`.
+    pub fn new(client: Link, time: ModelCallTime, requests: Requests) -> Self {
         Self {
             link: client.with_answer_limit(ANSWER_MAX_BYTES),
             time,
+            requests,
         }
     }
 
@@ -83,6 +88,12 @@ impl Models for EgressModels {
 
     fn outcome_seconds(&self) -> u32 {
         model_call_limit(self.time)
+    }
+
+    fn sign(&self, project: &ProjectId, claims: ModelClaims) -> Result<String, AskError> {
+        self.requests
+            .sign(project, RequestPurpose::Model(claims))
+            .map_err(|_| AskError::Unavailable)
     }
 
     async fn ask(&self, request: &ModelCallRequest) -> Result<EgressLines, AskError> {

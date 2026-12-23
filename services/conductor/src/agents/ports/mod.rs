@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use protocol::{ModelCallRequest, ModelLine, ModelProvider, Tool};
+use protocol::{ModelCallRequest, ModelClaims, ModelLine, ModelProvider, Tool};
 use serde_json::Value;
 
 use crate::database::{StoreError, Work};
@@ -323,6 +323,10 @@ pub trait Models: Sync {
 
     /// How long after a model call is recorded `egress` may still post its outcome, in seconds.
     fn outcome_seconds(&self) -> u32;
+
+    /// The request conductor signs for the model call `claims` names in `project`, which `egress`
+    /// checks before the call leaves.
+    fn sign(&self, project: &ProjectId, claims: ModelClaims) -> Result<String, AskError>;
 
     fn ask(
         &self,

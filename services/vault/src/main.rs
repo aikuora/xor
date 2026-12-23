@@ -61,6 +61,7 @@ async fn serve(config: ServeConfig) -> Result<(), VaultError> {
         openbao_token: &config.openbao_token,
         conductor_key: &config.conductor_key,
         egress_key: &config.egress_key,
+        requests: &config.requests,
     };
     let vault = Vault::start(&pool, &start).await?;
     let listener = TlsListener::new(TcpListener::bind(config.address).await?, &identity);

@@ -2,19 +2,21 @@
 //! callers it knows.
 
 use link::Link;
+use protocol::RequestCheckers;
 use sqlx::PgPool;
 
 use crate::callers::{Callers, KnownError, PgHasher, known};
 use crate::credentials::PgSealed;
 use crate::keys::{Keys, OpenBaoTransit, PgKeys};
 
-/// The service keys and the key service vault starts with.
+/// The service keys, the key service and `conductor`'s public request keys vault starts with.
 pub struct Start<'a> {
     /// `OpenBao`, through the one client vault reaches it with.
     pub openbao: Link,
     pub openbao_token: &'a str,
     pub conductor_key: &'a str,
     pub egress_key: &'a str,
+    pub requests: &'a RequestCheckers,
 }
 
 /// Vault could not start.
@@ -30,6 +32,7 @@ pub struct Vault {
     pub sealed: PgSealed,
     pub hasher: PgHasher,
     pub callers: Callers,
+    pub requests: RequestCheckers,
 }
 
 impl Vault {
@@ -44,6 +47,7 @@ impl Vault {
             sealed: PgSealed::new(pool.clone()),
             hasher,
             callers,
+            requests: start.requests.clone(),
         })
     }
 }

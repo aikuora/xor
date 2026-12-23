@@ -5,10 +5,13 @@
 mod admission;
 
 pub use admission::{Admission, NoRunFits, Parallelism};
-/// The request for one of the run's calls, as `conductor` issued it; it travels unchanged.
-pub use protocol::Request;
-use protocol::{is_sha256, is_uuid};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use protocol::{RequestClaims, is_sha256, is_uuid};
 use serde_json::{Map, Value};
+
+/// The request `conductor` signed for one of the run's calls, which travels to `egress` unchanged.
+pub type Request = String;
 
 /// The wall time a run may take, its connector calls included, in milliseconds.
 pub const RUN_TIME_LIMIT_MILLIS: u64 = 30_000;
@@ -86,13 +89,28 @@ pub const DIVERGED: &str =
 pub const UNCERTAIN: &str =
     "the tool, run again, reached a call that was sent before and whose answer is not known";
 
-/// Whether `request` is the one `conductor` issues for `asked` of `run_id`: the same run, sequence
-/// and endpoint, named `<connector>.<endpoint>`.
-pub fn issued_for(request: &Request, run_id: &str, asked: &Asked) -> bool {
-    request.run_id == run_id
-        && request.sequence == asked.sequence
-        && asked.endpoint.split_once('.')
-            == Some((request.connector.as_str(), request.endpoint.as_str()))
+/// Whether `request` is the one `conductor` issues for `asked` of `run_id`: its claims name the
+/// same run, sequence and endpoint, named `<connector>.<endpoint>`. sandbox reads the claims only
+/// for that, never checking the signature, which `egress` and `conductor` check; a request whose
+/// claims it cannot read is issued for no call.
+pub fn issued_for(request: &str, run_id: &str, asked: &Asked) -> bool {
+    let Some(claims) = claims_of(request) else {
+        return false;
+    };
+    claims.call().is_some_and(|call| {
+        call.run_id == run_id
+            && call.sequence == asked.sequence
+            && asked.endpoint.split_once('.')
+                == Some((call.connector.as_str(), call.endpoint.as_str()))
+    })
+}
+
+/// The claims of a compact JWS, its second part, read without checking its signature.
+fn claims_of(request: &str) -> Option<RequestClaims> {
+    let mut parts = request.split('.');
+    let (_, claims) = (parts.next()?, parts.next()?);
+    let claims = URL_SAFE_NO_PAD.decode(claims).ok()?;
+    serde_json::from_slice(&claims).ok()
 }
 
 /// The body a tool's call sends, from its request: `{"path"?, "query"?, "body"?}` as JSON text,
@@ -258,3 +276,48 @@ fn bounded(output: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Requests signed as `conductor` signs them, under a key made for the tests.
+#[cfg(test)]
+pub mod testing {
+    use std::sync::OnceLock;
+
+    use protocol::{CallClaims, RequestKeys, RequestPurpose};
+
+    use super::{Request, claims_of};
+
+    /// The project of every test's request.
+    pub const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
+
+    /// The request `conductor` signs now for the call `sequence` of `run_id` to `endpoint` of
+    /// `connector`.
+    pub fn signed(run_id: &str, sequence: u32, (connector, endpoint): (&str, &str)) -> Request {
+        static KEYS: OnceLock<RequestKeys> = OnceLock::new();
+        let keys = KEYS
+            .get_or_init(|| RequestKeys::read(&protocol::testing::key_line().unwrap()).unwrap());
+        let call = CallClaims {
+            run_id: run_id.to_owned(),
+            step_id: "3a7c9e21-4b5d-4f6e-8a1b-2c3d4e5f6a7b".to_owned(),
+            sequence,
+            connector: connector.to_owned(),
+            endpoint: endpoint.to_owned(),
+            method: "POST".to_owned(),
+            path: "/notes".to_owned(),
+            declaration: None,
+            facts: String::new(),
+        };
+        keys.issue(
+            PROJECT,
+            RequestPurpose::Connector(call),
+            protocol::unix_now(),
+        )
+        .unwrap()
+    }
+
+    /// The sequence `request`'s claims name.
+    pub fn sequence_of(request: &str) -> u32 {
+        claims_of(request)
+            .and_then(|claims| claims.call().map(|call| call.sequence))
+            .unwrap()
+    }
+}

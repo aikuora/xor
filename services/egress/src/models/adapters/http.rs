@@ -61,6 +61,7 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     responses(
         (status = 200, description = "Recorded and sent: the answer, one line per piece of text and per tool chosen, as the provider writes them, then `end` or `failed`; the model's reasoning is never a line. A line is held back only while a form of the key may run across it, at most 64 KiB.", content_type = "application/x-ndjson", body = ModelLine),
         (status = 400, description = "Not of the contract's form: an id, a session step, a name, a model's id or a limit is outside it, or the conversation is not one a model can answer; nothing is recorded or sent.", body = Error),
+        (status = 403, description = "The request is not one conductor signed for this model call, with a key egress knows, within its time, naming its project, session, session step, provider and model; nothing is recorded or sent.", body = Error),
         (status = 404, description = "egress has no address for a provider of this kind; nothing is recorded or sent.", body = Error),
         (status = 409, description = "conductor refused to record the model call; nothing is sent.", body = Error),
         (status = 413, description = "Over 8 MiB.", body = Error),
@@ -86,10 +87,12 @@ async fn call_handler(
     };
     // On a task of its own, so `conductor` going away never stops a call between recording it and
     // sending it.
-    match tokio::spawn(async move { models.run(asked).await }).await {
+    let now = protocol::unix_now();
+    match tokio::spawn(async move { models.run(asked, now).await }).await {
         Ok(Ok(answering)) => streamed(answering),
         Ok(Err(refused)) => {
             let status = match refused {
+                CallError::NotSigned => StatusCode::FORBIDDEN,
                 CallError::NoAddress => StatusCode::NOT_FOUND,
                 CallError::Refused(_) => StatusCode::CONFLICT,
                 CallError::Unavailable(_) => StatusCode::BAD_GATEWAY,

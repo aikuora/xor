@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use protocol::RequestClaims;
 use serde_json::{Map, Value};
 
 use super::discovery::ClientAuth;
@@ -16,9 +17,18 @@ pub struct Exchange {
     pub code: String,
     pub verifier: String,
     pub redirect_uri: String,
+    /// The request `conductor` signed for this exchange.
+    pub request: String,
 }
 
 impl Exchange {
+    /// Whether `claims` name this exchange: its project and issuer.
+    #[must_use]
+    pub fn is_named_by(&self, claims: &RequestClaims) -> bool {
+        claims.project_id == self.project_id
+            && claims.oidc().is_some_and(|oidc| oidc.issuer == self.issuer)
+    }
+
     /// Whether every value is within what the contract declares: a UUID project, each text within
     /// its limits, and a verifier of the length RFC 7636 allows.
     #[must_use]
@@ -133,6 +143,7 @@ mod tests {
             code: "the-code".to_owned(),
             verifier: "v".repeat(43),
             redirect_uri: "https://xor.example/callback".to_owned(),
+            request: protocol::SIGNED_REQUEST_EXAMPLE.to_owned(),
         }
     }
 

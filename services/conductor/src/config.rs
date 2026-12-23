@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use ::config::{ServerFiles, SettingError, Settings, every_interface, invalid};
+use protocol::RequestKeys;
 
 use crate::callers::Callers;
 use crate::governance::ApprovalLifetime;
@@ -29,6 +30,7 @@ const LOCAL_ISSUERS: &str = "XOR_CONDUCTOR_LOCAL_ISSUERS";
 const MODEL_CALL_TIME: &str = "XOR_CONDUCTOR_MODEL_CALL_TIME";
 const TOKEN_KEYS_FILE: &str = "XOR_CONDUCTOR_TOKEN_KEYS_FILE";
 const TOKEN_LIFETIME: &str = "XOR_CONDUCTOR_TOKEN_LIFETIME";
+const REQUEST_KEYS_FILE: &str = "XOR_CONDUCTOR_REQUEST_KEYS_FILE";
 const APPROVAL_LIFETIME: &str = "XOR_CONDUCTOR_APPROVAL_LIFETIME";
 const TLS_CERT_FILE: &str = "XOR_CONDUCTOR_TLS_CERT_FILE";
 const TLS_KEY_FILE: &str = "XOR_CONDUCTOR_TLS_KEY_FILE";
@@ -76,6 +78,8 @@ pub struct ServeConfig {
     pub model_calls: ModelCallTime,
     /// The keys platform tokens are signed with, read from their file, and how long each lasts.
     pub signing: Signing,
+    /// The keys signed requests are signed with, read from their file: the first signs.
+    pub requests: RequestKeys,
     /// How long an approval waits for its answer before it expires.
     pub approvals: ApprovalLifetime,
     /// The internal listener's certificate, and the authority `vault` and `egress` are trusted for.
@@ -121,7 +125,7 @@ impl ServeConfig {
         let (platform_address, internal_address) = addresses(settings)?;
         let database_url = settings.postgres_url(DATABASE_URL)?;
         let ((vault_url, vault_key), (egress_url, outbound_key)) = units(settings)?;
-        let signing = signing(settings)?;
+        let (signing, requests) = signing_keys(settings)?;
         let (tls, callers) = internal(settings)?;
         Ok(Self {
             database_url,
@@ -136,6 +140,7 @@ impl ServeConfig {
             issuers: issuers(settings)?,
             model_calls: model_calls(settings)?,
             signing,
+            requests,
             approvals: approvals(settings)?,
             tls,
             callers,
@@ -281,6 +286,22 @@ fn signing(settings: &Settings<impl Fn(&str) -> Option<String>>) -> Result<Signi
     Ok(Signing { keys, lifetime })
 }
 
+/// The keys conductor signs platform tokens with, and those it signs requests with.
+fn signing_keys(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<(Signing, RequestKeys), SettingError> {
+    Ok((signing(settings)?, request_keys(settings)?))
+}
+
+/// The keys signed requests are signed with, from their file, which must hold one or two, in the
+/// token keys' form.
+fn request_keys(
+    settings: &Settings<impl Fn(&str) -> Option<String>>,
+) -> Result<RequestKeys, SettingError> {
+    let text = settings.secret_file(REQUEST_KEYS_FILE)?;
+    RequestKeys::read(&text).map_err(|_| invalid(REQUEST_KEYS_FILE, TOKEN_KEYS))
+}
+
 /// How long an approval waits for its answer, 24 hours when unset.
 fn approvals(
     settings: &Settings<impl Fn(&str) -> Option<String>>,
@@ -354,6 +375,7 @@ mod tests {
         let outbound = file("outbound-key", "outbound-key\n");
         let sandbox = file("sandbox-key", "sandbox-key\n");
         let record = file("record-key", "record-key\n");
+        let request_keys = file("request-keys", &format!("{EXAMPLE_KEY}\n"));
         let mut pairs = vec![
             (DATABASE_URL, DATABASE),
             (VAULT_URL, "https://vault:8080"),
@@ -367,6 +389,7 @@ mod tests {
             (CA_FILE, authority.as_str()),
             (SANDBOX_KEY_FILE, sandbox.as_str()),
             (RECORD_KEY_FILE, record.as_str()),
+            (REQUEST_KEYS_FILE, request_keys.as_str()),
         ];
         pairs.extend_from_slice(more);
         with(&pairs)
@@ -458,6 +481,30 @@ mod tests {
         assert!(ServeConfig::read(&missing).is_err());
         let empty = file("empty-keys", "\n");
         assert!(ServeConfig::read(&complete(&[(TOKEN_KEYS_FILE, &empty)])).is_err());
+    }
+
+    #[test]
+    fn conductor_refuses_to_start_without_one_or_two_request_keys() {
+        let two = file(
+            "two-request-keys",
+            &format!("{EXAMPLE_KEY}\n{EXAMPLE_KEY}\n"),
+        );
+        assert!(ServeConfig::read(&complete(&[(REQUEST_KEYS_FILE, &two)])).is_ok());
+        let three = file("three-request-keys", &[EXAMPLE_KEY; 3].join("\n"));
+        let public = file(
+            "public-request-key",
+            "MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n",
+        );
+        for refused in [three, public] {
+            assert_eq!(
+                ServeConfig::read(&complete(&[(REQUEST_KEYS_FILE, &refused)])).unwrap_err(),
+                invalid(REQUEST_KEYS_FILE, TOKEN_KEYS)
+            );
+        }
+        let missing = complete(&[(REQUEST_KEYS_FILE, "/nowhere/request-keys")]);
+        assert!(ServeConfig::read(&missing).is_err());
+        let empty = file("empty-request-keys", "\n");
+        assert!(ServeConfig::read(&complete(&[(REQUEST_KEYS_FILE, &empty)])).is_err());
     }
 
     #[test]

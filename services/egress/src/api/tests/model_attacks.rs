@@ -17,6 +17,7 @@ use super::{SEND_CALL, notes_call, ports};
 use crate::call_api;
 use crate::calls::credential_forms;
 use crate::models::ANSWER_LIMITS;
+use crate::testing::claims;
 
 /// The value of `name` in what the provider received.
 fn header<'a>(received: &'a Received, name: &str) -> Option<&'a str> {
@@ -64,7 +65,7 @@ async fn a_provider_whose_kind_changed_under_the_same_name_sends_nothing_with_it
     assert_eq!(running.models.received("gpt"), []);
     let asked = asked.lock().unwrap();
     assert_eq!(
-        asked.credentials[1]["provider"],
+        claims(&asked.credentials[1]["request"])["provider"],
         json!({"name": "main", "kind": "openai"})
     );
 }
@@ -120,12 +121,21 @@ async fn a_model_call_asks_vault_only_for_a_model_key_and_a_connector_call_only_
     let credentials = std::mem::take(&mut asked.lock().unwrap().credentials);
     assert_eq!(credentials.len(), 1);
     assert_eq!(
-        credentials[0],
-        json!({
-            "purpose": "model",
-            "project_id": super::outbound::PROJECT,
-            "provider": {"name": "main", "kind": "anthropic"}
-        })
+        credentials[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["request"]
+    );
+    let named = claims(&credentials[0]["request"]);
+    assert_eq!(
+        (&named["purpose"], &named["project_id"], &named["provider"]),
+        (
+            &json!("model"),
+            &json!(super::outbound::PROJECT),
+            &json!({"name": "main", "kind": "anthropic"})
+        )
     );
     let (base, asked) = platform(false).await;
     let connectors = Served::start(call_api(ports(&base, &base))).await.unwrap();
@@ -135,8 +145,9 @@ async fn a_model_call_asks_vault_only_for_a_model_key_and_a_connector_call_only_
         .unwrap();
     let credentials = &asked.lock().unwrap().credentials;
     assert_eq!(credentials.len(), 1);
-    assert_eq!(credentials[0]["purpose"], "connector");
-    assert!(credentials[0].get("provider").is_none());
+    let named = claims(&credentials[0]["request"]);
+    assert_eq!(named["purpose"], "connector");
+    assert!(named.get("provider").is_none());
 }
 
 /// egress over a platform and the test model provider at the `anthropic` address, each answer

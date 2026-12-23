@@ -237,9 +237,9 @@ tasks:
     command: 'osv-scanner scan source --recursive .'
     inputs: ['Cargo.lock', 'pnpm-lock.yaml', 'osv-scanner.toml']
 
-  # The whole history, with any secret redacted from the output.
+  # The whole history, with any secret redacted from the output, by `betterleaks.toml`'s rules.
   secrets:
-    command: 'betterleaks git --redact --no-banner .'
+    command: 'betterleaks git --config betterleaks.toml --redact --no-banner .'
     inputs: ['**/*']
 
   # Links between the repository's own files; `links-external` adds every web address, nightly.

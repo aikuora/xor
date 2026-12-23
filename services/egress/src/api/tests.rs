@@ -24,6 +24,7 @@ use tokio::net::TcpListener;
 use crate::api::Caller;
 use crate::call_api;
 use crate::calls::{ConductorRecorder, Connectors, EgressPorts, Ports, VaultCredentials};
+use crate::testing::{claims, signed_call};
 
 use super::{calls, outbound};
 
@@ -75,7 +76,9 @@ async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode
     if bearer != Some(&format!("Bearer {VAULT_KEY}")) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
     }
-    if asked["purpose"] != "connector" || asked["request"]["connector"] != "notes" {
+    let named = claims(&asked["request"]);
+    let only_its_request = asked.as_object().is_some_and(|asked| asked.len() == 1);
+    if !only_its_request || named["purpose"] != "connector" || named["connector"] != "notes" {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "not a call"})),
@@ -90,7 +93,7 @@ async fn record(headers: HeaderMap, Json(call): Json<Value>) -> (StatusCode, Jso
     if !from_egress(&headers) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
     }
-    if call["request"]["sequence"] == 3 {
+    if claims(&call["request"])["sequence"] == 3 {
         (StatusCode::CREATED, Json(json!({"entry_id": 1})))
     } else {
         (
@@ -140,13 +143,15 @@ pub fn local(base: &str) -> link::Link {
 fn ports(conductor: &str, others: &str) -> EgressPorts {
     let connectors = BTreeMap::from([("notes".to_owned(), others.to_owned())]);
     Ports {
+        requests: crate::testing::checkers(),
         recorder: ConductorRecorder::new(local(conductor).with_key(RECORD_KEY)),
         credentials: VaultCredentials::new(local(others), VAULT_KEY),
         external: Connectors::new(&connectors).unwrap(),
     }
 }
 
-fn notes_call() -> Value {
+/// The third call of a run, to the notes API, its request written as its claims.
+fn notes_named() -> Value {
     json!({
         "request": {
             "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
@@ -162,6 +167,11 @@ fn notes_call() -> Value {
         },
         "body": "{\"text\":\"hello\"}"
     })
+}
+
+/// The third call of a run, to the notes API, with the request `conductor` signed for it.
+fn notes_call() -> Value {
+    signed_call(&notes_named())
 }
 
 /// A recorded call is answered once `conductor` took its answer, with the credential struck, as
@@ -215,9 +225,12 @@ async fn a_recorded_call_that_reaches_nothing_is_reported_uncertain() {
 async fn a_call_is_recorded_with_its_requests_sequence() {
     let (base, _) = fake().await;
     let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
-    let mut call = notes_call();
+    let mut call = notes_named();
     call["request"]["sequence"] = 2.into();
-    let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+    let answer = egress
+        .call(&SEND_CALL, &[], Some(&signed_call(&call)))
+        .await
+        .unwrap();
     assert_eq!(answer.status, 502);
 }
 
@@ -243,10 +256,13 @@ async fn a_call_with_the_longest_body_escaped_its_longest_is_read_beside_its_fac
     let pairs = (protocol::CALL_BODY_MAX_BYTES - r#"{"text":"a"}"#.len()) / 2;
     let longest = format!(r#"{{"text":"a{}"}}"#, r"\\".repeat(pairs));
     assert_eq!(longest.len(), protocol::CALL_BODY_MAX_BYTES);
-    let mut call = notes_call();
+    let mut call = notes_named();
     call["request"]["facts"] = longest.clone().into();
     call["body"] = longest.into();
-    let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+    let answer = egress
+        .call(&SEND_CALL, &[], Some(&signed_call(&call)))
+        .await
+        .unwrap();
     assert_eq!(answer.status, 200);
 }
 
@@ -259,5 +275,44 @@ async fn a_call_over_its_limit_is_refused_as_declared() {
     call["body"] = "a".repeat(protocol::CALL_MAX_BYTES).into();
     let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
     assert_eq!(answer.status, 413);
+    assert_eq!(*outcomes.lock().unwrap(), []);
+}
+
+/// Signed requests at egress: a call whose request is not one `conductor` signed for a connector
+/// call, with a key egress knows, within its time, is refused as declared, with nothing recorded,
+/// opened or sent.
+#[tokio::test]
+async fn a_call_without_a_valid_signed_request_is_refused_as_declared() {
+    let (base, outcomes) = fake().await;
+    let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
+    let signed = notes_call();
+    let forged = protocol::RequestKeys::read(&protocol::testing::key_line().unwrap()).unwrap();
+    let mut claims_of = claims(&signed["request"]);
+    let forged = forged
+        .sign(&serde_json::from_value(claims_of.clone()).unwrap())
+        .unwrap();
+    claims_of["iat"] = json!(protocol::unix_now() - 300);
+    claims_of["exp"] = json!(protocol::unix_now() - 180);
+    let expired = crate::testing::keys()
+        .sign(&serde_json::from_value(claims_of).unwrap())
+        .unwrap();
+    for request in [
+        json!(protocol::SIGNED_REQUEST_EXAMPLE),
+        json!(forged),
+        json!(expired),
+        json!(crate::testing::oidc_request(
+            "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
+            "https://accounts.acme.example"
+        )),
+    ] {
+        let mut call = signed.clone();
+        call["request"] = request;
+        let answer = egress.call(&SEND_CALL, &[], Some(&call)).await.unwrap();
+        assert_eq!(answer.status, 403, "{call}");
+    }
+    let mut unsigned = notes_named();
+    unsigned["request"] = json!("");
+    let answer = egress.call(&SEND_CALL, &[], Some(&unsigned)).await;
+    assert_eq!(answer.unwrap().status, 403);
     assert_eq!(*outcomes.lock().unwrap(), []);
 }

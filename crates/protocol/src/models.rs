@@ -19,6 +19,11 @@ pub const FINGERPRINT_MESSAGES_MAX: usize = 1024;
 /// A part's hash in every example.
 const HASH_EXAMPLE: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
+/// A model call about to leave, as the record reads it.
+fn record_example() -> Value {
+    model_call_example("fingerprint", fingerprint_example())
+}
+
 fn fingerprint_example() -> Value {
     json!({"tools": HASH_EXAMPLE, "instructions": HASH_EXAMPLE, "messages": [HASH_EXAMPLE]})
 }
@@ -63,8 +68,9 @@ pub struct Fingerprint {
 }
 
 /// Declares a model call's wire type: the fields every model call names (its project, the session
-/// and session step it answers, the agent, the provider by its declared name and kind, and the
-/// model's id at that provider), then the one field of its own, each read only as its schema says.
+/// and session step it answers, the agent, the provider by its declared name and kind, the model's
+/// id at that provider, and the request `conductor` signed for it), then the one field of its own,
+/// each read only as its schema says.
 macro_rules! model_call_of {
     ($(#[$meta:meta])* $name:ident { $(#[$own_meta:meta])* $own:ident: $own_type:ty $(,)? }) => {
         #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -83,25 +89,52 @@ macro_rules! model_call_of {
             pub provider: ModelProvider,
             #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
             pub model: String,
+            /// The request `conductor` signed for this model call, whose claims name its project,
+            /// session, session step, provider and model.
+            #[schema(schema_with = crate::signed_request)]
+            pub request: String,
             $(#[$own_meta])*
             pub $own: $own_type,
+        }
+
+        impl $name {
+            /// Whether `claims` name this model call: its project, session, session step,
+            /// provider and model.
+            #[must_use]
+            pub fn is_named_by(&self, claims: &$crate::RequestClaims) -> bool {
+                claims.project_id == self.project_id
+                    && claims.model().is_some_and(|model| {
+                        model.session_id == self.session_id
+                            && model.session_step == self.session_step
+                            && model.provider == self.provider
+                            && model.model == self.model
+                    })
+            }
         }
     };
 }
 pub(crate) use model_call_of;
 
-model_call_of! {
-    /// A model call about to leave: the session and its session step it answers, the agent, the
-    /// provider by its declared name and kind, the model's id at that provider, and what it asks.
-    #[schema(examples(json!({
+/// The example of a model call's wire type: the fields every model call names, the session's
+/// first model step, beside `own`, the field of its own, and its value.
+pub(crate) fn model_call_example(own: &str, value: Value) -> Value {
+    let mut example = json!({
         "project_id": "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01",
         "session_id": "2c9d4e1f-7a3b-4c5d-8e6f-1a2b3c4d5e6f",
         "session_step": "t1/a1/1",
         "agent": "assistant",
         "provider": {"name": "anthropic", "kind": "anthropic"},
         "model": "claude-sonnet-4-5",
-        "fingerprint": fingerprint_example()
-    })))]
+        "request": crate::requests::MODEL_REQUEST_EXAMPLE
+    });
+    example[own] = value;
+    example
+}
+
+model_call_of! {
+    /// A model call about to leave: the session and its session step it answers, the agent, the
+    /// provider by its declared name and kind, the model's id at that provider, and what it asks.
+    #[schema(examples(record_example))]
     ModelCallRecord {
         fingerprint: Fingerprint,
     }
