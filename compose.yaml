@@ -1,7 +1,7 @@
 # The platform on one machine: PostgreSQL with conductor's and vault's roles, their migrations,
 # conductor's install, OpenBao as vault's key service, and the four units. `moon run local:up`
-# starts it with the end-to-end fixture's overlay and the local run's, under a Compose project named
-# after the worktree, so two worktrees never collide. Only the platform listener and PostgreSQL are
+# starts it with the end-to-end tests' overlay, which adds the notes API, and the local run's, under
+# a Compose project named after the worktree, so two worktrees never collide. Only the platform listener and PostgreSQL are
 # published, on 127.0.0.1 only: Docker picks PostgreSQL's host port, and the platform listener's
 # too unless XOR_PLATFORM_PORT names the one `deploy/local/run.sh` keeps for a browser. The service
 # keys and the keys of platform tokens come from files `deploy/local/run.sh` makes once per Compose
@@ -122,7 +122,6 @@ services:
       XOR_VAULT_OPENBAO_TOKEN_FILE: /run/openbao/token
       XOR_VAULT_CONDUCTOR_KEY_FILE: /run/secrets/conductor-key
       XOR_VAULT_EGRESS_KEY_FILE: /run/secrets/egress-key
-      XOR_VAULT_CREDENTIALS: ${XOR_VAULT_CREDENTIALS:-}
     # Both callers' keys, to know each by its own.
     secrets: [conductor-key, egress-key]
     volumes:

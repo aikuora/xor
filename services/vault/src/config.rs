@@ -1,13 +1,9 @@
 //! Vault's configuration, read from the environment and checked before anything starts. Every
 //! secret is read from a file whose path the environment names.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use ::config::{SettingError, Settings, every_interface, invalid};
-
-use crate::credentials::Credential;
-use crate::ids::ProjectId;
+use ::config::{SettingError, Settings, every_interface};
 
 const ADDRESS: &str = "XOR_VAULT_ADDRESS";
 const DATABASE_URL: &str = "XOR_VAULT_DATABASE_URL";
@@ -16,13 +12,7 @@ const OPENBAO_URL: &str = "XOR_VAULT_OPENBAO_URL";
 const OPENBAO_TOKEN_FILE: &str = "XOR_VAULT_OPENBAO_TOKEN_FILE";
 const CONDUCTOR_KEY_FILE: &str = "XOR_VAULT_CONDUCTOR_KEY_FILE";
 const EGRESS_KEY_FILE: &str = "XOR_VAULT_EGRESS_KEY_FILE";
-const CREDENTIALS: &str = "XOR_VAULT_CREDENTIALS";
 const DEFAULT_ADDRESS: SocketAddr = every_interface(8080);
-const EXPECTED: &str =
-    "a JSON object of project ids to objects of connector names to non-empty credentials";
-
-/// Credentials in plain text, by project and connector.
-pub type Configured = BTreeMap<ProjectId, BTreeMap<String, Credential>>;
 
 /// What `vault serve` needs.
 pub struct ServeConfig {
@@ -36,8 +26,6 @@ pub struct ServeConfig {
     /// The service key each caller sends.
     pub conductor_key: String,
     pub egress_key: String,
-    /// The credentials the configuration gives, each only to its own project's connector.
-    pub credentials: Configured,
 }
 
 impl ServeConfig {
@@ -51,7 +39,6 @@ impl ServeConfig {
             openbao_token: settings.secret_file(OPENBAO_TOKEN_FILE)?,
             conductor_key: settings.secret_file(CONDUCTOR_KEY_FILE)?,
             egress_key: settings.secret_file(EGRESS_KEY_FILE)?,
-            credentials: credentials(settings)?,
         })
     }
 }
@@ -63,36 +50,11 @@ pub fn migration_database_url(
     settings.postgres_url(MIGRATION_DATABASE_URL)
 }
 
-/// `XOR_VAULT_CREDENTIALS`, which is optional: none when it is not set.
-fn credentials(
-    settings: &Settings<impl Fn(&str) -> Option<String>>,
-) -> Result<Configured, SettingError> {
-    let Some(text) = settings.optional(CREDENTIALS) else {
-        return Ok(Configured::new());
-    };
-    let refused = || invalid(CREDENTIALS, EXPECTED);
-    let read: BTreeMap<String, BTreeMap<String, String>> =
-        serde_json::from_str(&text).map_err(|_| refused())?;
-    read.into_iter()
-        .map(|(project, connectors)| {
-            let project = ProjectId::parse(&project).ok_or_else(refused)?;
-            let connectors = connectors
-                .into_iter()
-                .map(|(connector, secret)| Some((connector, Credential::new(secret)?)))
-                .collect::<Option<BTreeMap<_, _>>>()
-                .ok_or_else(refused)?;
-            Ok((project, connectors))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use super::*;
-
-    const PROJECT: &str = "0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01";
 
     /// A file holding `secret`, in a folder of this test process.
     fn secret(name: &str, secret: &str) -> String {
@@ -136,16 +98,6 @@ mod tests {
         assert_eq!(config.openbao_token, "a-token");
         assert_eq!(config.conductor_key, "conductor-key");
         assert_eq!(config.egress_key, "egress-key");
-        assert!(config.credentials.is_empty());
-        assert!(read(with(CREDENTIALS, "")).unwrap().credentials.is_empty());
-    }
-
-    #[test]
-    fn configured_credentials_are_read_per_project_and_connector() {
-        let text = format!(r#"{{"{PROJECT}": {{"notes": "a-key"}}}}"#);
-        let config = read(with(CREDENTIALS, &text)).unwrap();
-        let project = ProjectId::parse(PROJECT).unwrap();
-        assert_eq!(config.credentials[&project]["notes"].reveal(), "a-key");
     }
 
     #[test]
@@ -155,17 +107,7 @@ mod tests {
             partial.remove(skipped);
             assert!(read(partial).is_err());
         }
-        for (name, value) in [
-            (DATABASE_URL, "mysql://db"),
-            (ADDRESS, "everywhere"),
-            (CREDENTIALS, r#"{"notes": "a-key"}"#),
-            (CREDENTIALS, r#"{"not-a-project": {"notes": "a-key"}}"#),
-            (
-                CREDENTIALS,
-                r#"{"0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01": {"notes": ""}}"#,
-            ),
-            (CREDENTIALS, "x"),
-        ] {
+        for (name, value) in [(DATABASE_URL, "mysql://db"), (ADDRESS, "everywhere")] {
             assert!(read(with(name, value)).is_err(), "{name}={value}");
         }
         assert_eq!(

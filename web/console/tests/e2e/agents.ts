@@ -85,7 +85,8 @@ export async function addedNote(run: Agents, talk: Talk): Promise<string> {
   expect(talk.one(turn, "tool_result")).toMatchObject({ state: "succeeded" });
   expect(talk.one(turn, "answer")).toMatchObject({ text: "Added your note." });
   expect(talk.one(turn, "turn_ended")).toMatchObject({ reason: "answered" });
-  expect(await notesWith(run.notes, run.notesKey, note)).toEqual([{ text: note, key: "entered" }]);
+  const kept = await notesWith(run.notes, run.notesKey, note);
+  expect(kept.map((each) => each.text)).toEqual([note]);
   return note;
 }
 

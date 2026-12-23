@@ -1,9 +1,9 @@
 #!/bin/sh
 # The governed chain on this machine, in Docker: the platform's compose.yaml with the end-to-end
-# fixture's overlay and the local run's, which adds Dex as the test OIDC provider and the test model
-# provider, under a Compose project named after this worktree.
+# tests' overlay, which adds the notes API, and the local run's, which adds Dex as the test OIDC
+# provider and the test model provider, under a Compose project named after this worktree.
 #
-#   run.sh up       builds the fixture's tool, then builds and starts everything, and prints the
+#   run.sh up       builds and starts everything, and prints the
 #                   platform's address, how to sign in at Dex (its issuer, the platform's client id
 #                   and secret, its two test users with their passwords, and the notes API key to
 #                   enter in console), a model provider's key to enter in console, the notes web
@@ -35,8 +35,8 @@
 # refused. A project trusts this Dex with
 #   xor projects create <name> --oidc <issuer> --client-id xor-console
 # and the client secret at its prompt. console's build, once web/console/dist holds one, is served
-# under /console/. A project's runs load the component its deploy's build kept; only the end-to-end
-# fixture, which has no version, runs the one `up` places. XOR_CONDUCTOR_SESSION_LIFETIME, when set,
+# under /console/. A project's runs load the component its deploy's build kept.
+# XOR_CONDUCTOR_SESSION_LIFETIME, when set,
 # is how long a console session lasts, and XOR_MODEL_CALL_TIME how long egress reads a model's
 # answer, as the end-to-end test of console shortens both. Every model call reaches the test model provider, which accepts any key;
 # with XOR_EGRESS_MODEL_PROVIDERS set to nothing, each kind's official address instead, with the
@@ -44,10 +44,8 @@
 #
 # Dex's password grant is on here only, so a test gets an end user's ID token without a browser:
 # the test app, `test-app`, which a test's project adds, asks for one for either test user with its
-# client secret at Dex, and so does the end-to-end fixture's app, `fixture-app`, which the fixture's
-# project lists with a secret `up` prints; one project only lists an issuer's app, so the two
-# differ. Dex also knows the notes app's client, `notes-web`, a confidential client with a secret
-# of its own, whose redirect address is the app's callback on its kept port.
+# client secret at Dex. Dex also knows the notes app's client, `notes-web`, a confidential client
+# with a secret of its own, whose redirect address is the app's callback on its kept port.
 set -eu
 cd "$(dirname "$0")/../.."
 root=$(pwd)
@@ -55,14 +53,12 @@ worktree=xor-$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 project=${XOR_LOCAL_PROJECT:-$worktree}
 state=target/local
 e2e=services/conductor/tests/e2e
-e2e_project=0b0e7f4e-7c55-4c4e-9d55-6b1d2f0c9a01
 console=web/console/dist
 
 secrets=$state/$project
 dex=$secrets/dex
 client_id=xor-console
 test_app=test-app
-fixture_app=fixture-app
 notes_web=notes-web
 admin=admin@xor.example
 visitor=visitor@xor.example
@@ -72,7 +68,7 @@ compose() {
   if [ -f "$console/index.html" ]; then
     set -- -f deploy/local/console.yaml "$@"
   fi
-  XOR_NOTES_KEY=$(cat "$state/notes-key" 2>/dev/null || true) XOR_SECRETS_DIR="$root/$secrets" \
+  XOR_SECRETS_DIR="$root/$secrets" \
     XOR_NOTES_ENTERED_KEY=$(cat "$secrets/notes-entered-key" 2>/dev/null || true) \
     XOR_PLATFORM_PORT=$(cat "$secrets/platform-port" 2>/dev/null || true) \
     XOR_DEX_PORT=$(cat "$secrets/dex-port" 2>/dev/null || true) \
@@ -80,17 +76,7 @@ compose() {
     XOR_APP_PROJECT=$(cat "$secrets/app-project" 2>/dev/null || true) \
     COMPOSE_PROFILES=${COMPOSE_PROFILES-$([ -s "$secrets/app-project" ] && echo app)} \
     XOR_CARGO_TARGET="xor-cargo-target-$worktree" \
-    XOR_FIXTURE_ISSUER=$(fixture_issuer) XOR_FIXTURE_APP=$fixture_app \
-    XOR_FIXTURE_APP_SECRET_SHA256=$(cat "$secrets/fixture-app-secret-sha256" 2>/dev/null || true) \
     docker compose -p "$project" -f compose.yaml -f "$e2e/compose.yaml" -f deploy/local/compose.yaml "$@"
-}
-
-# The notes API's key, made once per worktree; only vault and the notes API receive it.
-notes_key() {
-  mkdir -p "$state"
-  if [ ! -s "$state/notes-key" ]; then
-    od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$state/notes-key"
-  fi
 }
 
 # A random secret in `file`, made once, readable only by this machine's user.
@@ -125,32 +111,11 @@ token_keys() {
   chmod 0644 "$secrets/token-keys"
 }
 
-# The notes API's second key, made once per Compose project: only the notes API receives it, never
-# vault's configuration, so a call carries it only once a project admin entered it in console.
+# The notes API's key, made once per Compose project: only the notes API receives it, never vault's
+# configuration, so a call carries it only once a project admin entered it in console.
 entered_key() {
   mkdir -p "$secrets"
   secret "$secrets/notes-entered-key" 24
-}
-
-# The secret the end-to-end fixture's project lists its app with, made once per Compose project,
-# and its SHA-256 in hexadecimal, which the seed keeps, as conductor keeps an app's secret only as
-# its hash; a test trades that app's ID tokens at the fixture's project with the secret.
-fixture_app_secret() {
-  mkdir -p "$secrets"
-  if [ ! -s "$secrets/fixture-app-secret-sha256" ]; then
-    secret "$secrets/fixture-app-secret" 32
-    node -e "const { createHash } = require('node:crypto');
-      const secret = require('node:fs').readFileSync(process.argv[1], 'utf8');
-      process.stdout.write(createHash('sha256').update(secret, 'utf8').digest('hex'));" \
-      "$secrets/fixture-app-secret" >"$secrets/fixture-app-secret-sha256"
-  fi
-}
-
-# The issuer the end-to-end fixture's project trusts, this Dex's; nothing before its port is kept.
-fixture_issuer() {
-  if [ -s "$secrets/dex-port" ]; then
-    issuer
-  fi
 }
 
 # A key for a model provider, made once per Compose project, for a project admin to enter in
@@ -218,7 +183,6 @@ dex_config() {
   mkdir -p "$dex"
   secret "$secrets/dex-client-secret" 32
   secret "$secrets/test-app-secret" 32
-  secret "$secrets/fixture-app-dex-secret" 32
   secret "$secrets/notes-web-secret" 32
   secret "$secrets/admin-password" 12
   secret "$secrets/visitor-password" 12
@@ -255,9 +219,6 @@ staticClients:
   - id: $test_app
     name: Test app
     secret: $(cat "$secrets/test-app-secret")
-  - id: $fixture_app
-    name: End-to-end fixture's app
-    secret: $(cat "$secrets/fixture-app-dex-secret")
   - id: $notes_web
     name: Notes
     secret: $(cat "$secrets/notes-web-secret")
@@ -298,10 +259,6 @@ sign_in() {
   printf 'client secret: %s\n' "$(cat "$secrets/dex-client-secret")"
   printf 'test app client id: %s\n' "$test_app"
   printf 'test app client secret at Dex: %s\n' "$(cat "$secrets/test-app-secret")"
-  printf "end-to-end fixture's app client id: %s\n" "$fixture_app"
-  printf "end-to-end fixture's app client secret at Dex: %s\n" \
-    "$(cat "$secrets/fixture-app-dex-secret")"
-  printf "end-to-end fixture's app secret: %s\n" "$(cat "$secrets/fixture-app-secret")"
   printf 'project admin, who redeems the invitation: %s\n' "$admin"
   printf 'project admin password: %s\n' "$(cat "$secrets/admin-password")"
   printf 'never a project admin: %s\n' "$visitor"
@@ -338,26 +295,6 @@ app_secret() {
   compose up --detach --wait --wait-timeout 120 --no-deps app
 }
 
-# A project's component where sandbox runs the tools of a project with no version,
-# target/e2e/tools/<project id>.wasm: the SDK, the folder's bundle built with it as `xor deploy`
-# builds it, then a component. Only the end-to-end fixture has no version.
-place_tool() {
-  id=$1 folder=$2
-  if ! printf '%s' "$id" | grep -Eqx '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'; then
-    echo "\`$id\` is not a project id" >&2
-    exit 2
-  fi
-  if [ ! -f "$folder/package.json" ]; then
-    echo "$folder holds no project: it has no package.json" >&2
-    exit 2
-  fi
-  pnpm --filter @aikuora/xor --silent run build >/dev/null
-  (cd "$folder" && pnpm exec vite build --logLevel warn)
-  mkdir -p target/e2e/tools
-  pnpm exec componentize-js "$folder/.xor/build/project.js" -w contracts/external/tool.wit \
-    -n project -d stdio random clocks http fetch-event -o "target/e2e/tools/$id.wasm" >/dev/null
-}
-
 # Removes the images this repository's Compose files built, by the label each carries, that no
 # container uses and that were built over a week ago, so repeated builds do not fill the disk. It
 # touches nothing else on the machine: no other project's containers, images, networks or volumes,
@@ -388,12 +325,10 @@ port() {
 
 case "${1:-}" in
   up)
-    notes_key
     service_keys
     token_keys
     entered_key
     model_key
-    fixture_app_secret
     keep_port platform conductor 8080
     keep_port dex dex 5556
     keep_port app app 8080
@@ -402,14 +337,13 @@ case "${1:-}" in
     # Compose mounts it; readable by the app's user, as the service keys are by the units'.
     touch "$secrets/app-secret"
     chmod 0644 "$secrets/app-secret"
-    place_tool "$e2e_project" "$e2e/add-note"
     weekly_prune
     compose up --build --detach --wait --wait-timeout 600
     # The operator's credential, printed by the install only at first start.
     compose logs --no-log-prefix conductor-install
-    # The migrations, the install, OpenBao's preparation and the seed have done their work; their
-    # stopped containers would only make the project look half up.
-    compose rm --force conductor-migrate conductor-install vault-migrate openbao-init seed >/dev/null
+    # The migrations, the install and OpenBao's preparation have done their work; their stopped
+    # containers would only make the project look half up.
+    compose rm --force conductor-migrate conductor-install vault-migrate openbao-init >/dev/null
     sign_in
     ;;
   ports)

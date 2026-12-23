@@ -185,7 +185,8 @@ export async function approved(app: NotesApp, text: string): Promise<void> {
   const result = one(turn, "tool_result");
   expect(result).toMatchObject({ state: "succeeded", output: { created: text } });
   expect(one(turn, "turn_ended")).toMatchObject({ reason: "answered" });
-  expect(await notesWith(app.notes, app.notesKey, text)).toEqual([{ text, key: "entered" }]);
+  const kept = await notesWith(app.notes, app.notesKey, text);
+  expect(kept.map((each) => each.text)).toEqual([text]);
   const answer = String(one(turn, "answer").text);
   expect(answer).toContain(JSON.stringify(result.output));
   await expect.poll(() => chat(page), { timeout: STEP_MS }).toContain(answer);

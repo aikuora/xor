@@ -7,9 +7,9 @@ project:
   description: 'The governed chain on this machine, in Docker, isolated per worktree.'
 
 tasks:
-  # Builds console, the notes web app's pages and the fixture's tool, then builds and starts the
-  # platform, which serves console, the end-to-end fixture, Dex and the test model provider, and
-  # prints how to sign in; the notes web app starts once `run.sh app-secret` gave it its secret.
+  # Builds console and the notes web app's pages, then builds and starts the platform, which serves
+  # console, with the notes API, Dex and the test model provider, and prints how to sign in; the
+  # notes web app starts once `run.sh app-secret` gave it its secret.
   up:
     command: 'sh run.sh up'
     deps: ['repo:console-build', 'repo:notes-web-build']

@@ -204,7 +204,11 @@ async fn an_oversized_sealed_credential_is_refused_in_postgres() {
     assert_eq!(store(&stack.vault, NOTES, &oversized).await, 413);
     let mut asked = connector(PROJECT, "notes");
     asked["request"]["facts"] = "\\".repeat(CALL_BODY_MAX_BYTES).into();
-    assert_eq!(open(&stack.vault, &asked).await.0, 200, "the longest facts");
+    assert_eq!(
+        open(&stack.vault, &asked).await.0,
+        404,
+        "the longest facts are read, and find nothing sealed"
+    );
     asked["request"]["path"] = "A".repeat(CALL_MAX_BYTES).into();
     assert_eq!(open(&stack.vault, &asked).await.0, 413);
     assert_eq!(kept(&stack).await, 0);

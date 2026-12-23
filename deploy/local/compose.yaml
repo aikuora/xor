@@ -1,4 +1,4 @@
-# The local run's own part, over the platform's compose.yaml and the end-to-end fixture's overlay:
+# The local run's own part, over the platform's compose.yaml and the end-to-end tests' overlay:
 # Dex as the test OIDC provider, and the settings by which this platform on one machine trusts it;
 # and the test model provider, which every model call of the kinds `anthropic` and `openai` reaches
 # unless XOR_EGRESS_MODEL_PROVIDERS is given, empty for each kind's official address.

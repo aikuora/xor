@@ -214,8 +214,7 @@ async fn open_handler(
             "the project or the name is not valid",
         );
     };
-    let source = &vault.configured;
-    match open_credential(&vault.sealed, &vault.keys, source, &project, &wanted).await {
+    match open_credential(&vault.sealed, &vault.keys, &project, &wanted).await {
         Ok(Some(credential)) => Json(Credential {
             secret: credential.reveal().to_owned(),
         })

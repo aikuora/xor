@@ -6,8 +6,6 @@
 mod attacks;
 mod model_keys;
 
-use std::collections::BTreeMap;
-
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -18,10 +16,8 @@ use schema::{Operation, Served, committed};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
-use crate::config::Configured;
 use crate::credential_api;
-use crate::credentials::{ConfiguredCredentials, Credential};
-use crate::database::testing::{Database, OTHER_PROJECT, PROJECT, database, project};
+use crate::database::testing::{Database, PROJECT, database};
 use crate::keys::seal;
 use crate::vault::{Start, Vault};
 
@@ -56,8 +52,6 @@ const OPEN: Operation = Operation {
 const CONDUCTOR_KEY: &str = "conductor-key";
 const EGRESS_KEY: &str = "egress-key";
 const TRANSIT_TOKEN: &str = "transit-token";
-/// The key the configuration gives the notes connector of `PROJECT`.
-const CONFIGURED: &str = "configured-key";
 const ISSUER: &str = "https://accounts.acme.example";
 /// The issuer as a path segment.
 const ISSUER_SEGMENT: &str = "https%3A%2F%2Faccounts.acme.example";
@@ -134,8 +128,7 @@ async fn transit() -> String {
     base
 }
 
-/// vault served as `vault serve` serves it, on its own database, with the notes connector of
-/// `PROJECT` configured.
+/// vault served as `vault serve` serves it, on its own database.
 pub struct Stack {
     pub database: Database,
     pub vault: Served,
@@ -150,17 +143,7 @@ pub async fn stack() -> Stack {
         conductor_key: CONDUCTOR_KEY,
         egress_key: EGRESS_KEY,
     };
-    let configured: Configured = BTreeMap::from([(
-        project(PROJECT),
-        BTreeMap::from([(
-            "notes".to_owned(),
-            Credential::new(CONFIGURED.to_owned()).unwrap(),
-        )]),
-    )]);
-    let configured = ConfiguredCredentials::new(configured);
-    let vault = Vault::start(&database.app, &start, configured)
-        .await
-        .unwrap();
+    let vault = Vault::start(&database.app, &start).await.unwrap();
     let vault = Served::start(credential_api(vault)).await.unwrap();
     Stack { database, vault }
 }
@@ -336,13 +319,7 @@ async fn a_sealed_credential_is_stored_opened_for_egress_replaced_and_deleted_in
         .await
         .unwrap();
     assert_eq!(again.status, 404);
-    assert_eq!(
-        open(&vault, &connector(PROJECT, "notes"))
-            .await
-            .1
-            .as_deref(),
-        Some(CONFIGURED)
-    );
+    assert_eq!(open(&vault, &connector(PROJECT, "notes")).await.0, 404);
     let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT ciphertext FROM sealed_credential")
         .fetch_all(&database.admin)
         .await
@@ -374,27 +351,6 @@ async fn an_oidc_client_secret_is_only_ever_sealed_in_postgres() {
         open(&vault, &oidc_client(PROJECT, ISSUER)).await,
         (200, Some("client-secret".to_owned()))
     );
-}
-
-#[tokio::test]
-async fn the_configured_credential_reaches_only_its_projects_connector_in_postgres() {
-    let Stack {
-        vault,
-        database: _database,
-    } = stack().await;
-    assert_eq!(
-        open(&vault, &connector(PROJECT, "notes"))
-            .await
-            .1
-            .as_deref(),
-        Some(CONFIGURED)
-    );
-    assert_eq!(
-        open(&vault, &connector(OTHER_PROJECT, "notes")).await.0,
-        404
-    );
-    assert_eq!(open(&vault, &connector(PROJECT, "billing")).await.0, 404);
-    assert_eq!(open(&vault, &oidc_client(PROJECT, "notes")).await.0, 404);
 }
 
 /// Attack 2: each route answers only its own caller; any other unit, and anyone without a known
@@ -433,6 +389,12 @@ async fn only_egress_opens_a_credential_in_postgres() {
         vault,
         database: _database,
     } = stack().await;
+    let key = key(&vault, PROJECT).await;
+    let sealed = notes(&key, PROJECT, &ticket(1), "sealed-key");
+    assert_eq!(
+        store(&vault, [PROJECT, "connector", "notes"], &sealed).await,
+        201
+    );
     let request = connector(PROJECT, "notes");
     for (bearer, status) in [
         (Some(CONDUCTOR_KEY), 403),
@@ -444,7 +406,7 @@ async fn only_egress_opens_a_credential_in_postgres() {
             .await
             .unwrap();
         assert_eq!(answer.status, status, "{bearer:?}");
-        assert!(!String::from_utf8_lossy(&answer.body).contains(CONFIGURED));
+        assert!(!String::from_utf8_lossy(&answer.body).contains("sealed-key"));
     }
     assert_eq!(open(&vault, &request).await.0, 200);
 }

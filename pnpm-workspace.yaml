@@ -2,7 +2,7 @@
 packages:
   - "services/sandbox/compiler"
   - "sdk/typescript"
-  - "services/conductor/tests/e2e/add-note"
+  - "cli/tests/deployed"
   - "examples/*/xor"
   - "examples/*/apps/*"
   - "web/console"

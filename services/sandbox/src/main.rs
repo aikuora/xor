@@ -80,11 +80,10 @@ async fn supervise(config: &Config) -> anyhow::Result<()> {
 /// The runs of `project`, which is a checked id, its compiled components kept under `key`.
 fn project_runs(config: &Config, project: &str, key: Key) -> anyhow::Result<ProjectRuns> {
     let kept = Kept::new(config.compiled.join(project), key);
-    let placed = (config.tools.as_ref()).map(|tools| tools.join(format!("{project}.wasm")));
     let components = ConductorComponents::new(&config.conductor_url, project)?;
     let ports = runs::Ports {
         work: ConductorWork::new(&config.conductor_url, project)?,
-        runtime: ComponentRuntime::new(placed, components, kept, RUN_LIMITS)?,
+        runtime: ComponentRuntime::new(components, kept, RUN_LIMITS)?,
         exits: Exits {
             calls: ConductorCalls::new(&config.conductor_url, project)?,
             egress: EgressGate::new(&config.egress_url)?,

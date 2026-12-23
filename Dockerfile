@@ -72,7 +72,7 @@ RUN npm install --global --no-fund --no-audit pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY services/sandbox/compiler/package.json services/sandbox/compiler/
 COPY sdk/typescript/package.json sdk/typescript/
-COPY services/conductor/tests/e2e/add-note/package.json services/conductor/tests/e2e/add-note/
+COPY cli/tests/deployed/package.json cli/tests/deployed/
 RUN pnpm install --frozen-lockfile --prod --filter compiler
 COPY services/sandbox/compiler/compile.mjs services/sandbox/compiler/
 

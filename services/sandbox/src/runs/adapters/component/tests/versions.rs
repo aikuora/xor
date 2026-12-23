@@ -37,7 +37,7 @@ fn runtime_of(folder: &Path, components: &[(&str, String)]) -> ComponentRuntime<
             .collect(),
         asked: Mutex::default(),
     };
-    ComponentRuntime::new(None, source, Kept::new(folder.to_owned(), key), limits).unwrap()
+    ComponentRuntime::new(source, Kept::new(folder.to_owned(), key), limits).unwrap()
 }
 
 /// The work of a run of `version`, whose build kept the component `text`.
@@ -138,10 +138,6 @@ async fn a_run_whose_version_keeps_no_component_fails_and_reads_none() {
     let folder = folder("none");
     let runtime = runtime_of(&folder, &[(FIRST, component(ANSWER))]);
     assert_eq!(ran(&runtime, Tools::Missing).await, NO_COMPONENT);
-    assert_eq!(
-        ran(&runtime, Tools::Placed).await,
-        "the project has no version deployed"
-    );
     assert_eq!(asked(&runtime), Vec::<String>::new());
     let unknown = of(SECOND, &component(ANSWER));
     assert!(

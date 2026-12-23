@@ -12,5 +12,5 @@
     "types": ["node"]
   },
   "include": ["services/**/*.ts"],
-  "exclude": ["services/conductor/tests/e2e/add-note"]
+  "exclude": ["cli/tests/deployed"]
 }

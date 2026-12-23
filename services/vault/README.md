@@ -17,9 +17,8 @@ declared model provider's key for `conductor` the same way, and opens it only fo
 table is confined to the project in `xor.project_id`. It reaches OpenBao at
 `XOR_VAULT_OPENBAO_URL` with the token in the file `XOR_VAULT_OPENBAO_TOKEN_FILE`, and knows its
 callers by the service keys in the files `XOR_VAULT_CONDUCTOR_KEY_FILE` and
-`XOR_VAULT_EGRESS_KEY_FILE`, which must differ. `XOR_VAULT_CREDENTIALS` is optional: a JSON object
-of project ids to objects of connector names to credentials, in plain text, each reaching only its
-own project's connector. It refuses to start when a setting is missing or invalid.
+`XOR_VAULT_EGRESS_KEY_FILE`, which must differ. It reads no credential from its configuration: each
+one it opens is sealed. It refuses to start when a setting is missing or invalid.
 
 ```mermaid
 flowchart LR
@@ -29,12 +28,10 @@ flowchart LR
   credentials["credentials: store_sealed, delete_sealed, open_credential"]
   postgres[("PostgreSQL: project_key, sealed_credential, spent_ticket")]
   openbao["OpenBao Transit: xor-master"]
-  configured["configured source: XOR_VAULT_CREDENTIALS"]
   http -- "the service key" --> callers
   http --> keys
   http --> credentials
   credentials -- "opens through" --> keys
-  credentials -- "a connector without a sealed one" --> configured
   keys -- "wraps and unwraps the private key" --> openbao
   keys --> postgres
   credentials --> postgres
@@ -61,12 +58,11 @@ the bytes once with the `info` of that project, purpose, name, kind and ticket, 
 current key, and drops what they hold. It keeps only the sealed bytes, with the kind they name,
 and spends the ticket in the same transaction; a ticket stays spent after its credential is
 deleted or replaced. An entry holds one credential, so a model key replaces whatever key its name
-held, of any kind. To `egress`, it opens a connector's sealed credential, else the configured one;
-an OIDC client's secret only when sealed; and a model key only when sealed for the kind asked, so
+held, of any kind. To `egress`, it opens a connector's credential and an OIDC client's secret only
+when sealed, and a model key only when sealed for the kind asked, so
 a key of another kind under the same name answers as none. A connector's purpose never opens a
 model key, nor `model` a connector's credential, even under one name. A `Credential` never prints
-its secret in a debug form. Interface: `router`, `ConfiguredCredentials`, `Credential`,
-`PgSealed`.
+its secret in a debug form. Interface: `router` and `PgSealed`.
 
 ## Contracts
 
@@ -133,15 +129,12 @@ sequenceDiagram
   participant H as credentials http adapter
   participant A as open_credential
   participant K as keys
-  participant S as configured source
   E->>H: POST /v1/credentials, purpose and entry
   H->>H: admit egress only
   H->>A: the project, the entry and a model key's kind
   alt sealed credential stored, of the kind asked
     A->>K: open with the entry's info
     K-->>A: the credential
-  else a connector without one
-    A->>S: its project's configured credential
   end
   H-->>E: 200 with the secret, or 404
 ```

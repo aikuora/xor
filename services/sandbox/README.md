@@ -43,14 +43,11 @@ no run of its project.
 
 A run's tools are the component its version's build kept, which `conductor` answers by the
 version, and a project's compiled components are kept in `<project>/` of the folder
-`XOR_SANDBOX_COMPILED`, which the image sets to `/var/lib/xor/compiled`. A project with no version,
-which only the walking skeleton's fixture is, runs `<project>.wasm` in the folder
-`XOR_SANDBOX_TOOLS`, which only the end-to-end overlay sets; without it, such a project's runs fail.
-Builds compile with Node (`XOR_SANDBOX_NODE`), the script `XOR_SANDBOX_COMPILER` and the tool
+`XOR_SANDBOX_COMPILED`, which the image sets to `/var/lib/xor/compiled`. A project with no version
+has no component, so its runs fail. Builds compile with Node (`XOR_SANDBOX_NODE`), the script `XOR_SANDBOX_COMPILER` and the tool
 interface `XOR_SANDBOX_WIT`, which the image sets. It refuses to start when any setting it needs is
-missing or invalid: a bound that is not a whole number, no run, a budget below one run's 256 MiB, a
-tools folder set that does not exist, or a compiled folder that is the tools folder, holds it or
-lies in it, since every start empties it.
+missing or invalid: a bound that is not a whole number, no run, a budget below one run's 256 MiB,
+or a compiled folder that does not exist.
 
 ```mermaid
 flowchart LR
@@ -89,8 +86,8 @@ flowchart LR
 
 **runs** owns nothing persistent but its project's kept compiled component. Each run's work names
 its version and the SHA-256 of the component that version's build kept; a run whose work names
-neither runs the placed component, and one that names only one, or either in another form than a
-UUID and 64 lowercase hexadecimal digits, fails, reading nothing. Each component is loaded once per
+neither, or only one, or either in another form than a UUID and 64 lowercase hexadecimal digits,
+fails, reading nothing. Each component is loaded once per
 process, on a blocking thread so the runs waiting for it hold none of the async ones, and cached by
 its SHA-256, so runs of two versions run side by side, each from its own; each run gets a fresh
 Wasmtime store and instance of its own with no WASI, running at once beside the others, where the
@@ -136,8 +133,7 @@ compiled and kept only once its bytes have the SHA-256 the work names; otherwise
 nothing compiled or kept, and the next run reads it again. A component is kept written whole as
 `<name>.partial` beside it and renamed into place, after which every other file of the project's
 folder goes, so the folder keeps only the file kept last. A component that cannot be kept still
-runs, and the next process compiles it again. The placed component is loaded the same way, from its
-bytes. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
+runs, and the next process compiles it again. After `sandbox` restarts, every project's first run compiles. Interface: `Running`,
 `Ports`, `Exits`, `Parallelism`, `NoRunFits`, `RUN_LIMITS`, and the adapters `ConductorWork`,
 `ConductorCalls`, `ConductorComponents`, `ComponentRuntime`, `Kept` and `EgressGate`.
 

@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
-use crate::digest::{hex, sha256};
+use crate::digest::hex;
 use crate::keys::{Key, Tagger};
 
 /// The bytes of the tag a kept file starts with.
@@ -60,16 +60,6 @@ impl Kept {
             }
         }
         Ok(())
-    }
-
-    /// `component`, the bytes of the project's component, ready to run in `engine`: its kept file
-    /// when that loads; otherwise compiled, then kept.
-    pub fn load(&self, engine: &Engine, component: &[u8]) -> wasmtime::Result<Component> {
-        let digest = sha256(component);
-        match self.find(engine, &digest) {
-            Some(kept) => Ok(kept),
-            None => self.compile(engine, &digest, component),
-        }
     }
 
     /// The component whose SHA-256 is `digest`, in lowercase hexadecimal, from its kept file, when

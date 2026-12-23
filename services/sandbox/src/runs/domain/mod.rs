@@ -131,14 +131,11 @@ pub struct Work {
 /// The component a run's tool runs from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tools {
-    /// The component placed for a project with no version, which only the walking skeleton's
-    /// fixture is.
-    Placed,
     /// The component the build of `version` kept, whose SHA-256 is `sha256`: the only one this
     /// run loads, however many versions follow.
     Kept { version: String, sha256: String },
-    /// None that may load: the version's build kept no component, or the work named one in a
-    /// form that is not a version id and a SHA-256.
+    /// None that may load: the project has no version, the version's build kept no component, or
+    /// the work named one in a form that is not a version id and a SHA-256.
     Missing,
 }
 
@@ -150,11 +147,10 @@ pub const OTHER_COMPONENT: &str =
     "the component read for the run's version is not the one its build kept";
 
 impl Tools {
-    /// The component a work names by its version and that version's component's SHA-256: a
-    /// version id and a SHA-256 each in their own form, or neither, for a project with no version.
+    /// The component a work names by its version and that version's component's SHA-256, each in
+    /// its own form.
     pub fn named(version: Option<String>, sha256: Option<String>) -> Self {
         match (version, sha256) {
-            (None, None) => Self::Placed,
             (Some(version), Some(sha256)) if is_uuid(&version) && is_sha256(&sha256) => {
                 Self::Kept {
                     version: version.to_ascii_lowercase(),

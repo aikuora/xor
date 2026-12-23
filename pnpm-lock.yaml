@@ -209,6 +209,22 @@ importers:
         specifier: 1.10.0
         version: 1.10.0(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.66.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2)(yaml@2.9.1)
 
+  cli/tests/deployed:
+    dependencies:
+      '@aikuora/xor':
+        specifier: workspace:*
+        version: link:../../../sdk/typescript
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      vite:
+        specifier: 8.4.2
+        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
   examples/notes/apps/web:
     dependencies:
       '@aikuora/ui':
@@ -313,22 +329,6 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
-
-  services/conductor/tests/e2e/add-note:
-    dependencies:
-      '@aikuora/xor':
-        specifier: workspace:*
-        version: link:../../../../../sdk/typescript
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 26.6.12
-        version: 26.6.12
-      vite:
-        specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   services/sandbox/compiler:
     dependencies:

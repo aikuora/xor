@@ -182,7 +182,8 @@ export class Platform {
 
 export interface Note {
   text: string;
-  key: string;
+  /** When the notes API received it. */
+  receivedAt: string;
 }
 
 /** Every note the notes API keeps, read with `key`. */
@@ -192,7 +193,7 @@ export async function notesIn(address: string, key: string): Promise<Note[]> {
   if (!Array.isArray(notes)) throw new Error(`the notes API answered ${answer.body}`);
   return notes.map((each: unknown) => {
     const kept = JSON.stringify(each);
-    return { text: text(kept, "text"), key: text(kept, "key") };
+    return { text: text(kept, "text"), receivedAt: text(kept, "received_at") };
   });
 }
 

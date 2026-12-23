@@ -1,13 +1,11 @@
 //! Storing a sealed credential once it opens for its entry, deleting one, and opening the one
 //! credential `egress` asks for.
 
-use protocol::Purpose;
-
 use crate::database::StoreError;
 use crate::ids::ProjectId;
 
 use super::domain::{Credential, Entry, NotSealed, Wanted, read};
-use super::ports::{CredentialSource, OpenError, Opener, SealedStore, Stored};
+use super::ports::{OpenError, Opener, SealedStore, Stored};
 
 /// Why a sealed credential is not stored.
 #[derive(Debug, thiserror::Error)]
@@ -74,12 +72,10 @@ pub async fn delete_sealed(
 }
 
 /// The credential `wanted` names in `project`: the sealed one when stored, and for a model key
-/// only when it was sealed for the kind asked; for a connector without one, the credential the
-/// configuration gives it. An OIDC client's secret and a model key are only ever sealed.
+/// only when it was sealed for the kind asked. Every credential is only ever sealed.
 pub async fn open_credential(
     store: &impl SealedStore,
     opener: &impl Opener,
-    source: &impl CredentialSource,
     project: &ProjectId,
     wanted: &Wanted,
 ) -> Result<Option<Credential>, OpenError> {
@@ -88,19 +84,13 @@ pub async fn open_credential(
         .sealed(project, entry)
         .await
         .map_err(|error| OpenError::Failed(error.to_string()))?;
-    if let Some(envelope) = sealed {
-        if !wanted.fits(&envelope) {
-            return Ok(None);
-        }
-        let held = opener
-            .open(project, &envelope, &envelope.info(project, entry))
-            .await?;
-        return Credential::opened(held)
-            .map(Some)
-            .ok_or(OpenError::NotOpened);
-    }
-    Ok(match entry.purpose() {
-        Purpose::Connector => source.credential(project, entry.name()),
-        Purpose::OidcClient | Purpose::Model => None,
-    })
+    let Some(envelope) = sealed.filter(|envelope| wanted.fits(envelope)) else {
+        return Ok(None);
+    };
+    let held = opener
+        .open(project, &envelope, &envelope.info(project, entry))
+        .await?;
+    Credential::opened(held)
+        .map(Some)
+        .ok_or(OpenError::NotOpened)
 }
