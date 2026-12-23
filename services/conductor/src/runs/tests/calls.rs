@@ -173,8 +173,7 @@ async fn a_runs_call_outside_its_uses_out_of_sequence_or_past_its_calls_is_refus
         first,
         json!({"project_id": platform.project, "run_id": run,
             "step_id": platform.step_id(&run, 1).await, "sequence": 1, "connector": "notes",
-            "endpoint": "list", "method": "GET", "path": "/notes",
-            "declaration": {"body": ["count", "text"]}, "facts": "{\"text\":\"hello\"}"})
+            "endpoint": "list", "method": "GET", "path": "/notes"})
     );
     for sequence in 2..=16 {
         platform.sent(&run, (sequence, "notes.list")).await;
@@ -266,12 +265,12 @@ async fn a_refusal_a_revocation_causes_at_the_call_route_is_recorded_once_with_i
     assert_eq!(platform.external_calls(&run).await, 0);
 }
 
-/// A call with the longest body a run may send, of `\`, which JSON writes in two bytes, is let out
-/// naming that body as its facts, and recorded with it beside its request's facts, more than the
-/// 128 KiB conductor's other routes read; a body as many characters long and a byte longer is over
+/// A call with the longest body a run may send, of `\`, which JSON writes in two bytes, is let out,
+/// and recorded with it beside its request, more than the 128 KiB conductor's other routes read,
+/// answered with that body as its facts; a body as many characters long and a byte longer is over
 /// the call route's limits.
 #[tokio::test]
-async fn a_call_with_the_longest_body_is_let_out_and_recorded_beside_its_facts_in_postgres() {
+async fn a_call_with_the_longest_body_is_let_out_and_recorded_with_its_facts_in_postgres() {
     let (platform, _) = curated().await;
     let run = running(&platform).await;
     let pairs = (protocol::CALL_BODY_MAX_BYTES - r#"{"text":"a"}"#.len()) / 2;
@@ -286,12 +285,9 @@ async fn a_call_with_the_longest_body_is_let_out_and_recorded_beside_its_facts_i
         .await
         .json();
     assert_eq!(decided["decision"], "send");
-    assert_eq!(
-        platform.claims_of(&decided["request"])["facts"],
-        longest.as_str()
-    );
     let recorded = platform
         .record_body(&run, &decided["request"], &longest)
         .await;
     assert_eq!(recorded.status, 201);
+    assert_eq!(recorded.json()["call"]["facts"], longest.as_str());
 }

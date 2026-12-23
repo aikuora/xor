@@ -270,8 +270,9 @@ fn work_body(
 
 /// Decides a call a running run asks for, as a step of the run: `send` with its request for the
 /// run's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live
-/// credential, when it reads or once its write was approved, naming the facts its endpoint declares
-/// in the body and its step's facts in canonical form; `wait` for a write, which waits for
+/// credential, when it reads or once its write was approved, naming its step and endpoint, and
+/// never its facts, which the record answers once it records the call; `wait` for a write, which
+/// waits for
 /// the approval of the person the run acts for; `replay` with the answer a step got in an earlier
 /// attempt, which does not leave again; `refused` with why otherwise, among them a call that
 /// differs from its saved step and a step sent with no answer known. A body that is not the call's
@@ -320,9 +321,8 @@ async fn call_handler(
     let stores = (&platform.runs, &platform, &platform, sessions);
     let decision = match ask_call(stores, (&project, &run), call).await {
         Ok(Decided::Send(sending)) => {
-            let facts = (sending.body_facts.as_ref(), sending.facts.as_str());
             let named = ((&run, &sending.step), &sending.endpoint, asked.sequence);
-            match platform.requests.sign(&project, call_claims(named, facts)) {
+            match platform.requests.sign(&project, call_claims(named)) {
                 Ok(request) => protocol::CallDecision::send(request),
                 Err(_) => return internal(),
             }

@@ -12,7 +12,7 @@ use utoipa::openapi::schema::{
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::{Declaration, ModelProvider, ProviderKind, Purpose, methods, one_of};
+use crate::{ModelProvider, ProviderKind, Purpose, methods, one_of};
 
 /// The `typ` of a signed request's header, which no other token of the platform has, so a
 /// platform token never passes as a request, nor a request as a platform token.
@@ -24,10 +24,9 @@ pub const REQUEST_ALGORITHM: &str = "EdDSA";
 pub const REQUEST_LIFETIME_SECONDS: i64 = 120;
 /// How far a checking unit's clock may be from `conductor`'s, in seconds.
 pub const REQUEST_LEEWAY_SECONDS: i64 = 30;
-/// The largest claims a request has, as JSON: a call's facts of `CALL_BODY_MAX_BYTES`, a JSON
-/// string in which every byte may take two, and 16 KiB for its path, its declaration of up to 64
-/// facts, its names and its other claims.
-const CLAIMS_MAX_BYTES: usize = 2 * crate::CALL_BODY_MAX_BYTES + 16 * 1024;
+/// The largest claims a request has, as JSON: 12 KiB, room for a call's path of 1,024 characters
+/// each written in up to six bytes, its names and its other claims.
+const CLAIMS_MAX_BYTES: usize = 12 * 1024;
 /// The longest signed request a unit reads: its largest claims in base64url, and 1 KiB for its
 /// header and its signature.
 pub const SIGNED_REQUEST_MAX_CHARS: usize = 4 * CLAIMS_MAX_BYTES / 3 + 1024;
@@ -49,7 +48,7 @@ macro_rules! example_request {
 
 /// An example of a connector call's signed request.
 pub const SIGNED_REQUEST_EXAMPLE: &str = example_request!(
-    "eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyIsImRlY2xhcmF0aW9uIjp7ImJvZHkiOlsidGV4dCJdfSwiZmFjdHMiOiJ7XCJ0ZXh0XCI6XCJoZWxsb1wifSJ9"
+    "eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyJ9"
 );
 /// An example of a model call's signed request.
 pub(crate) const MODEL_REQUEST_EXAMPLE: &str = example_request!(
@@ -96,7 +95,8 @@ pub struct RequestHeader {
 }
 
 /// What a connector call's request names: the step it is, as `conductor` saved it when the run
-/// asked for it, its sequence within the run, and the endpoint, its declaration and the call's facts.
+/// asked for it, its sequence within the run, and the endpoint, by its method and path. Its facts
+/// never travel in it: the record route answers the call as recorded, which is all that leaves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallClaims {
@@ -116,14 +116,6 @@ pub struct CallClaims {
     pub method: String,
     #[schema(min_length = 1, max_length = 1024)]
     pub path: String,
-    /// The endpoint's declaration, as `conductor` read the call's body with it; absent for a Grant
-    /// kept without one, which takes any field of the body as a fact.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declaration: Option<Declaration>,
-    /// The call's facts in canonical form, as its step keeps them, the empty text when it has none:
-    /// for a write, the facts its person approved. At most 65,536 bytes of UTF-8.
-    #[schema(max_length = 65536)]
-    pub facts: String,
 }
 
 /// What a model call's request names: the session and its session step it answers, and the
@@ -238,9 +230,7 @@ pub(crate) fn claims_examples() -> [Value; 3] {
                 "connector": "notes",
                 "endpoint": "create",
                 "method": "POST",
-                "path": "/notes",
-                "declaration": {"body": ["text"]},
-                "facts": "{\"text\":\"hello\"}"
+                "path": "/notes"
             }),
         ),
         with(
@@ -329,7 +319,6 @@ impl ToSchema for RequestClaims {
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
         schemas.push((ModelProvider::name().into_owned(), ModelProvider::schema()));
         schemas.push((ProviderKind::name().into_owned(), ProviderKind::schema()));
-        schemas.push((Declaration::name().into_owned(), Declaration::schema()));
     }
 }
 

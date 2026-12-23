@@ -17,7 +17,7 @@ use crate::platform::{Platform, without_vault};
 
 use crate::runs::Refusal;
 
-use super::application::{Asked, RecordError, record_call};
+use super::application::{Asked, RecordError, Sent, record_call};
 use super::ports::Allowance;
 
 mod model_calls;
@@ -62,6 +62,7 @@ async fn record_at(
         asked(step, endpoint, sequence),
     )
     .await
+    .map(|sent| sent.entry)
 }
 
 /// Records `run`'s call to `endpoint` as its step, which is let out, at sequence 1; a run of
@@ -231,7 +232,7 @@ async fn revoked_while_checked(
     platform: &Platformed,
     run: &str,
     revoking: impl Future<Output = Answer>,
-) -> (Result<i64, RecordError>, Answer) {
+) -> (Result<Sent, RecordError>, Answer) {
     let stores = without_vault(&platform.database.app);
     let (checked, released, revoked) = (
         AtomicBool::new(false),
@@ -281,7 +282,7 @@ async fn standing(platform: &Platformed, session: &str, revocation: &str) -> Str
 async fn counted(
     platform: &Platformed,
     (session, run): (&str, &str),
-    recorded: &Result<i64, RecordError>,
+    recorded: &Result<Sent, RecordError>,
     revocation: &str,
 ) {
     assert!(recorded.is_ok(), "{recorded:?}");

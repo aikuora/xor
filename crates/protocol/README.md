@@ -25,18 +25,19 @@ object of the fields its endpoint declares, written again with its keys sorted, 
 field no fact declares, a key given twice, a number written otherwise, such as `1.8e2` for `180`,
 an integer beyond 2^53 - 1 in magnitude, which not every reader keeps exactly (I-JSON, RFC 7493),
 or more than 32 levels of nesting; `conductor` keeps a step's facts so, and `egress` reads a body
-with the same rules. Interface: `Request`, naming the run's step and sequence, the endpoint's
-`Declaration` of the facts that travel in the body (absent for a Grant kept without one) and the
-call's facts in canonical form, `Call`, `Answer`,
+with the same rules. Interface: a signed request's `RequestHeader` and `RequestClaims`, naming
+its project and purpose and, for a connector call (`CallClaims`), the run's step and sequence and
+its endpoint by its method and path, never its facts, `Call`, `Answer`,
 `Error`,
-`Recorded`, `CredentialRequest`, `ModelProvider` with `PROVIDER_NAME_MAX_CHARS`, `Credential`,
+`Recorded`, `CallRecorded` with the `RecordedCall`, the call as the record answers it, its
+method, path and facts in canonical form, `CredentialRequest`, `ModelProvider` with `PROVIDER_NAME_MAX_CHARS`, `Credential`,
 `ProjectKey`, `Work`, with the run's version and its component's SHA-256, the builds' `Build`,
 `BuildResult`, with the component's SHA-256 beside the manifest, `COMPONENT_MAX_BYTES` and
 `COMPONENT_MEDIA_TYPE`, `RunResult`, an attempt's `OUTCOMES` (`succeeded`, `failed`, `waiting`,
 `diverged`) with its time in `sandbox`, the call route's `AskedCall` and `CallDecision` (`send`,
 `replay` with a step's saved `Answer`, `wait` or `refused`) with `CALL_ENDPOINT_MAX_CHARS`,
 `CALL_BODY_MAX_BYTES`, a call's body and so its facts at most 64 KiB in bytes, `CALL_MAX_BYTES`,
-272 KiB, room for both with every byte escaped in two and the rest of the request, and
+146 KiB, room for a body with every byte escaped in two beside the longest signed request, and
 `CALL_REFUSALS`, the outbound
 requests' `OidcProviderRequest`, `OidcProvider`, `OidcTokenRequest` and `OidcToken` with their
 limits, the model call types below, `is_uuid`, `canonical` with `FactsError`, and `one_of`, the

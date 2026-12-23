@@ -267,7 +267,7 @@
     },
     "/internal/v1/projects/{project_id}/runs/{run_id}/calls": {
       "post": {
-        "summary": "Decides a call a running run asks for, as a step of the run: `send` with its request for the\nrun's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live\ncredential, when it reads or once its write was approved, naming the facts its endpoint declares\nin the body and its step's facts in canonical form; `wait` for a write, which waits for\nthe approval of the person the run acts for; `replay` with the answer a step got in an earlier\nattempt, which does not leave again; `refused` with why otherwise, among them a call that\ndiffers from its saved step and a step sent with no answer known. A body that is not the call's\nfacts, as its endpoint declares them, is refused before any step is saved. A refusal a revocation\ncaused is recorded naming the run and the revocation, once; any other, a call over its limits\nor whose body is not its facts among them, with the person the run acts for, within the\nrecord's cap, past which it gets the same answer and leaves no entry. The record checks the\nrequest again before it leaves.",
+        "summary": "Decides a call a running run asks for, as a step of the run: `send` with its request for the\nrun's next call, up to 16, to an endpoint its tool uses with a Grant that applies and a live\ncredential, when it reads or once its write was approved, naming its step and endpoint, and\nnever its facts, which the record answers once it records the call; `wait` for a write, which\nwaits for\nthe approval of the person the run acts for; `replay` with the answer a step got in an earlier\nattempt, which does not leave again; `refused` with why otherwise, among them a call that\ndiffers from its saved step and a step sent with no answer known. A body that is not the call's\nfacts, as its endpoint declares them, is refused before any step is saved. A refusal a revocation\ncaused is recorded naming the run and the revocation, once; any other, a call over its limits\nor whose body is not its facts among them, with the person the run acts for, within the\nrecord's cap, past which it gets the same answer and leaves no entry. The record checks the\nrequest again before it leaves.",
         "operationId": "askCall",
         "parameters": [
           {
@@ -791,7 +791,7 @@
           "request": {
             "type": "string",
             "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
-            "maxLength": 197632,
+            "maxLength": 17408,
             "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           }
         },
@@ -799,7 +799,7 @@
         "examples": [
           {
             "decision": "send",
-            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyIsImRlY2xhcmF0aW9uIjp7ImJvZHkiOlsidGV4dCJdfSwiZmFjdHMiOiJ7XCJ0ZXh0XCI6XCJoZWxsb1wifSJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           },
           {
             "answer": {

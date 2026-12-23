@@ -122,7 +122,14 @@ pub async fn platform(refuses: bool) -> (String, Arc<Mutex<Asked>>) {
         .route("/internal/v1/model-calls", post(record))
         .route(
             "/internal/v1/records",
-            post(|| async { (StatusCode::CREATED, Json(json!({"entry_id": 1}))) }),
+            post(|| async {
+                let call =
+                    json!({"method": "POST", "path": "/notes", "facts": "{\"text\":\"hello\"}"});
+                (
+                    StatusCode::CREATED,
+                    Json(json!({"entry_id": 1, "call": call})),
+                )
+            }),
         )
         .route("/internal/v1/records/{entry}/outcome", post(outcome))
         .route("/v1/credentials", post(credential))

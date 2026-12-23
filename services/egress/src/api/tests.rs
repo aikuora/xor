@@ -88,13 +88,20 @@ async fn credential(headers: HeaderMap, Json(asked): Json<Value>) -> (StatusCode
 }
 
 /// `conductor` records the third call of a run, only from egress, refusing any other, as its
-/// record does a sequence that is not the run's next.
+/// record does a sequence that is not the run's next, and answers it as recorded: its request's
+/// method and path, and its body's facts in canonical form.
 async fn record(headers: HeaderMap, Json(call): Json<Value>) -> (StatusCode, Json<Value>) {
     if !from_egress(&headers) {
         return (StatusCode::UNAUTHORIZED, Json(json!({"error": "no key"})));
     }
-    if claims(&call["request"])["sequence"] == 3 {
-        (StatusCode::CREATED, Json(json!({"entry_id": 1})))
+    let named = claims(&call["request"]);
+    if named["sequence"] == 3 {
+        let facts = protocol::canonical(call["body"].as_str().unwrap(), None).unwrap();
+        let recorded = json!({"method": named["method"], "path": named["path"], "facts": facts});
+        (
+            StatusCode::CREATED,
+            Json(json!({"entry_id": 1, "call": recorded})),
+        )
     } else {
         (
             StatusCode::CONFLICT,
@@ -161,9 +168,7 @@ fn notes_named() -> Value {
             "connector": "notes",
             "endpoint": "create",
             "method": "POST",
-            "path": "/notes",
-            "declaration": {"body": ["text"]},
-            "facts": "{\"text\":\"hello\"}"
+            "path": "/notes"
         },
         "body": "{\"text\":\"hello\"}"
     })
@@ -248,16 +253,15 @@ async fn an_unrecorded_call_is_refused_as_declared() {
 }
 
 /// A call with the longest body the call route lets out, of `\`, which JSON writes in two bytes
-/// and the call in four, is read beside its request's facts, as long.
+/// and the call in four, is read beside its request, and leaves.
 #[tokio::test]
-async fn a_call_with_the_longest_body_escaped_its_longest_is_read_beside_its_facts() {
+async fn a_call_with_the_longest_body_escaped_its_longest_is_read_and_sent() {
     let (base, _) = fake().await;
     let egress = Served::start(call_api(ports(&base, &base))).await.unwrap();
     let pairs = (protocol::CALL_BODY_MAX_BYTES - r#"{"text":"a"}"#.len()) / 2;
     let longest = format!(r#"{{"text":"a{}"}}"#, r"\\".repeat(pairs));
     assert_eq!(longest.len(), protocol::CALL_BODY_MAX_BYTES);
     let mut call = notes_named();
-    call["request"]["facts"] = longest.clone().into();
     call["body"] = longest.into();
     let answer = egress
         .call(&SEND_CALL, &[], Some(&signed_call(&call)))

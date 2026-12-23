@@ -54,7 +54,6 @@ pub use sealed::{
 pub use signing::testing;
 #[cfg(any(test, feature = "signing"))]
 pub use signing::{KeyFileError, Refused, RequestCheckers, RequestKeys, Unsigned, unix_now};
-use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,18 +82,6 @@ pub(crate) fn methods() -> Object {
 
 fn outcomes() -> Object {
     one_of(&OUTCOMES)
-}
-
-/// What an endpoint declares of the facts its calls carry, as `conductor` read a call's body with
-/// it: the facts that travel in the body, the one place a run's call carries facts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-#[schema(examples(json!({"body": ["text"]})))]
-pub struct Declaration {
-    /// The name of each fact the endpoint declares in the body, the only fields a body may hold; at
-    /// most 64, as many as an endpoint may declare.
-    #[schema(max_items = 64)]
-    pub body: BTreeSet<String>,
 }
 
 /// A run's call: the request `conductor` signed for it and the body its tool gave.
@@ -130,7 +117,36 @@ pub struct Error {
     pub error: String,
 }
 
-/// The record entry written before the call may leave.
+/// A run's call as `conductor` recorded it, which is all that leaves: its method, its path, and its
+/// facts in canonical form, each fact with its name and its value as it leaves, the empty text for
+/// a call without facts. `egress` sends the call built from this alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(json!({"method": "POST", "path": "/notes", "facts": "{\"text\":\"hello\"}"})))]
+pub struct RecordedCall {
+    #[schema(schema_with = methods)]
+    pub method: String,
+    #[schema(min_length = 1, max_length = 1024)]
+    pub path: String,
+    /// At most 65,536 bytes of UTF-8, as a call's body.
+    #[schema(max_length = 65536)]
+    pub facts: String,
+}
+
+/// The record entry written before a run's call may leave, and the call as recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(examples(json!({
+    "entry_id": 42,
+    "call": {"method": "POST", "path": "/notes", "facts": "{\"text\":\"hello\"}"}
+})))]
+pub struct CallRecorded {
+    #[schema(minimum = 1)]
+    pub entry_id: i64,
+    pub call: RecordedCall,
+}
+
+/// The record entry written: a model call's, before it may leave, or a call's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[schema(examples(json!({"entry_id": 42})))]
@@ -247,11 +263,12 @@ mod tests {
     fn every_type_declares_examples_it_reads_and_writes_unchanged() {
         declares_its_examples::<RequestHeader>();
         declares_its_examples::<RequestClaims>();
-        declares_its_examples::<Declaration>();
         declares_its_examples::<Call>();
         declares_its_examples::<Answer>();
         declares_its_examples::<Error>();
         declares_its_examples::<Recorded>();
+        declares_its_examples::<CallRecorded>();
+        declares_its_examples::<RecordedCall>();
         declares_its_examples::<Fingerprint>();
         declares_its_examples::<ModelCallRecord>();
         declares_its_examples::<Choice>();
@@ -290,7 +307,7 @@ mod tests {
             (AskedCall::schema(), "endpoint", CALL_ENDPOINT_MAX_CHARS),
             (AskedCall::schema(), "body", CALL_BODY_MAX_BYTES),
             (Call::schema(), "body", CALL_BODY_MAX_BYTES),
-            (CallClaims::schema(), "facts", CALL_BODY_MAX_BYTES),
+            (RecordedCall::schema(), "facts", CALL_BODY_MAX_BYTES),
             (BuildResult::schema(), "manifest", MANIFEST_MAX_BYTES),
             (BuildResult::schema(), "refusal", REFUSAL_MAX_CHARS),
         ] {
@@ -383,12 +400,13 @@ mod tests {
         round_trip::<RequestHeader>(signed, "RequestHeader").unwrap();
         round_trip::<RequestClaims>(signed, "RequestClaims").unwrap();
         round_trip::<ModelProvider>(signed, "ModelProvider").unwrap();
-        round_trip::<Declaration>(signed, "Declaration").unwrap();
         round_trip::<Call>(signed, "Call").unwrap();
         round_trip::<Answer>(signed, "Answer").unwrap();
         round_trip::<Error>(signed, "Error").unwrap();
         let record = "internal/record.openapi.json";
         round_trip::<Recorded>(record, "Recorded").unwrap();
+        round_trip::<CallRecorded>(record, "CallRecorded").unwrap();
+        round_trip::<RecordedCall>(record, "RecordedCall").unwrap();
         round_trip::<ModelCallRecord>(record, "ModelCallRecord").unwrap();
         round_trip::<Fingerprint>(record, "Fingerprint").unwrap();
         round_trip::<Choice>(record, "Choice").unwrap();

@@ -154,8 +154,6 @@ fn notes_call(run: &str, step: &str) -> Value {
         endpoint: "create".to_owned(),
         method: "POST".to_owned(),
         path: "/notes".to_owned(),
-        declaration: None,
-        facts: "{\"text\":\"hello\"}".to_owned(),
     };
     let request = signed(requests(), PROJECT, RequestPurpose::Connector(call));
     json!({"request": request, "body": "{\"text\":\"hello\"}"})

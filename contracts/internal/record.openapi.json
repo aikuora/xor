@@ -85,7 +85,7 @@
     },
     "/internal/v1/records": {
       "post": {
-        "summary": "Writes the record entry of a call that is about to leave, and marks its step sent.",
+        "summary": "Writes the record entry of a call that is about to leave, marks its step sent, and answers the\ncall as recorded, which is all of it `egress` sends.",
         "operationId": "recordCall",
         "requestBody": {
           "content": {
@@ -99,11 +99,11 @@
         },
         "responses": {
           "201": {
-            "description": "Recorded: the call may leave.",
+            "description": "Recorded: the call may leave, only as recorded: its endpoint's method and path, and its step's facts in canonical form.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Recorded"
+                  "$ref": "#/components/schemas/CallRecorded"
                 }
               }
             }
@@ -287,7 +287,7 @@
           "request": {
             "type": "string",
             "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
-            "maxLength": 197632,
+            "maxLength": 17408,
             "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           }
         },
@@ -295,7 +295,36 @@
         "examples": [
           {
             "body": "{\"text\":\"hello\"}",
-            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyIsImRlY2xhcmF0aW9uIjp7ImJvZHkiOlsidGV4dCJdfSwiZmFjdHMiOiJ7XCJ0ZXh0XCI6XCJoZWxsb1wifSJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            "request": "eyJhbGciOiJFZERTQSIsInR5cCI6InJlcXVlc3Qrand0Iiwia2lkIjoicTNaa0ZrY3dEcWZLMXlKMnU4YVhwNXJEQ1ZTMG9KMGNYclV1VGZOTjN3TSJ9.eyJqdGkiOiI4YzJlNWY0YS0xYjNkLTRlNmYtOWEwYi0yYzNkNGU1ZjZhN2IiLCJpYXQiOjE3OTgxNTY4MDAsImV4cCI6MTc5ODE1NjkyMCwicHJvamVjdF9pZCI6IjBiMGU3ZjRlLTdjNTUtNGM0ZS05ZDU1LTZiMWQyZjBjOWEwMSIsInB1cnBvc2UiOiJjb25uZWN0b3IiLCJydW5faWQiOiI1ZjNjMmExMC05YjFlLTRkM2EtOGY2MS0yYzdlOWQ0YjhhMjIiLCJzdGVwX2lkIjoiM2E3YzllMjEtNGI1ZC00ZjZlLThhMWItMmMzZDRlNWY2YTdiIiwic2VxdWVuY2UiOjEsImNvbm5lY3RvciI6Im5vdGVzIiwiZW5kcG9pbnQiOiJjcmVhdGUiLCJtZXRob2QiOiJQT1NUIiwicGF0aCI6Ii9ub3RlcyJ9.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ]
+      },
+      "CallRecorded": {
+        "type": "object",
+        "description": "The record entry written before a run's call may leave, and the call as recorded.",
+        "required": [
+          "entry_id",
+          "call"
+        ],
+        "properties": {
+          "call": {
+            "$ref": "#/components/schemas/RecordedCall"
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "call": {
+              "facts": "{\"text\":\"hello\"}",
+              "method": "POST",
+              "path": "/notes"
+            },
+            "entry_id": 42
           }
         ]
       },
@@ -611,7 +640,7 @@
           "request": {
             "type": "string",
             "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
-            "maxLength": 197632,
+            "maxLength": 17408,
             "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           },
           "session_id": {
@@ -799,7 +828,7 @@
       },
       "Recorded": {
         "type": "object",
-        "description": "The record entry written before the call may leave.",
+        "description": "The record entry written: a model call's, before it may leave, or a call's outcome.",
         "required": [
           "entry_id"
         ],
@@ -814,6 +843,45 @@
         "examples": [
           {
             "entry_id": 42
+          }
+        ]
+      },
+      "RecordedCall": {
+        "type": "object",
+        "description": "A run's call as `conductor` recorded it, which is all that leaves: its method, its path, and its\nfacts in canonical form, each fact with its name and its value as it leaves, the empty text for\na call without facts. `egress` sends the call built from this alone.",
+        "required": [
+          "method",
+          "path",
+          "facts"
+        ],
+        "properties": {
+          "facts": {
+            "type": "string",
+            "description": "At most 65,536 bytes of UTF-8, as a call's body.",
+            "maxLength": 65536
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "examples": [
+          {
+            "facts": "{\"text\":\"hello\"}",
+            "method": "POST",
+            "path": "/notes"
           }
         ]
       },

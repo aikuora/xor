@@ -40,8 +40,6 @@ fn connector() -> RequestPurpose {
         endpoint: "create".to_owned(),
         method: "POST".to_owned(),
         path: "/notes".to_owned(),
-        declaration: None,
-        facts: "{\"text\":\"hello\"}".to_owned(),
     })
 }
 
@@ -157,7 +155,7 @@ fn an_altered_request_is_refused() {
         ("connector", json!("billing")),
         ("path", json!("/notes/1")),
         ("exp", json!(NOW + 3600)),
-        ("facts", json!("{\"text\":\"bye\"}")),
+        ("method", json!("DELETE")),
     ];
     for (field, value) in alterations {
         let mut altered = claims.clone();

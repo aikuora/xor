@@ -26,20 +26,20 @@ pub fn router() -> OpenApiRouter<Arc<EgressPorts>> {
         .layer(DefaultBodyLimit::max(protocol::CALL_MAX_BYTES))
 }
 
-/// Builds a run's call from its request's facts, records, sends and answers it; nothing is sent
-/// unless its request is one conductor signed for it, its body holds exactly those facts and
-/// conductor recorded it.
+/// Records a run's call, builds it only from the call as conductor recorded it, sends and answers
+/// it; nothing is sent unless its request is one conductor signed for it, conductor recorded it,
+/// and its body holds exactly the facts conductor recorded.
 #[utoipa::path(
     post,
     path = "/v1/calls",
     operation_id = "sendCall",
     request_body = protocol::Call,
     responses(
-        (status = 200, description = "The external system's answer, with the credential struck from it. The call left with its request's facts as its body, and with egress's own `Authorization`, `Host`, `Content-Length` and `Idempotency-Key`, the step's id.", body = protocol::Answer),
+        (status = 200, description = "The external system's answer, with the credential struck from it. The call left as conductor recorded it: its method, its path and its facts as its body, with egress's own `Authorization`, `Host`, `Content-Length` and `Idempotency-Key`, the step's id.", body = protocol::Answer),
         (status = 403, description = "Nothing was recorded or sent: the request is not one conductor signed for a connector call, with a key egress knows, within its time.", body = protocol::Error),
-        (status = 409, description = "Nothing was recorded or sent: the body is not exactly its request's facts, read in canonical form with its endpoint's declaration. It has a field no fact declares, a header's name among them, a key given twice, a number not in its shortest form, an integer beyond 2^53 - 1 in magnitude, or another fact or value.", body = protocol::Error),
-        (status = 413, description = "Over 322 KiB; nothing was recorded or sent.", body = protocol::Error),
-        (status = 502, description = "The run gets no answer. Nothing was sent, as the call was not recorded or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.", body = protocol::Error),
+        (status = 409, description = "Nothing was sent. The body is not facts each written one way, and nothing was recorded: not a JSON object, a key given twice, a number not in its shortest form or an integer beyond 2^53 - 1 in magnitude. Or the body is not exactly the facts conductor recorded for the call, read in canonical form: another fact or value, or a field beside them, a header's name among them.", body = protocol::Error),
+        (status = 413, description = "Over 146 KiB; nothing was recorded or sent.", body = protocol::Error),
+        (status = 502, description = "The run gets no answer. Nothing was sent, as conductor did not record the call, since its run, its tool's uses, its Grant, its credential or its step refused it, or could not be asked, or its connector has no credential; or whether it was sent is uncertain, as the external system could not be reached or did not answer in time, and the call is recorded as uncertain, so it is never sent again; or it was sent and answered, and conductor did not take the answer as its outcome.", body = protocol::Error),
     ),
 )]
 async fn send_handler(

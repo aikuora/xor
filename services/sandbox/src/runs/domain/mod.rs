@@ -303,8 +303,6 @@ pub mod testing {
             endpoint: endpoint.to_owned(),
             method: "POST".to_owned(),
             path: "/notes".to_owned(),
-            declaration: None,
-            facts: String::new(),
         };
         keys.issue(
             PROJECT,

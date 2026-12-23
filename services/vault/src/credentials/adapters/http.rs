@@ -194,7 +194,7 @@ fn requested(claims: &RequestClaims) -> Option<(ProjectId, Wanted, Spending)> {
         (status = 401, description = "No known service key.", body = Error),
         (status = 403, description = "The service key is not egress's, or the request is not one conductor signed with a key vault knows, within its time, or was already used to open a credential.", body = Error),
         (status = 404, description = "The entry has no credential, or a model key sealed for another kind.", body = Error),
-        (status = 413, description = "Over 194 KiB.", body = Error),
+        (status = 413, description = "Over 18 KiB.", body = Error),
         (status = 500, description = "The key service or the database failed.", body = Error),
     ),
 )]

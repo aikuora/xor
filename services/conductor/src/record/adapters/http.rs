@@ -32,7 +32,8 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
         .merge(model_calls::router())
 }
 
-/// Writes the record entry of a call that is about to leave, and marks its step sent.
+/// Writes the record entry of a call that is about to leave, marks its step sent, and answers the
+/// call as recorded, which is all of it `egress` sends.
 #[utoipa::path(
     post,
     path = "/internal/v1/records",
@@ -40,7 +41,7 @@ pub fn internal_router() -> OpenApiRouter<Platform> {
     request_body = protocol::Call,
     security(("egress" = [])),
     responses(
-        (status = 201, description = "Recorded: the call may leave.", body = protocol::Recorded),
+        (status = 201, description = "Recorded: the call may leave, only as recorded: its endpoint's method and path, and its step's facts in canonical form.", body = protocol::CallRecorded),
         (status = 403, description = "Refused: the request is not one conductor signed for a connector call, within its time; nothing is recorded.", body = protocol::Error),
         (status = 409, description = "Refused: the run is not running, its tool does not use the request's endpoint exactly as the request names it, no Grant that applies allows it, its connector has no live credential, or the request is no step the call route let out: none, one that waits for its approval, one rejected or whose approval expired, one already sent, or one whose sequence, endpoint or facts differ from the body's; a refusal a revocation caused is recorded with the run and the revocation, and any other with the person the run acts for, within the record's cap, past which the same answer comes and no entry is kept.", body = protocol::Error),
         (status = 401, description = "No key, or one that is no caller's.", body = protocol::Error),
@@ -82,8 +83,18 @@ async fn record_handler(
     )
     .await;
     match recorded {
-        Ok(entry_id) => {
-            (StatusCode::CREATED, Json(protocol::Recorded { entry_id })).into_response()
+        Ok(sent) => {
+            let call = protocol::RecordedCall {
+                method: named.endpoint.method.as_str().to_owned(),
+                path: named.endpoint.path,
+                facts: sent.facts,
+            };
+            let entry_id = sent.entry;
+            (
+                StatusCode::CREATED,
+                Json(protocol::CallRecorded { entry_id, call }),
+            )
+                .into_response()
         }
         Err(RecordError::Store(_)) => internal(),
         Err(refusal) => error(StatusCode::CONFLICT, refusal.to_string()),

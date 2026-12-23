@@ -288,8 +288,7 @@ pub fn connector(project: &str, connector: &str) -> Value {
         "connector": connector,
         "endpoint": "create",
         "method": "POST",
-        "path": "/notes",
-        "facts": "{\"text\":\"hello\"}"
+        "path": "/notes"
     })
 }
 

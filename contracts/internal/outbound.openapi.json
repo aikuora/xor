@@ -635,7 +635,7 @@
           "request": {
             "type": "string",
             "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
-            "maxLength": 197632,
+            "maxLength": 17408,
             "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           },
           "session_id": {
@@ -994,7 +994,7 @@
           "request": {
             "type": "string",
             "description": "A request conductor signed: a compact JWS (RFC 7515) of a `RequestHeader` and `RequestClaims`, signed with EdDSA (RFC 8037).",
-            "maxLength": 197632,
+            "maxLength": 17408,
             "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
           },
           "verifier": {
@@ -1042,7 +1042,7 @@
       },
       "Recorded": {
         "type": "object",
-        "description": "The record entry written before the call may leave.",
+        "description": "The record entry written: a model call's, before it may leave, or a call's outcome.",
         "required": [
           "entry_id"
         ],

@@ -1,6 +1,6 @@
-//! Sending a run's call: build it from its request's facts, record it, open its credential, send
-//! it, strike the credential, and have how it ended recorded as its run's step's answer before
-//! answering.
+//! Sending a run's call: record it, build it only from the call as recorded, open its credential,
+//! send it, strike the credential, and have how it ended recorded as its run's step's answer
+//! before answering.
 
 use protocol::{Purpose, RequestCheckers};
 
@@ -13,7 +13,8 @@ pub enum SendError {
     /// was recorded or sent.
     #[error("refused: not a request conductor signed for this call")]
     NotSigned,
-    /// The tool's body is not exactly its request's facts; nothing was recorded or sent.
+    /// The tool's body is not facts each written one way, and nothing was recorded or sent; or it
+    /// is not exactly the facts `conductor` recorded, and nothing was sent.
     #[error(transparent)]
     NotItsFacts(NotItsFacts),
     /// `conductor` refused the call or could not be asked; nothing left.
@@ -41,11 +42,11 @@ pub struct Ports<R, C, E> {
     pub external: E,
 }
 
-/// Sends the call of `request` with the tool's `body` as its request's facts alone, once the
-/// request checks, at `now`, as one `conductor` signed for a connector call, and its body holds
-/// exactly those facts, and only once `conductor` recorded it so; answers with the credential
-/// struck only once `conductor` took that answer as the call's outcome. A call the external system
-/// did not answer is reported uncertain, so it is never sent again.
+/// Sends the call of `request` with the tool's `body`, once the request checks, at `now`, as one
+/// `conductor` signed for a connector call, and only as `conductor` recorded it: its method, its
+/// path and its facts, once the body holds exactly those facts. Answers with the credential struck
+/// only once `conductor` took that answer as the call's outcome. A call the external system did not
+/// answer is reported uncertain, so it is never sent again.
 pub async fn send_call<R: Recorder, C: CredentialStore, E: ExternalSystem>(
     ports: &Ports<R, C, E>,
     (request, body): (&str, String),
@@ -54,31 +55,32 @@ pub async fn send_call<R: Recorder, C: CredentialStore, E: ExternalSystem>(
     let request = (ports.requests.check(request, Purpose::Connector, now).ok())
         .and_then(|claims| Request::of(request, claims))
         .ok_or(SendError::NotSigned)?;
-    let call = &Call { request, body }
-        .leaving()
-        .map_err(SendError::NotItsFacts)?;
-    let entry = ports
+    let call = Call { request, body };
+    let facts = call.facts().map_err(SendError::NotItsFacts)?;
+    let recorded = ports
         .recorder
-        .record(call)
+        .record(&call)
         .await
         .map_err(|_: PortError| SendError::NotRecorded)?;
+    let entry = (&call.request, recorded.entry);
+    // Refused here, it leaves the call sent with no answer, which its run never sends again.
+    let leaving = &call
+        .leaving(&facts, recorded)
+        .map_err(SendError::NotItsFacts)?;
     let secret = ports
         .credentials
-        .credential(&call.request)
+        .credential(&leaving.request)
         .await
         .map_err(|_| SendError::NoCredential)?;
-    let Ok(answer) = ports.external.send(call, &secret).await else {
+    let Ok(answer) = ports.external.send(leaving, &secret).await else {
         // Not taken, it leaves the call sent with no answer, which its run never sends again.
-        let _uncertain = ports
-            .recorder
-            .outcome((call, entry), Outcome::Uncertain)
-            .await;
+        let _uncertain = ports.recorder.outcome(entry, Outcome::Uncertain).await;
         return Err(SendError::Unreachable);
     };
     let answer = secret.strike(answer);
     ports
         .recorder
-        .outcome((call, entry), Outcome::Answered(&answer))
+        .outcome(entry, Outcome::Answered(&answer))
         .await
         .map_err(|_| SendError::NotTaken)?;
     Ok(answer)

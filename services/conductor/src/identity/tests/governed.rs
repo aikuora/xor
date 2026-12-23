@@ -351,9 +351,8 @@ impl Platformed {
 
     /// `egress`'s request to record `run`'s call that `request` names, with `body`: a request
     /// conductor issued, read back as its claims, or one written as its claims, signed again once it
-    /// names the project,
-    /// the run, `body` as its facts when it names none, as `egress` sends a request's facts as its
-    /// body, and the run's step at its sequence, or a step of no run, when it names no step.
+    /// names the project, the run, and the run's step at its sequence, or a step of no run, when it
+    /// names no step.
     pub async fn record_body(&self, run: &str, request: &Value, body: &str) -> Answer {
         let mut request = if request.is_string() {
             self.claims_of(request)
@@ -362,9 +361,6 @@ impl Platformed {
         };
         request["project_id"] = self.project.clone().into();
         request["run_id"] = run.into();
-        if request.get("facts").is_none() {
-            request["facts"] = body.into();
-        }
         if request.get("step_id").is_none() {
             let sequence = request["sequence"].as_u64().unwrap_or(1);
             let step = self.step_id(run, sequence).await;

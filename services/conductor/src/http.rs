@@ -3,8 +3,6 @@
 //! request of `console` that changes something must be: from the platform's own origin, with a
 //! JSON body.
 
-use std::collections::BTreeSet;
-
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -153,12 +151,10 @@ pub fn error(status: StatusCode, message: impl Into<String>) -> Response {
 }
 
 /// The claims of the request for the call of `sequence` a running run asked for, its step
-/// `step`, to `endpoint`, with `body_facts`, the facts the endpoint declares in the body, `None`
-/// for a Grant kept without a declaration, and `facts`, its step's in canonical form, which
-/// `sandbox` carries to `egress` once signed.
+/// `step`, to `endpoint`, which `sandbox` carries to `egress` once signed; its facts are not among
+/// them, as the record answers them once it records the call.
 pub fn call_claims(
     ((run, step), endpoint, sequence): ((&RunId, &StepId), &Endpoint, u32),
-    (body_facts, facts): (Option<&BTreeSet<String>>, &str),
 ) -> protocol::RequestPurpose {
     protocol::RequestPurpose::Connector(protocol::CallClaims {
         run_id: run.to_string(),
@@ -168,8 +164,6 @@ pub fn call_claims(
         endpoint: endpoint.name.clone(),
         method: endpoint.method.as_str().to_owned(),
         path: endpoint.path.clone(),
-        declaration: body_facts.map(|body| protocol::Declaration { body: body.clone() }),
-        facts: facts.to_owned(),
     })
 }
 

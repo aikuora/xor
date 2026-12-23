@@ -177,14 +177,13 @@ impl ToSchema for ConnectorCallOutcome {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Call, CallClaims, Declaration, RequestKeys, RequestPurpose, testing};
+    use crate::{Call, CallClaims, RequestKeys, RequestPurpose, testing};
 
     use super::*;
 
     /// The largest call the call route lets out is within `CALL_MAX_BYTES` written as JSON: a body
-    /// of `\`, two bytes each in the body and four in the call, beside its request signed with its
-    /// facts as long, the longest path, of characters of four bytes, the most facts declared and the
-    /// longest names.
+    /// of `\`, two bytes each in the body and four in the call, beside its request signed with the
+    /// longest path, of characters of four bytes, and the longest names.
     #[test]
     fn the_largest_call_written_as_json_is_within_its_limit() {
         let pairs = (CALL_BODY_MAX_BYTES - r#"{"t":""}"#.len()) / 2;
@@ -200,10 +199,6 @@ mod tests {
             endpoint: name('e'),
             method: "DELETE".to_owned(),
             path: format!("/{}", "\u{10ffff}".repeat(1023)),
-            declaration: Some(Declaration {
-                body: (0..64).map(|index| format!("f{index:063}")).collect(),
-            }),
-            facts: body.clone(),
         };
         let keys = RequestKeys::read(&testing::key_line().unwrap()).unwrap();
         let request = keys

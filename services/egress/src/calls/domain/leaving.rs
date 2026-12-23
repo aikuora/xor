@@ -1,57 +1,78 @@
-//! The call that leaves in place of the one a run's tool made: its request, with a body built only
-//! from the facts its request names, once the tool's body holds exactly those, read in canonical
-//! form with its endpoint's declaration, with the same rules `conductor` read it by. Nothing else
-//! of the tool's body leaves: a field no fact declares, a header's name among them, a key given
-//! twice, a number not in its shortest form, or another fact or value sends nothing.
+//! The call that leaves in place of the one a run's tool made: built only from the call as
+//! `conductor` recorded it, its method, its path and its facts in canonical form, once the tool's
+//! body holds exactly those facts, read with the same rules `conductor` read it by. Nothing else of
+//! the tool's body or of its request leaves: a field no fact declares, a header's name among them,
+//! a key given twice, a number not in its shortest form, or another fact or value sends nothing.
 
 use protocol::{FactsError, canonical};
 
-use super::Call;
+use super::{Call, Request};
 
-/// Why a call's body is not its request's facts, so nothing of it leaves.
+/// Why a call's body is not the facts `conductor` recorded for it, so nothing of it leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotItsFacts {
-    /// The body is not a JSON object of the facts its endpoint declares, each written one way.
+    /// The body is not a JSON object of facts, each written one way.
     #[error(transparent)]
     Unread(#[from] FactsError),
-    /// The body holds other facts, or other values, than its request's.
-    #[error("the call's body holds other facts than its request's")]
+    /// The body holds other facts, or other values, than the recorded call's.
+    #[error("the call's body holds other facts than the recorded call's")]
     Other,
 }
 
+/// A run's call as `conductor` recorded it: its entry, and the method, the path and the facts in
+/// canonical form it leaves with, the empty text for a call without facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub entry: i64,
+    pub method: String,
+    pub path: String,
+    pub facts: String,
+}
+
+/// The call as it leaves: the request it travels under, for its connector and its step, and the
+/// method, path and body the record answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving {
+    pub request: Request,
+    pub method: String,
+    pub path: String,
+    pub body: String,
+}
+
 impl Call {
-    /// The call as it leaves: its request, with its request's facts as its body, once its body
-    /// holds exactly those facts in canonical form; an empty body for a call without facts.
-    pub fn leaving(&self) -> Result<Self, NotItsFacts> {
-        let named = &self.request.call;
-        let declared = named.declaration.as_ref();
-        let read = canonical(&self.body, declared.map(|declared| &declared.body))?;
-        if read != named.facts {
+    /// The tool's body read as facts in canonical form, by the rules `conductor` reads it with; an
+    /// empty body has none, and is the empty text.
+    pub fn facts(&self) -> Result<String, NotItsFacts> {
+        Ok(canonical(&self.body, None)?)
+    }
+
+    /// The call as it leaves, built only from `recorded`, once the tool's body, read as `facts`,
+    /// holds exactly the recorded facts.
+    pub fn leaving(&self, facts: &str, recorded: Recorded) -> Result<Leaving, NotItsFacts> {
+        if facts != recorded.facts {
             return Err(NotItsFacts::Other);
         }
-        Ok(Self {
+        Ok(Leaving {
             request: self.request.clone(),
-            body: named.facts.clone(),
+            method: recorded.method,
+            path: recorded.path,
+            body: recorded.facts,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use protocol::{CallClaims, Declaration};
+    use protocol::CallClaims;
 
     use super::super::Request;
     use super::*;
 
-    /// The facts of every call here, approved as they would be for a write.
+    /// The facts every call here was recorded with, approved as they would be for a write.
     const APPROVED: &str = r#"{"count":180,"text":"hello"}"#;
 
-    /// The call of a tool whose body is `body`, its request naming `APPROVED` as its facts with the
-    /// endpoint's declaration of `count` and `text` in the body.
+    /// The call of a tool whose body is `body`, under a request for the notes connector's `create`.
     fn call(body: &str) -> Call {
-        let declaration = Declaration {
-            body: ["count", "text"].map(str::to_owned).into(),
-        };
         Call {
             request: Request {
                 signed: "signed".to_owned(),
@@ -64,33 +85,42 @@ mod tests {
                     endpoint: "create".to_owned(),
                     method: "POST".to_owned(),
                     path: "/notes".to_owned(),
-                    declaration: Some(declaration),
-                    facts: APPROVED.to_owned(),
                 },
             },
             body: body.to_owned(),
         }
     }
 
+    /// The call as `conductor` recorded it, with `facts`.
+    fn recorded(facts: &str) -> Recorded {
+        Recorded {
+            entry: 7,
+            method: "POST".to_owned(),
+            path: "/notes".to_owned(),
+            facts: facts.to_owned(),
+        }
+    }
+
+    /// The call `body` leaves as, recorded with `facts`.
+    fn left(body: &str, facts: &str) -> Result<Leaving, NotItsFacts> {
+        let call = call(body);
+        call.leaving(&call.facts()?, recorded(facts))
+    }
+
     #[test]
-    fn the_body_that_leaves_is_its_requests_facts_however_the_tool_spaced_or_ordered_them() {
+    fn the_body_that_leaves_is_the_recorded_facts_however_the_tool_spaced_or_ordered_them() {
         for body in [
             APPROVED,
             r#"{ "text": "hello", "count": 180 }"#,
             "{\n  \"count\": 180,\n  \"text\": \"hel\\u006co\"\n}",
         ] {
-            assert_eq!(
-                call(body).leaving().map(|left| left.body),
-                Ok(APPROVED.to_owned()),
-                "{body}"
-            );
+            let leaving = left(body, APPROVED).map(|left| left.body);
+            assert_eq!(leaving, Ok(APPROVED.to_owned()), "{body}");
         }
-        let mut empty = call("");
-        empty.request.call.facts = String::new();
-        assert_eq!(empty.leaving().map(|left| left.body), Ok(String::new()));
+        assert_eq!(left("", "").map(|left| left.body), Ok(String::new()));
     }
 
-    /// External calls attack 1: a fact other than the approved one, or the approved one written
+    /// External calls attack 1: a fact other than the recorded one, or the recorded one written
     /// another way, sends nothing.
     #[test]
     fn a_fact_other_than_the_approved_one_or_written_another_way_sends_nothing() {
@@ -117,21 +147,16 @@ mod tests {
                 r#"{"count":180,"text":"other","text":"hello"}"#,
                 NotItsFacts::Unread(FactsError::Duplicate),
             ),
-            (
-                r#"{"count":180,"text":"hello","text":"other"}"#,
-                NotItsFacts::Unread(FactsError::Duplicate),
-            ),
         ] {
-            assert_eq!(call(body).leaving(), Err(refused), "{body}");
+            assert_eq!(left(body, APPROVED), Err(refused), "{body}");
         }
     }
 
-    /// External calls attack 2: the approved fact in one place and another value elsewhere, under
-    /// a name in another case, with `.` for `_`, behind brackets or nested, sends nothing; so does
-    /// a request whose facts are not in canonical form, or name more than the body holds.
+    /// External calls attack 2: the recorded fact in one place and another value elsewhere, under
+    /// a name in another case, with `.` for `_`, behind brackets or nested, sends nothing; so do
+    /// recorded facts not in canonical form, or naming more than the body holds.
     #[test]
     fn the_approved_fact_beside_another_value_elsewhere_sends_nothing() {
-        let undeclared = NotItsFacts::Unread(FactsError::Undeclared);
         for body in [
             r#"{"count":180,"text":"hello","Text":"other"}"#,
             r#"{"count":180,"text":"hello","TEXT":"other"}"#,
@@ -140,21 +165,16 @@ mod tests {
             r#"{"count":180,"text":"hello","text[0]":"other"}"#,
             r#"{"count":180,"text":"hello","note":{"text":"other"}}"#,
         ] {
-            assert_eq!(call(body).leaving(), Err(undeclared), "{body}");
+            assert_eq!(left(body, APPROVED), Err(NotItsFacts::Other), "{body}");
         }
-        let mut spaced = call(APPROVED);
-        spaced.request.call.facts = r#"{"count": 180, "text": "hello"}"#.to_owned();
-        assert_eq!(spaced.leaving(), Err(NotItsFacts::Other));
-        let mut more = call(APPROVED);
-        more.request.call.facts = r#"{"count":180,"tags":["a"],"text":"hello"}"#.to_owned();
-        assert_eq!(more.leaving(), Err(NotItsFacts::Other));
-        let mut undeclaring = call(r#"{"Text":"other","count":180,"text":"hello"}"#);
-        undeclaring.request.call.declaration = None;
-        assert_eq!(undeclaring.leaving(), Err(NotItsFacts::Other));
+        let spaced = r#"{"count": 180, "text": "hello"}"#;
+        assert_eq!(left(APPROVED, spaced), Err(NotItsFacts::Other));
+        let more = r#"{"count":180,"tags":["a"],"text":"hello"}"#;
+        assert_eq!(left(APPROVED, more), Err(NotItsFacts::Other));
     }
 
     /// External calls attack 5: a tool's call has no headers of its own, so a header it tries to
-    /// set is a field of its body that no fact declares, and sends nothing.
+    /// set is a field of its body the recorded facts do not hold, and sends nothing.
     #[test]
     fn a_header_the_tool_tries_to_set_is_a_field_no_fact_declares_and_sends_nothing() {
         for header in [
@@ -167,11 +187,22 @@ mod tests {
             "Range",
         ] {
             let body = format!(r#"{{"count":180,"text":"hello","{header}":"forged"}}"#);
-            assert_eq!(
-                call(&body).leaving(),
-                Err(NotItsFacts::Unread(FactsError::Undeclared)),
-                "{header}"
-            );
+            assert_eq!(left(&body, APPROVED), Err(NotItsFacts::Other), "{header}");
         }
+    }
+
+    /// What leaves is the call as recorded: its method and path the record's, not the request's.
+    #[test]
+    fn the_method_and_path_that_leave_are_the_recorded_ones() {
+        let call = call(APPROVED);
+        let mut answered = recorded(APPROVED);
+        answered.method = "PUT".to_owned();
+        answered.path = "/notes/1".to_owned();
+        let leaving = call.leaving(&call.facts().unwrap(), answered).unwrap();
+        assert_eq!(
+            (leaving.method.as_str(), leaving.path.as_str()),
+            ("PUT", "/notes/1")
+        );
+        assert_eq!(leaving.request, call.request);
     }
 }

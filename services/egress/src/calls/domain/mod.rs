@@ -6,7 +6,7 @@ mod leaving;
 
 use std::fmt;
 
-pub use leaving::NotItsFacts;
+pub use leaving::{Leaving, NotItsFacts, Recorded};
 
 use protocol::{CallClaims, RequestClaims, RequestPurpose};
 

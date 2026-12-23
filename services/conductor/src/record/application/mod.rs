@@ -125,8 +125,12 @@ pub async fn call_facts(
 }
 
 /// Whether `asked` is `step` as the call route saved it and may still send it: let out, never
-/// sent, of the same sequence and endpoint, with the same facts in canonical form.
-fn sendable(step: Option<&Step>, asked: &Asked<'_>, facts: &CallFacts) -> Result<(), RecordError> {
+/// sent, of the same sequence and endpoint, with the same facts in canonical form, which it answers.
+fn sendable(
+    step: Option<&Step>,
+    asked: &Asked<'_>,
+    facts: &CallFacts,
+) -> Result<String, RecordError> {
     let step = step.ok_or(RecordError::NotAllowed)?;
     match step.state {
         StepState::Allowed => {}
@@ -142,7 +146,15 @@ fn sendable(step: Option<&Step>, asked: &Asked<'_>, facts: &CallFacts) -> Result
     if step.sequence != asked.sequence || !step.is(asked.endpoint, &canonical) {
         return Err(RecordError::Differs);
     }
-    Ok(())
+    Ok(canonical)
+}
+
+/// A run's call as recorded: its entry, and its facts in canonical form, which, beside its
+/// endpoint's method and path, are all of it that leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub entry: i64,
+    pub facts: String,
 }
 
 /// The ports a run's call is recorded through.
@@ -152,7 +164,7 @@ pub type CallPorts<'a, S, R, A, M> = (&'a S, &'a R, &'a A, &'a M);
 /// running and runs' rule on its calls allows it: an endpoint its tool uses, exactly as it uses it,
 /// with a Grant that applies and a live credential, as the step the call route saved and let out,
 /// never sent before, with the same sequence and facts. `egress` sends it only once this returns
-/// the entry's id. A call a revocation refuses leaves one entry naming its run and the revocation;
+/// the entry's id and the call's facts, and only those facts. A call a revocation refuses leaves one entry naming its run and the revocation;
 /// any other refusal is recorded with the person the run acts for, within the record's cap, once
 /// the work that judged it is let go, and gets the same answer past the cap.
 pub async fn record_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
@@ -160,7 +172,7 @@ pub async fn record_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     project: &ProjectId,
     run: &RunId,
     asked: Asked<'_>,
-) -> Result<i64, RecordError> {
+) -> Result<Sent, RecordError> {
     let (store, runs, _, _) = ports;
     let recorded = checked_call(ports, project, run, asked).await;
     if let Some(reason) = recorded.as_ref().err().and_then(RecordError::reason) {
@@ -181,7 +193,7 @@ async fn checked_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     project: &ProjectId,
     run: &RunId,
     asked: Asked<'_>,
-) -> Result<i64, RecordError> {
+) -> Result<Sent, RecordError> {
     let Some(tool) = runs.running_tool(project, run).await? else {
         return Err(RecordError::Refused(Refusal::NotRunning));
     };
@@ -197,23 +209,24 @@ async fn checked_call<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
         return refuse(store, work, (project, run), asked.sequence, judged).await;
     }
     let ports = (store, runs, allowance, meter);
-    let id = append_sent(ports, &mut work, (project, run), (&asked, &facts)).await?;
+    let sent = append_sent(ports, &mut work, (project, run), (&asked, &facts)).await?;
     work.commit().await?;
-    Ok(id)
+    Ok(sent)
 }
 
 /// Appends, as part of `work`, the entry of `run`'s call `asked`, naming its step, the person who
 /// asked and, for an approved write, who approved it with which node of which tree's version,
 /// marks the step sent and meters the call as one execution for the person the run acts for,
-/// once, when it is the step the call route let out with these `facts`: the entry's id.
+/// once, when it is the step the call route let out with these `facts`: the entry's id and the
+/// call's facts.
 async fn append_sent<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     (store, runs, allowance, meter): CallPorts<'_, S, R, A, M>,
     work: &mut Work,
     (project, run): (&ProjectId, &RunId),
     (asked, facts): (&Asked<'_>, &CallFacts),
-) -> Result<i64, RecordError> {
+) -> Result<Sent, RecordError> {
     let step = runs.step(work, (run, asked.step)).await?;
-    sendable(step.as_ref(), asked, facts)?;
+    let canonical = sendable(step.as_ref(), asked, facts)?;
     let person = runs.person_in(work, run).await?;
     let approved = approver(allowance, work, step).await?;
     let entry = NewEntry {
@@ -239,7 +252,10 @@ async fn append_sent<S: RecordStore, R: RunCheck, A: Allowance, M: Meter>(
     meter
         .execution(work, project, metered, Execution::ExternalCall)
         .await?;
-    Ok(id)
+    Ok(Sent {
+        entry: id,
+        facts: canonical,
+    })
 }
 
 /// Who approved `step`'s call, with which version and node of its tree, read as part of `work`; a
@@ -291,7 +307,7 @@ async fn refuse(
     ids: (&ProjectId, &RunId),
     sequence: u32,
     judged: (&CallFacts, Refusal),
-) -> Result<i64, RecordError> {
+) -> Result<Sent, RecordError> {
     if append_refusal(store, &mut work, ids, sequence, judged).await? {
         work.commit().await?;
         return Err(RecordError::Revoked);
